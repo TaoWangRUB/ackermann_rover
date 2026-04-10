@@ -93,6 +93,41 @@ if [[ ! -x /usr/local/cuda/bin/nvcc ]]; then
     exit 1
 fi
 
+# Workaround: CUDA 11.4 nvcc cannot parse ARM NEON/SVE vector types
+# (__Float32x4_t, __SVFloat32_t, etc.) introduced in glibc 2.39+ (Ubuntu 24.04)
+# system headers on aarch64.  Guard those typedefs with !__CUDACC__ so nvcc
+# never sees them — they are only used by libmvec which CUDA code doesn't call.
+_math_vec="/usr/include/aarch64-linux-gnu/bits/math-vector.h"
+if [[ -f "${_math_vec}" ]] && ! grep -q '__CUDACC__' "${_math_vec}"; then
+    echo "Patching ${_math_vec} for CUDA 11.4 aarch64 compatibility..."
+    sudo sed -i \
+        's/#if __GNUC_PREREQ(9, 0) && defined __aarch64__/#if __GNUC_PREREQ(9, 0) \&\& defined __aarch64__ \&\& !defined(__CUDACC__)/' \
+        "${_math_vec}"
+    sudo sed -i \
+        's/^#ifdef __ARM_FEATURE_SVE$/#if defined(__ARM_FEATURE_SVE) \&\& !defined(__CUDACC__)/' \
+        "${_math_vec}"
+fi
+
+# Workaround: Ubuntu 24.04 backports g++-11 as 11.5.0, whose libstdc++ headers
+# contain noexcept expressions with template parameter packs that CUDA 11.4's
+# C++ parser cannot handle (error: "parameter packs not expanded with '...'").
+# Strip the offending noexcept specifiers — safe for CUDA code where exception
+# specifications have no effect.
+_std_func="/usr/include/c++/11/bits/std_function.h"
+if [[ -f "${_std_func}" ]] && grep -q '_S_nothrow_init' "${_std_func}"; then
+    echo "Patching ${_std_func} for CUDA 11.4 + g++-11.5 compatibility..."
+    sudo python3 -c "
+f = '${_std_func}'
+with open(f) as fh: t = fh.read()
+t = t.replace(
+    'noexcept(_Handler<_Functor>::template _S_nothrow_init<_Functor>())',
+    ''
+)
+with open(f, 'w') as fh: fh.write(t)
+print('  Removed _S_nothrow_init noexcept specifiers')
+"
+fi
+
 if [[ -f "${OPENCV_PREFIX_LINK}/lib/cmake/opencv4/OpenCVConfig.cmake" && "${FORCE_REBUILD:-0}" != "1" ]]; then
     echo "CUDA OpenCV already installed at ${OPENCV_PREFIX_LINK}"
 else
@@ -147,7 +182,7 @@ else
         -DBUILD_EXAMPLES=OFF \
         -DBUILD_opencv_apps=OFF \
         -DBUILD_DOCS=OFF
-    make -j"$(nproc)"
+    make -j"${MAKE_JOBS:-$(nproc)}"
     if [[ -w "$(dirname "${OPENCV_PREFIX_VERSIONED}")" ]]; then
         make install
         ln -sfn "${OPENCV_PREFIX_VERSIONED}" "${OPENCV_PREFIX_LINK}"
