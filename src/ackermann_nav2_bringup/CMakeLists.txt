@@ -26,20 +26,25 @@ find_package(nav2_util REQUIRED)
 find_package(pluginlib REQUIRED)
 find_package(rclcpp_components REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(nlohmann_json REQUIRED)
 
-# Lane goal rules without ROS: the course position decision and the path ending at the goal
-# (unit tested on their own).
+# Lane goal rules without ROS: the course position decision, the path ending at the goal and bay
+# parking (bays of the lane map, hand-over pose, path into the bay, parked check; unit tested on
+# their own).
 add_library(${PROJECT_NAME}_lane_goal STATIC
   src/course_position_status.cpp
-  src/end_path_at_goal.cpp)
+  src/end_path_at_goal.cpp
+  src/bay_parking.cpp)
 set_target_properties(${PROJECT_NAME}_lane_goal PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(${PROJECT_NAME}_lane_goal PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
+target_link_libraries(${PROJECT_NAME}_lane_goal nlohmann_json::nlohmann_json)
 
 # Behaviour tree nodes of the lane trees (bt_navigator plugin_lib_names: ackermann_lane_goal_bt_nodes):
-# CoursePositionConfirmed, HoldGoalInFrame, EndPathAtGoal.
+# CoursePositionConfirmed, HoldGoalInFrame, EndPathAtGoal; BayGoal, BayParkingPath, ParkedInBay.
 add_library(ackermann_lane_goal_bt_nodes SHARED
+  src/plugins/bay_parking_nodes.cpp
   src/plugins/course_position_confirmed_condition.cpp
   src/plugins/end_path_at_goal_action.cpp
   src/plugins/hold_goal_in_frame_action.cpp
@@ -107,12 +112,16 @@ if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
 
   # Status parsing and decision, the path ending at the goal: no ROS graph.
-  foreach(t test_course_position_status test_end_path_at_goal)
+  foreach(t test_course_position_status test_end_path_at_goal test_bay_parking)
     ament_add_gtest(${t} test/${t}.cpp)
     if(TARGET ${t})
       target_link_libraries(${t} ${PROJECT_NAME}_lane_goal)
     endif()
   endforeach()
+  if(TARGET test_bay_parking)
+    target_compile_definitions(test_bay_parking PRIVATE
+      HALL_LANE_MAP="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/lane_map_hall.json")
+  endif()
 
   # The two nodes loaded from the plugin library, in small trees and in the package's lane trees
   # (Nav2's control nodes and conditions, stand-ins for its action nodes), with fake status
@@ -128,7 +137,8 @@ if(BUILD_TESTING)
     add_dependencies(test_lane_goal_bt_nodes ackermann_lane_goal_bt_nodes)
     target_compile_definitions(test_lane_goal_bt_nodes PRIVATE
       LANE_GOAL_BT_NODES_LIB="$<TARGET_FILE:ackermann_lane_goal_bt_nodes>"
-      TREE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/behavior_trees")
+      TREE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/behavior_trees"
+      HALL_LANE_MAP="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/lane_map_hall.json")
   endif()
 
   # The adapter's two mappings (no ROS graph), and the node between a stand-in monitor that
@@ -189,6 +199,13 @@ if(BUILD_TESTING)
 
   # The adapter's place in the command chain (monitor_speed_only), both variants.
   ament_add_pytest_test(test_monitor_steering_launch test/test_monitor_steering_launch.py
+    APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
+    TIMEOUT 120
+  )
+
+  # Bay parking (bay_parking): off = the same nodes, parameters and trees as without it; on = the
+  # parking tree with the lane map, ParkPath and its goal checker; refused without what it needs.
+  ament_add_pytest_test(test_bay_parking_launch test/test_bay_parking_launch.py
     APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
     TIMEOUT 120
   )

@@ -228,6 +228,33 @@ def test_leaving_the_lanes_stops_the_run(tmp_path):
     stopped_and_disarmed(rover, r)
 
 
+def test_the_goal_bay_is_not_leaving_the_lanes(tmp_path):
+    # Bay parking: base_link inside the bay the goal lies in does not stop the run; outside that
+    # bay (or with the goal in another bay) the lane guard stops it as before.
+    goal_bay = {'id': 'B1', 'polygon': [[0.5, 0.25], [2.5, 0.25], [2.5, 0.9], [0.5, 0.9]]}
+    other_bay = {'id': 'B2', 'polygon': [[3.0, 0.25], [4.0, 0.25], [4.0, 0.9], [3.0, 0.9]]}
+    parking = dict(SESSION, BAY_PARKING='true')
+    sc = scenario(tmp_path, story=[drive_act(y=0.6)])
+    runner, sim, rover, world, lines = make_runner(sc, session=parking, bays=[other_bay, goal_bay])
+    r = runner.run()
+    assert 'left the lanes' not in (r['reason'] or ''), r['reason']
+    assert r['acts'][0]['goal']['status'] == 'succeeded'
+    assert max(s.y for s in runner.samples) > 0.5
+
+    sc = scenario(tmp_path, story=[drive_act(y=0.6)])
+    runner, sim, rover, world, lines = make_runner(sc, session=parking, bays=[other_bay])
+    r = runner.run()
+    assert r['verdict'] == 'ABORTED'
+    assert 'base_link left the lanes' in r['reason']
+
+    # Without bay parking in the session the guard holds inside the goal bay too.
+    sc = scenario(tmp_path, story=[drive_act(y=0.6)])
+    runner, sim, rover, world, lines = make_runner(sc, bays=[other_bay, goal_bay])
+    r = runner.run()
+    assert r['verdict'] == 'ABORTED'
+    assert 'base_link left the lanes' in r['reason']
+
+
 def test_an_exception_inside_an_act_still_cancels_and_disarms(tmp_path):
     sc = scenario(tmp_path)
     runner, sim, rover, world, lines = make_runner(sc)

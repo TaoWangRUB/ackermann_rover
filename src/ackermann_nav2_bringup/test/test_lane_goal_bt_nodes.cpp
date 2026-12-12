@@ -16,7 +16,12 @@
 //    position stops being confirmed; FollowPath gets the path ending at the goal; the route gets
 //    the goal in the course frame with a zero stamp, and on a retry the identical pose although
 //    the course placement moved; no recovery clears a costmap; the result's code and message as
-//    bt_navigator and the navigator take them from the blackboard.
+//    bt_navigator and the navigator take them from the blackboard;
+//  - the bay parking tree (navigate_to_pose_on_lanes_parking_reversible.xml) with the hall's
+//    lane map: a lane goal runs exactly as in the lane trees (the tests above); a goal in bay A2
+//    routes to its hand-over pose, then FollowPath gets the path into the bay with ParkPath and
+//    park_goal_checker, and the goal succeeds only when the rover's pose (TF) is in the bay
+//    (error 95 with the numbers otherwise); for bay P1 two parts, reverse and forward.
 #include <gtest/gtest.h>
 #include <unistd.h>
 
@@ -71,7 +76,8 @@ const char * kMarkersNotInitialised =
   "max_error_m=0.000;baseline_m=0.00;detail=fewer than 2 markers";
 
 const std::vector<std::string> kErrorCodeNames{
-  "compute_path_error_code", "follow_path_error_code", "course_position_error_code"};
+  "compute_path_error_code", "follow_path_error_code", "course_position_error_code",
+  "bay_parking_error_code"};
 
 /// The crossing lane of the hall (x 1.2 in the course frame, north), as the route server sends
 /// it: 5 cm poses up to the node at y = +0.1222 (route graph node 64).
@@ -271,9 +277,15 @@ protected:
       }, nullptr);
     add("FollowPath", {BT::InputPort<nav_msgs::msg::Path>("path"),
         BT::InputPort<std::string>("controller_id"), BT::InputPort<std::string>("goal_checker_id"),
+        BT::InputPort<std::string>("progress_checker_id"),
         BT::OutputPort<uint16_t>("error_code_id")},
       &follow_, [this](StandIn & n) {
         followed_ = n.getInput<nav_msgs::msg::Path>("path").value();
+        follow_log_.push_back({n.getInput<std::string>("controller_id").value_or(""),
+            n.getInput<std::string>("goal_checker_id").value_or(""), followed_});
+        if (on_follow_start_) {
+          on_follow_start_(follow_log_.back());
+        }
         return followStep(n);
       }, [this](StandIn & n) {return followStep(n);});
     add("ClearEntireCostmap", {BT::InputPort<std::string>("service_name")}, &clear_,
@@ -291,6 +303,10 @@ protected:
       n.setOutput("error_code_id", follow_fail_code_);   // 105: failed to make progress
       return NodeStatus::FAILURE;
     }
+    if (follow_succeeds_) {
+      n.setOutput("error_code_id", static_cast<uint16_t>(0));
+      return NodeStatus::SUCCESS;
+    }
     return NodeStatus::RUNNING;
   }
 
@@ -304,6 +320,11 @@ protected:
     const auto at = xml.find(from);
     ASSERT_NE(at, std::string::npos);
     xml.replace(at, from.size(), "status_topic=\"" + status_topic_ + "\"");
+    // The bay parking tree's lane map (the launch file sets it): the hall's.
+    const std::string no_map = "lane_map=\"\"";
+    for (auto m = xml.find(no_map); m != std::string::npos; m = xml.find(no_map)) {
+      xml.replace(m, no_map.size(), "lane_map=\"" HALL_LANE_MAP "\"");
+    }
     bb_->set<geometry_msgs::msg::PoseStamped>("goal", goalInMap(1.2, 0.0));
     // As NavigateToPoseWithErrorMsg puts its route_frame parameter on the blackboard.
     bb_->set<std::string>("route_frame", "course");
@@ -326,6 +347,14 @@ protected:
   uint16_t follow_fail_code_{105};
   NodeStatus wait_result_{NodeStatus::RUNNING};
   nav_msgs::msg::Path followed_;
+  struct Followed
+  {
+    std::string controller, goal_checker;
+    nav_msgs::msg::Path path;
+  };
+  std::vector<Followed> follow_log_;
+  std::function<void(const Followed &)> on_follow_start_;
+  bool follow_succeeds_{false};
   std::vector<geometry_msgs::msg::PoseStamped> routed_goals_;
 };
 
@@ -728,4 +757,120 @@ TEST_P(LaneTree, WaitLimitEndsTheGoalWithoutRecovery)
 INSTANTIATE_TEST_SUITE_P(
   BothDriveModes, LaneTree,
   ::testing::Values(
-    "navigate_to_pose_on_lanes_forward_only.xml", "navigate_to_pose_on_lanes_reversible.xml"));
+    "navigate_to_pose_on_lanes_forward_only.xml", "navigate_to_pose_on_lanes_reversible.xml",
+    "navigate_to_pose_on_lanes_parking_reversible.xml"));
+
+class ParkingTree : public LaneTree
+{
+protected:
+  /// base_link in the course frame (the rover's pose as the parking nodes read it).
+  void setRobot(double x, double y, double yaw)
+  {
+    geometry_msgs::msg::TransformStamped t;
+    t.header.frame_id = "course";
+    t.child_frame_id = "base_link";
+    t.transform.translation.x = x;
+    t.transform.translation.y = y;
+    t.transform.rotation.z = std::sin(yaw / 2);
+    t.transform.rotation.w = std::cos(yaw / 2);
+    tf_->setTransform(t, "test", true);
+  }
+
+  void createParkingTree(double gx, double gy)
+  {
+    createLaneTree("navigate_to_pose_on_lanes_parking_reversible.xml");
+    geometry_msgs::msg::PoseStamped g;
+    g.header.frame_id = "course";
+    g.pose.position.x = gx;
+    g.pose.position.y = gy;
+    g.pose.orientation.w = 1.0;   // a click: the heading is not used
+    bb_->set<geometry_msgs::msg::PoseStamped>("goal", g);
+    publish(kConfirmed);
+    std::this_thread::sleep_for(300ms);
+  }
+};
+
+TEST_F(ParkingTree, BayGoalRoutesToTheHandoverThenParksAndIsJudged)
+{
+  follow_succeeds_ = true;
+  wait_result_ = NodeStatus::SUCCESS;
+  setRobot(-0.82, 2.20, M_PI);   // where the lane part stops: A2's hand-over pose
+  // The park drive ends in the bay: the rover's pose becomes the path's end.
+  on_follow_start_ = [this](const Followed & f) {
+      if (f.controller == "ParkPath") {
+        const auto & e = f.path.poses.back().pose;
+        setRobot(e.position.x + 0.02, e.position.y + 0.03, 2.0 * std::atan2(e.orientation.z,
+          e.orientation.w) + 0.05);
+      }
+    };
+  createParkingTree(-1.75, 2.50);   // inside A2, 0.10 m from its parked pose
+  ASSERT_EQ(tickUntil(NodeStatus::SUCCESS), NodeStatus::SUCCESS)
+    << ackermann_nav2_bringup::errorMsgFromBlackboard(*bb_, kErrorCodeNames, resultCode());
+  ASSERT_EQ(routed_goals_.size(), 1u);
+  EXPECT_NEAR(routed_goals_[0].pose.position.x, -0.82, 1e-9);   // the hand-over pose
+  EXPECT_NEAR(routed_goals_[0].pose.position.y, 2.20, 1e-9);
+  ASSERT_EQ(follow_log_.size(), 2u);                            // lanes, then one park part
+  EXPECT_EQ(follow_log_[0].controller, "FollowPath");           // the selector's (stand-in)
+  EXPECT_EQ(follow_log_[1].controller, "ParkPath");
+  EXPECT_EQ(follow_log_[1].goal_checker, "park_goal_checker");
+  const auto & park = follow_log_[1].path;
+  EXPECT_EQ(park.header.frame_id, "course");
+  ASSERT_GE(park.poses.size(), 10u);
+  EXPECT_NEAR(park.poses.front().pose.position.x, -0.82, 1e-9);
+  EXPECT_NEAR(park.poses.back().pose.position.x, -1.82, 1e-9);  // A2's parked pose
+  EXPECT_NEAR(park.poses.back().pose.position.y, 2.5895, 1e-9);
+  EXPECT_EQ(resultCode(), 0);
+}
+
+TEST_F(ParkingTree, StoppedBesideTheBayFailsWithTheNumbers)
+{
+  follow_succeeds_ = true;
+  wait_result_ = NodeStatus::SUCCESS;
+  setRobot(-1.0895, 2.20, M_PI);   // P1's hand-over pose; the rover does not move
+  createParkingTree(-0.1895, 2.56);
+  ASSERT_EQ(tickUntil(NodeStatus::FAILURE), NodeStatus::FAILURE);
+  ASSERT_EQ(follow_log_.size(), 3u);   // lanes, reverse part, forward pull
+  EXPECT_EQ(follow_log_[1].controller, "ParkPath");
+  EXPECT_EQ(follow_log_[2].controller, "ParkPath");
+  // The reverse part ends deeper in the bay than the parked pose; the pull ends at it.
+  EXPECT_GT(follow_log_[1].path.poses.back().pose.position.x, -0.1895 + 0.05);
+  EXPECT_NEAR(follow_log_[2].path.poses.back().pose.position.x, -0.1895, 1e-9);
+  EXPECT_EQ(resultCode(), 95);
+  const std::string msg =
+    ackermann_nav2_bringup::errorMsgFromBlackboard(*bb_, kErrorCodeNames, resultCode());
+  EXPECT_EQ(msg.rfind("not parked in bay P1: along ", 0), 0u) << msg;
+  EXPECT_NE(msg.find("across 0.360 m (limit 0.073)"), std::string::npos) << msg;
+}
+
+TEST_F(ParkingTree, NewGoalWhileParkingEndsTheGoal)
+{
+  // The lane part ends at A2's hand-over pose; the park drive runs until the goal changes.
+  follow_succeeds_ = true;
+  wait_result_ = NodeStatus::SUCCESS;
+  setRobot(-0.82, 2.20, M_PI);
+  // The park drive ends in the bay (ParkedInBay would pass), but only after the goal changed.
+  on_follow_start_ = [this](const Followed & f) {
+      follow_succeeds_ = f.controller != "ParkPath";
+      if (f.controller == "ParkPath") {
+        const auto & e = f.path.poses.back().pose;
+        setRobot(e.position.x, e.position.y, 2.0 * std::atan2(e.orientation.z, e.orientation.w));
+      }
+    };
+  createParkingTree(-1.75, 2.50);
+  const auto end = std::chrono::steady_clock::now() + 3s;
+  while (follow_log_.size() < 2u && std::chrono::steady_clock::now() < end) {
+    ASSERT_EQ(tree_->tickExactlyOnce(), NodeStatus::RUNNING);
+    std::this_thread::sleep_for(10ms);
+  }
+  ASSERT_EQ(follow_log_.size(), 2u);
+  ASSERT_EQ(follow_log_[1].controller, "ParkPath");
+  EXPECT_EQ(tree_->tickExactlyOnce(), NodeStatus::RUNNING);
+  // A new goal (a lane goal) arrives; the park drive would now succeed. The old bay's success
+  // must not be reported: the goal ends with FAILURE and the park drive is halted.
+  bb_->set<geometry_msgs::msg::PoseStamped>("goal", goalInMap(1.2, 0.0));
+  follow_succeeds_ = true;
+  EXPECT_EQ(tree_->tickExactlyOnce(), NodeStatus::FAILURE);
+  EXPECT_EQ(follow_.halts, 1);
+  EXPECT_EQ(follow_log_.size(), 2u);
+  EXPECT_NE(resultCode(), 95);   // not ParkedInBay's verdict: the judge never ran
+}
