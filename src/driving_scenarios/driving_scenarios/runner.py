@@ -21,7 +21,8 @@ Order of a run (the brief of this package's change):
                  after a PX4 watch stopped the run, evidence from PX4 (evidence.py)
 
 The runner stops a run by itself (ABORTED with the reason) when roll or pitch exceeds 15 deg,
-base_link is more than 0.30 m from every lane centre while driving to a position, an act's
+base_link is more than 0.30 m from every lane centre while driving to a position (except inside
+the bay that position lies in: bay parking, openspec change add-bay-parking), an act's
 timeout_s runs out, the pose feed is silent for 2 s of wall time, PX4's status or the action
 server disappears, or on SIGINT / SIGTERM. Before the runner has sent its first arm command
 nothing can move, and the same stops give NOT RUN. While PX4 reports armed two PX4 watches
@@ -198,12 +199,25 @@ def _wrap(a: float) -> float:
     return math.atan2(math.sin(a), math.cos(a))
 
 
+def inside_polygon(poly, x: float, y: float) -> bool:
+    """(x, y) inside the polygon [[x, y], ...] (ray casting; points on an edge may go either way)."""
+    inside = False
+    j = len(poly) - 1
+    for i in range(len(poly)):
+        (xi, yi), (xj, yj) = poly[i], poly[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
 class Runner:
     def __init__(self, scenario: Scenario, rover, truth, world, lanes, session: Dict[str, str],
                  environ: Dict[str, str], meta: Optional[Dict[str, Any]] = None,
                  sleep: Callable[[float], None] = time.sleep, monotonic: Callable[[], float] = time.monotonic,
                  poll_s: float = 0.005, log: Callable[[str], None] = print,
-                 evidence: Optional[Callable[[str], Dict[str, Any]]] = None):
+                 evidence: Optional[Callable[[str], Dict[str, Any]]] = None,
+                 bays: Optional[List[Dict[str, Any]]] = None):
         self.sc = scenario
         self.rover = rover
         self.truth = truth
@@ -229,6 +243,10 @@ class Runner:
         self._next_sample_t = -math.inf
         self._act_label = 'connect'
         self._lane_guard = False
+        # The lane map's bays ({'id', 'polygon', ...}); the lane guard does not apply inside the
+        # bay the act's goal lies in (a parking goal drives base_link into it).
+        self.bays = bays or []
+        self._guard_bay: Optional[Dict[str, Any]] = None
         self._guards = False                 # tilt, PX4 and action server stops (after the preconditions)
         self._may_move = False               # an arm command went out: stops are ABORTED, not NOT RUN
         self._arm_tried = False
@@ -362,7 +380,8 @@ class Runner:
                                               't': st.sim_t, 'commanded_mps': round(self._drive.cmd_min, 3),
                                               'still_s': self._drive.still_s}
                 self._stop(reason)
-        if check and self._lane_guard and (loc is None or loc['distance'] > LANE_ABORT_M):
+        if check and self._lane_guard and (loc is None or loc['distance'] > LANE_ABORT_M) and not (
+                self._guard_bay and inside_polygon(self._guard_bay['polygon'], st.x, st.y)):
             near = self.lanes.locate(st.x, st.y)
             if near is None or near['distance'] > LANE_ABORT_M:
                 self._stop(f'base_link left the lanes: {near["distance"] if near else math.inf:.2f} m from the '
@@ -727,6 +746,11 @@ class Runner:
         self.rover.clear_goal()
         has_goal = a.kind == 'acquire_position'
         self._lane_guard = has_goal
+        self._guard_bay = None
+        if has_goal and self.session.get('BAY_PARKING') == 'true':
+            # Only a bay-parking session drives into a bay; without it the guard stays everywhere.
+            p = a.position.pose
+            self._guard_bay = next((b for b in self.bays if inside_polygon(b['polygon'], p.x, p.y)), None)
         try:
             # A sample where the act starts (moved_m and the event measures count from it).
             self._next_sample_t = -math.inf
@@ -769,6 +793,7 @@ class Runner:
                                f'(stop trigger {trigger_text(act.stop_trigger)} did not hold)')
         finally:
             self._lane_guard = False
+            self._guard_bay = None
             rec['end_t'] = self._now
             rec['duration_s'] = self._now - t0
             rec['real_time_factor'] = self._rtf(t0, w0)

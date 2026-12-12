@@ -1,0 +1,174 @@
+// Bay parking without ROS types (openspec change add-bay-parking, "As built"): the bays of the
+// course's lane map, the hand-over pose on the lane beside a bay, a small geometric path from
+// where the rover stands into the bay, and the check of the parked pose. The behaviour tree nodes
+// BayGoal, BayParkingPath and ParkedInBay (plugins/bay_parking_nodes.cpp) and the unit tests use
+// the same functions.
+//
+// The path (planBayPath): Dubins-type pieces of one turning radius, driven forward into a
+// perpendicular bay (nose in) and in reverse into a parallel bay:
+//   a straight of 0..max_lead_m, then arc - straight - arc (the four Dubins words LSL, LSR, RSL,
+//   RSR), ending at the bay's parked pose; for a parallel bay the reverse part may end up to
+//   max_pull_m beyond the parked pose (deeper in the bay), and a forward straight then pulls the
+//   rover to it (one cusp).
+// Of all these candidates the one whose swept outline keeps the largest distance from the edge
+// of the region "own lane + bay" wins (ties: the shorter one). A candidate whose outline comes
+// closer than min_clearance_m to that edge, or leaves it, is not taken; when none is left the
+// path is refused with the reason.
+#ifndef ACKERMANN_NAV2_BRINGUP__BAY_PARKING_HPP_
+#define ACKERMANN_NAV2_BRINGUP__BAY_PARKING_HPP_
+
+#include <string>
+#include <vector>
+
+namespace ackermann_nav2_bringup
+{
+
+struct Pose2
+{
+  double x{0.0};
+  double y{0.0};
+  double yaw{0.0};
+};
+
+struct Point2
+{
+  double x{0.0};
+  double y{0.0};
+};
+
+/// A bay of the lane map with the centre line of the lane beside it.
+struct Bay
+{
+  std::string id;
+  bool parallel{false};          ///< kind "parallel" (reverse in) or "perpendicular" (nose in)
+  std::vector<Point2> polygon;   ///< the bay's painted rectangle (convex)
+  Pose2 parked;                  ///< base_link when parked
+  std::string lane;              ///< id of the lane piece beside the bay
+  std::vector<Point2> lane_centre;   ///< its centre line, in driving direction
+  double lane_half_width{0.2};
+};
+
+/// The bays of a lane map (course_map's lane_map.json) and its frame. ok() false: error says why.
+struct LaneMapBays
+{
+  std::string frame_id;
+  std::vector<Bay> bays;
+  std::string error;
+  bool ok() const {return error.empty();}
+};
+
+/// Reads the bays from the text of a lane_map.json. A bay's lane is the lane piece of the bay's
+/// road on the bay's side (right-hand traffic: forward lane for a bay on the right) whose centre
+/// line passes nearest to the bay's parked pose.
+LaneMapBays parseLaneMapBays(const std::string & json_text);
+LaneMapBays loadLaneMapBays(const std::string & path);
+
+/// The bay whose polygon holds (x, y) (edges count as inside), or nullptr.
+const Bay * bayAt(const LaneMapBays & map, double x, double y);
+const Bay * bayById(const LaneMapBays & map, const std::string & id);
+
+bool insidePolygon(const std::vector<Point2> & polygon, double x, double y);
+
+/// The hand-over pose on the bay's lane centre, heading along the lane: perpendicular_m before
+/// the parked pose's projection on the lane (perpendicular bay), parallel_m past it (parallel
+/// bay). False (with the reason) when that point is off the lane piece or the lane is not
+/// straight between the two points (heading change above 0.01 rad).
+bool handoverPose(
+  const Bay & bay, double perpendicular_m, double parallel_m, Pose2 & out, std::string & error);
+
+/// The rover's outline from base_link (the costmaps' footprint without padding).
+struct Outline
+{
+  double front_m{0.237};
+  double rear_m{0.066};
+  double half_width_m{0.087};
+};
+
+struct BayPathParams
+{
+  double radius_m{0.45};           ///< every arc; the stack's minimum_turning_radius
+  double max_lead_m{0.6};          ///< longest straight before the arcs
+  double lead_step_m{0.05};
+  double max_pull_m{0.30};         ///< parallel bay: longest forward pull after the reverse part
+  double pull_step_m{0.01};
+  double min_clearance_m{0.01};    ///< closest the outline may come to the edge of lane + bay
+  double spacing_m{0.02};          ///< distance between path poses
+  Outline outline;
+};
+
+struct PathPose2
+{
+  double x{0.0};
+  double y{0.0};
+  double yaw{0.0};      ///< the rover's heading (not the direction of travel)
+  int direction{1};     ///< +1 forward, -1 reverse
+};
+
+struct BayPathResult
+{
+  bool ok{false};
+  std::string error;               ///< why there is no path
+  std::vector<PathPose2> poses;    ///< first pose = start, last = the bay's parked pose
+  /// With a cusp (parallel bay, forward pull): poses[0..cusp_index] are driven in reverse and
+  /// poses[cusp_index..] forward; the cusp pose belongs to both parts. Without one cusp_index is
+  /// the last index.
+  bool has_cusp{false};
+  std::size_t cusp_index{0};
+  double clearance_m{0.0};         ///< smallest distance of the swept outline from the region's edge
+  double length_m{0.0};
+  std::string description;         ///< pieces and lengths, for the log
+};
+
+/// The signed distance of a point from the edge of the region "lane band (the lane centre line
+/// +- lane_half_width) or bay polygon": positive inside. Exact up to the sampling of the edge
+/// (0.005 m). Exposed for the tests.
+class BayRegion
+{
+public:
+  BayRegion(const Bay & bay, double x_min, double x_max, double y_min, double y_max);
+  double clearance(double x, double y) const;
+  bool inside(double x, double y) const;
+
+private:
+  std::vector<Point2> polygon_;
+  double half_width_;
+  std::vector<Point2> centre_;   // the lane centre's points near the area
+  std::vector<Point2> edge_;     // samples of the region's edge
+  double laneDistance(double x, double y) const;
+  // A grid of clearance values (0.01 m) over the area, read with bilinear interpolation.
+  double x0_, y0_, cell_;
+  int nx_, ny_;
+  std::vector<double> grid_;
+  double exactClearance(double x, double y) const;
+};
+
+/// The rover's outline at pose (x, y, yaw) sampled along its edges (at most step_m apart).
+std::vector<Point2> outlinePoints(const Outline & o, double x, double y, double yaw, double step_m);
+
+/// The path from start into the bay (see the file comment).
+BayPathResult planBayPath(const Pose2 & start, const Bay & bay, const BayPathParams & params);
+
+/// Where a pose stands against the bay's parked pose: along and across the parked heading,
+/// heading difference (rad, (-pi, pi]).
+struct ParkError
+{
+  double along_m{0.0};
+  double across_m{0.0};
+  double yaw_rad{0.0};
+};
+ParkError parkError(const Pose2 & pose, const Bay & bay);
+
+struct ParkLimits
+{
+  double along_m{0.0};
+  double across_m{0.0};
+  double yaw_rad{0.0};
+};
+/// True when |along|, |across| and |yaw| are within the limits; text gives the numbers.
+bool parkedWithin(const ParkError & e, const ParkLimits & limits, std::string & text);
+
+double wrapAngle(double a);
+
+}  // namespace ackermann_nav2_bringup
+
+#endif  // ACKERMANN_NAV2_BRINGUP__BAY_PARKING_HPP_

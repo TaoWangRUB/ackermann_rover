@@ -72,8 +72,9 @@ backtrace was refused, `scripts/run_scenario.sh` takes it as the container's roo
 | NOT RUN | 3 | the scenario could not start (reason given); nothing was judged |
 
 The runner stops a run by itself (cancel the goal, forced disarm, ABORTED) when roll or pitch
-exceeds 15 deg, base_link is more than 0.30 m from every lane centre while driving to a position,
-an act's `timeout_s` runs out, the pose feed is silent for 2 s of wall time, PX4's status or the
+exceeds 15 deg, base_link is more than 0.30 m from every lane centre while driving to a position
+(not while it is inside the bay that position lies in: bay parking, `start_sim_session.sh
+--bay-parking`), an act's `timeout_s` runs out, the pose feed is silent for 2 s of wall time, PX4's status or the
 Nav2 action server disappears, or on SIGINT / SIGTERM. The same stops before the first arm command
 give NOT RUN. Whatever happens, the end cancels a running goal, disarms (forced, after a zero
 velocity) and waits until PX4 reports it, removes every box the run added, and checks that the

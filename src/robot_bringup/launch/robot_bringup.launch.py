@@ -170,6 +170,15 @@ ARGUMENTS = [
                     '(lane_controller:=frenet with a course that has lanes); off by default.'
     ),
     DeclareLaunchArgument(
+        'bay_parking',
+        default_value='false',
+        choices=['true', 'false'],
+        description='Bay parking (ackermann_nav2_bringup bay_parking): a goal in a bay of the '
+                    "course's lane map is parked in that bay. Needs a course with lanes, "
+                    'lane_controller:=frenet, reversible_drive:=true and drive_mode:=speed_rate; '
+                    'off by default (simulator only, start_sim_session.sh --bay-parking).'
+    ),
+    DeclareLaunchArgument(
         'nav2_params_file',
         default_value=TextSubstitution(
             text=os.path.join(
@@ -1028,6 +1037,7 @@ def generate_launch_description() -> LaunchDescription:
             'speed_params': LaunchConfiguration('nav2_speed_params'),
             'lane_borrow': LaunchConfiguration('lane_borrow'),
             'drive_mode': LaunchConfiguration('drive_mode'),
+            'bay_parking': LaunchConfiguration('bay_parking'),
         }.items()
     )
 

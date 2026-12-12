@@ -1,0 +1,90 @@
+<!--
+  The lane tree (navigate_to_pose_on_lanes_reversible.xml) with bay parking (openspec change
+  add-bay-parking, "As built"). Used only with nav2_bringup.launch.py bay_parking:=true (the
+  simulator session's start_sim_session.sh - -bay-parking); with it false the launch file takes
+  the lane tree as before.
+
+  A goal inside a bay of the course's lane map is a parking goal for that bay (BayGoal, this
+  package's ackermann_lane_goal_bt_nodes; the launch file sets lane_map to the lane_map.json beside
+  the route graph):
+    1. the lane part, unchanged, drives to the bay's hand-over pose on the lane beside the bay
+       (1.00 m before a perpendicular bay, 0.90 m past a parallel bay's parked pose) and stops;
+    2. a 1 s wait, then BayParkingPath plans a small geometric path from where the rover stands
+       to the bay's parked pose (0.45 m arcs and straights; forward into a perpendicular bay,
+       reverse into a parallel bay with a short forward pull after the cusp), refused (error 94)
+       when the rover's outline would leave the own lane and the bay;
+    3. FollowPath with the controller ParkPath (Regulated Pure Pursuit, allow_reversing) and the
+       goal checker park_goal_checker, one direction at a time: the second part after the cusp
+       only when there is one (has_cusp);
+    4. a 1 s wait, then ParkedInBay judges the stack's own pose against the bay's parked pose with
+       the limits of the scenarios park_nose_in.yaml and park_parallel.yaml (error 95 outside).
+  Any other goal is a lane goal exactly as in the lane tree: BayGoal passes the goal through
+  (lane_goal) and leaves bay_id empty, so the parking part is skipped (Precondition).
+  The course position guard holds over both parts. No retry of the parking part and no leaving a
+  bay (not in this change). Error codes in bay_parking_error_code / _msg (the launch file adds the
+  name to bt_navigator's error_code_names).
+
+  Everything else (route, EndPathAtGoal, FollowLane, the recovery that never clears a costmap) is
+  the lane tree's; see its comment.
+-->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <ReactiveSequence name="LaneGoalNeedsConfirmedCoursePosition">
+      <CoursePositionConfirmed status_topic="/course_localizer/status" max_age_s="3.0" error_code_id="{course_position_error_code}" error_msg="{course_position_error_msg}"/>
+      <Sequence name="LanesThenBay">
+        <RecoveryNode number_of_retries="6" name="NavigateRecovery">
+          <PipelineSequence name="NavigateOnLanes">
+            <ControllerSelector selected_controller="{selected_controller}" default_controller="FollowPath" topic_name="controller_selector"/>
+            <GoalUpdatedController>
+              <Sequence name="RouteEndingAtTheGoal">
+                <HoldGoalInFrame input_goal="{goal}" frame="{route_frame}" output_goal="{route_goal}"/>
+                <BayGoal goal="{route_goal}" lane_map="" lane_goal="{lane_goal}" bay_id="{bay_id}" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
+                <ComputeRoute use_poses="true" goal="{lane_goal}" path="{route_path}" route="{route}" error_code_id="{compute_path_error_code}"/>
+                <EndPathAtGoal input_path="{route_path}" goal="{lane_goal}" output_path="{path}" tail_m="0.6" max_extension_m="0.3" max_goal_offset_m="0.5" topic_name="lane_plan"/>
+              </Sequence>
+            </GoalUpdatedController>
+            <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}"/>
+          </PipelineSequence>
+          <Sequence>
+            <Fallback>
+              <WouldAControllerRecoveryHelp error_code="{follow_path_error_code}"/>
+              <AreErrorCodesPresent error_code="{compute_path_error_code}" error_codes_to_check="400;401;403;404"/>
+            </Fallback>
+            <ReactiveFallback name="RecoveryFallback">
+              <GoalUpdated/>
+              <RoundRobin name="RecoveryActions">
+                <Wait wait_duration="5.0"/>
+                <BackUp backup_dist="0.30" backup_speed="0.15" error_code_id="{backup_code_id}"/>
+              </RoundRobin>
+            </ReactiveFallback>
+          </Sequence>
+        </RecoveryNode>
+        <Precondition if="bay_id != ''" else="SUCCESS">
+          <!-- A new goal while parking ends this one (no stale success for the old bay): each tick
+               checks that the goal now still lies in the bay being parked in. Not Inverter +
+               GoalUpdated: the reactive parent halts it while the park drive runs, so it reads
+               the goal anew each tick and never sees a change (test NewGoalWhileParkingEndsTheGoal). -->
+          <ReactiveSequence name="NoNewGoalWhileParking">
+          <HoldGoalInFrame input_goal="{goal}" frame="{route_frame}" output_goal="{goal_now}"/>
+          <BayGoal goal="{goal_now}" lane_map="" lane_goal="{lane_goal_now}" bay_id="{bay_id_now}" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
+          <ScriptCondition code="bay_id_now == bay_id"/>
+          <Sequence name="IntoTheBay">
+            <Wait wait_duration="1.0"/>
+            <BayParkingPath lane_map="" bay_id="{bay_id}" path="{park_path}" path_after_cusp="{park_path_after_cusp}" has_cusp="{park_has_cusp}" topic_name="lane_plan" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
+            <FollowPath path="{park_path}" controller_id="ParkPath" goal_checker_id="park_goal_checker" progress_checker_id="progress_checker" error_code_id="{follow_path_error_code}"/>
+            <Precondition if="park_has_cusp" else="SUCCESS">
+              <Sequence name="AfterTheCusp">
+                <Wait wait_duration="1.0"/>
+                <FollowPath path="{park_path_after_cusp}" controller_id="ParkPath" goal_checker_id="park_goal_checker" progress_checker_id="progress_checker" error_code_id="{follow_path_error_code}"/>
+              </Sequence>
+            </Precondition>
+            <Wait wait_duration="1.0"/>
+            <!-- park_nose_in.yaml and park_parallel.yaml stop_error limits, unchanged. -->
+            <ParkedInBay lane_map="" bay_id="{bay_id}" perpendicular_along_m="0.123" perpendicular_across_m="0.103" perpendicular_yaw_deg="28" parallel_along_m="0.17" parallel_across_m="0.073" parallel_yaw_deg="19" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
+          </Sequence>
+          </ReactiveSequence>
+        </Precondition>
+      </Sequence>
+    </ReactiveSequence>
+  </BehaviorTree>
+</root>

@@ -190,6 +190,19 @@ ARGUMENTS = [
         ),
     ),
     DeclareLaunchArgument(
+        'bay_parking',
+        default_value='false',
+        choices=['true', 'false'],
+        description=(
+            'Bay parking (openspec change add-bay-parking): a NavigateToPose goal inside a bay of '
+            "the course's lane map drives the lanes to the bay's hand-over pose and then a small "
+            'geometric path into the bay with Regulated Pure Pursuit (controller ParkPath), and '
+            'succeeds only when the rover stands in the bay. Needs route_graph with lane_map.json '
+            'beside it, lane_controller:=frenet, reversible_drive:=true and '
+            'drive_mode:=speed_rate. Off by default: the same trees and parameters as without it'
+        ),
+    ),
+    DeclareLaunchArgument(
         'navigate_through_poses_bt',
         default_value='',
         description=(
@@ -246,9 +259,36 @@ LANE_GOAL_NAVIGATOR = 'ackermann_nav2_bringup::NavigateToPoseWithErrorMsg'
 COURSE_POSITION_ERROR_CODE = 'course_position_error_code'
 # Nav2's own default when the parameter file names none.
 NAV2_DEFAULT_ERROR_CODE_NAMES = ['compute_path_error_code', 'follow_path_error_code']
+# Bay parking (bay_parking:=true): its tree, its controller overlay and its blackboard error code
+# (BayGoal, BayParkingPath, ParkedInBay: 94 no path into the bay, 95 not parked).
+BAY_PARKING_TREE = 'navigate_to_pose_on_lanes_parking_reversible.xml'
+BAY_PARKING_PARAMS = 'nav2_params_bay_parking.yaml'
+BAY_PARKING_ERROR_CODE = 'bay_parking_error_code'
 
 
-def lane_bt_navigator_params(params_file):
+def bay_parking_conditions(route_graph, lane_controller, is_reversible, drive_mode, bt_xml_given):
+    """The lane map file for bay_parking:=true, or RuntimeError naming what is missing."""
+    missing = []
+    if not route_graph:
+        missing.append('a route_graph (a course with lanes)')
+    if lane_controller != 'frenet':
+        missing.append(f'lane_controller:=frenet (not {lane_controller})')
+    if not is_reversible:
+        missing.append('reversible_drive:=true (a parallel bay is entered in reverse)')
+    if drive_mode != 'speed_rate':
+        missing.append(f'drive_mode:=speed_rate (not {drive_mode}: Regulated Pure Pursuit sends '
+                       'a yaw rate)')
+    if bt_xml_given:
+        missing.append('no bt_xml (bay parking brings its own tree)')
+    lane_map = os.path.join(os.path.dirname(route_graph), 'lane_map.json') if route_graph else ''
+    if route_graph and not os.path.isfile(lane_map):
+        missing.append(f'the lane map beside the route graph ({lane_map})')
+    if missing:
+        raise RuntimeError('bay_parking:=true needs ' + '; '.join(missing))
+    return lane_map
+
+
+def lane_bt_navigator_params(params_file, bay_parking=False):
     """bt_navigator parameters added for lane goals, on top of the parameter file.
 
     plugin_lib_names gets the lane tree nodes, error_code_names the course position guard's
@@ -283,6 +323,8 @@ def lane_bt_navigator_params(params_file):
         plugins.append(LANE_GOAL_BT_PLUGIN_LIB)
     if COURSE_POSITION_ERROR_CODE not in codes:
         codes.append(COURSE_POSITION_ERROR_CODE)
+    if bay_parking and BAY_PARKING_ERROR_CODE not in codes:
+        codes.append(BAY_PARKING_ERROR_CODE)
     params = {
         'plugin_lib_names': plugins,
         'error_code_names': codes,
@@ -468,7 +510,15 @@ def follow_lane_borrow_params(route_graph):
                     f'{lane_map_file}')
 
 
-def _trees_for_follow_lane(nav_to_pose_xml, other_xmls):
+def _own_controller(node):
+    """A FollowPath node that names its own controller and both checkers (the bay parking tree's
+    ParkPath nodes): left as it is."""
+    controller = node.get('controller_id') or ''
+    return bool(controller) and not controller.startswith('{') and \
+        bool(node.get('goal_checker_id')) and bool(node.get('progress_checker_id'))
+
+
+def _trees_for_follow_lane(nav_to_pose_xml, other_xmls, lane_map=''):
     """Copies of the behaviour trees for lane_controller:=frenet, in a new temporary directory.
 
     The controller server then has two goal checkers and two progress checkers, so every
@@ -479,6 +529,9 @@ def _trees_for_follow_lane(nav_to_pose_xml, other_xmls):
     other trees get general_goal_checker and Nav2's own progress_checker, as before. The
     package's tree files stay the single source; a tree that does not have the expected nodes
     stops the launch instead of running with the wrong controller.
+    Bay parking's tree: its FollowPath nodes that name their own controller and checkers stay
+    as they are, and every node with a lane_map attribute gets lane_map (the lane trees have
+    neither, so their copies are the same as before).
     Returns (nav_to_pose copy, [copies of other_xmls]).
     """
     import tempfile
@@ -488,7 +541,7 @@ def _trees_for_follow_lane(nav_to_pose_xml, other_xmls):
 
     def rewrite(src, lane):
         tree = ET.parse(src)
-        follow = list(tree.getroot().iter('FollowPath'))
+        follow = [n for n in tree.getroot().iter('FollowPath') if not (lane and _own_controller(n))]
         if not follow:
             raise RuntimeError(f'lane_controller:=frenet: no FollowPath node in {src}')
         for node in follow:
@@ -507,6 +560,10 @@ def _trees_for_follow_lane(nav_to_pose_xml, other_xmls):
                     f'lane_controller:=frenet: {src} does not select its controller with one '
                     'ControllerSelector (default FollowPath) feeding every FollowPath')
             selectors[0].set('default_controller', 'FollowLane')
+        if lane_map:
+            for node in tree.getroot().iter():
+                if 'lane_map' in node.attrib:
+                    node.set('lane_map', lane_map)
         dst = os.path.join(out_dir, os.path.basename(src))
         tree.write(dst, encoding='unicode')
         return dst
@@ -552,6 +609,16 @@ def launch_setup(context, *args, **kwargs):
             bt_dir,
             f'navigate_to_pose_on_lanes_{drive}.xml' if on_lanes else f'navigate_to_pose_{drive}.xml')
     )
+    # Bay parking: its own tree (the lane tree with the parking part), only when everything it
+    # needs is there; otherwise the launch stops with the reason.
+    bay_parking = LaunchConfiguration('bay_parking').perform(context).strip().lower() == 'true'
+    bay_lane_map = ''
+    if bay_parking:
+        bay_lane_map = bay_parking_conditions(
+            route_graph, LaunchConfiguration('lane_controller').perform(context), is_reversible,
+            LaunchConfiguration('drive_mode').perform(context).strip().lower(),
+            bool(LaunchConfiguration('bt_xml').perform(context)))
+        bt_xml = os.path.join(bt_dir, BAY_PARKING_TREE)
     navigate_through_poses_bt = (
         LaunchConfiguration('navigate_through_poses_bt').perform(context)
         or os.path.join(bt_dir, f'navigate_through_poses_{drive}.xml')
@@ -570,7 +637,7 @@ def launch_setup(context, *args, **kwargs):
             raise RuntimeError('lane_controller:=frenet needs the package\'s lane tree; '
                                'bt_xml is set')
         bt_xml, (navigate_through_poses_bt,) = _trees_for_follow_lane(
-            bt_xml, [navigate_through_poses_bt])
+            bt_xml, [navigate_through_poses_bt], bay_lane_map)
         follow_lane_info.append(LogInfo(
             msg=f'lane_controller:=frenet: the lane tree drives with FollowLane, '
                 f'lane_goal_checker and lane_progress_checker ({bt_xml}); free space keeps '
@@ -734,6 +801,24 @@ def launch_setup(context, *args, **kwargs):
                 msg='FollowLane: lane_borrow:=false, it keeps to its lane and stops before a box '
                 'that blocks it'))
 
+    # Bay parking: the controller ParkPath and its goal checker (overlay after FollowLane's, before
+    # the speed profile). Without bay_parking nothing is added.
+    if bay_parking:
+        controller_params.append(ParameterFile(
+            RewrittenYaml(
+                source_file=os.path.join(
+                    get_package_share_directory('ackermann_nav2_bringup'),
+                    'config', BAY_PARKING_PARAMS),
+                root_key=namespace,
+                param_rewrites={},
+                convert_types=True,
+            ),
+            allow_substs=True,
+        ))
+        follow_lane_info.append(LogInfo(
+            msg=f'bay_parking:=true: goals in a bay of {bay_lane_map} are parked (tree {bt_xml}, '
+                f'controller ParkPath, {BAY_PARKING_PARAMS})'))
+
     controller_params += speed_params
 
     # The collision monitor limits the speed only (monitor_speed_only, resolved above for the
@@ -758,7 +843,7 @@ def launch_setup(context, *args, **kwargs):
     # Lane goals: the lane trees' BT nodes (course position guard, goal held in the route's
     # frame, path ending at the goal), the navigator that reports why a goal failed, and the
     # route server's frame for the trees.
-    lane_navigator_params = lane_bt_navigator_params(params_file) if on_lanes else {}
+    lane_navigator_params = lane_bt_navigator_params(params_file, bay_parking) if on_lanes else {}
 
     # Drive along the lanes: the route server and the relay that keeps the
     # followed path visible to the Control Center (scripts/route_plan_relay.py).

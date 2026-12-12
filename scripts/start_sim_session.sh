@@ -54,6 +54,12 @@
 #                       lane_borrow:=true; not in junction zones, not on a
 #                       path's last metre). Default off: it stops before the
 #                       box. Needs a course and --lane-controller frenet.
+#   --bay-parking      a goal in a bay of the course's lane map is parked in
+#                       that bay: the lanes to the bay's hand-over pose, then a
+#                       small geometric path into it with Regulated Pure Pursuit
+#                       (robot_bringup bay_parking:=true; openspec change
+#                       add-bay-parking). Default off. Needs a course and
+#                       --lane-controller frenet and --drive-mode speed_rate.
 #   --course-start markers|place:NAME|pose:X,Y,YAW_DEG|remembered|auto
 #                       where the first course position comes from
 #                       (robot_bringup course_start, default markers): a
@@ -110,7 +116,7 @@
 # The ROS waits of a stage run as one call of scripts/lib/session_wait.py in
 # the container: one ROS node for all of them, not a ros2 command line call
 # per check. Once ready, the start writes the options it was started with
-# (SPEED_PROFILE=sim or rover, LANE_BORROW=true or false and DRIVE_MODE=speed_rate
+# (SPEED_PROFILE=sim or rover, LANE_BORROW and BAY_PARKING=true or false and DRIVE_MODE=speed_rate
 # or manual among them) to
 # ${XDG_RUNTIME_DIR:-/tmp}/sim_session_<domain>/session.env on the host and
 # /tmp/sim_session_<domain>/session.env in the container (run_scenario.sh and
@@ -180,6 +186,8 @@ SPEED_PROFILE="sim"
 # Lane borrowing of the frenet lane controller (--lane-borrow): "false" (default) or "true".
 # Written to session.env so that a scenario can say whether it needs it.
 LANE_BORROW="false"
+# Bay parking (--bay-parking): "false" (default) or "true". Written to session.env.
+BAY_PARKING="false"
 # PX4 drive mode (--drive-mode, see Drive mode in the header): "speed_rate" (default) or "manual".
 # Written to session.env so that every scenario result names it.
 DRIVE_MODE="speed_rate"
@@ -222,6 +230,7 @@ while [[ $# -gt 0 ]]; do
         --gui)       GUI="true"; shift ;;
         --rover-speed) SPEED_PROFILE="rover"; shift ;;
         --lane-borrow) LANE_BORROW="true"; shift ;;
+        --bay-parking) BAY_PARKING="true"; shift ;;
         --drive-mode)   need_value "$@"; DRIVE_MODE="$2"; shift 2 ;;
         --drive-mode=*) DRIVE_MODE="${1#--drive-mode=}"; shift ;;
         --domain)    need_value "$@"; DOMAIN="$2"; shift 2 ;;
@@ -255,6 +264,14 @@ if [[ "${LANE_BORROW}" == "true" ]]; then
         || { echo "ERROR: --lane-borrow needs a course with lanes; not with --course none" >&2; exit 2; }
     [[ "${LANE_CONTROLLER}" == "frenet" ]] \
         || { echo "ERROR: --lane-borrow is a mode of the frenet lane controller; not with --lane-controller ${LANE_CONTROLLER}" >&2; exit 2; }
+fi
+if [[ "${BAY_PARKING}" == "true" ]]; then
+    [[ "${COURSE}" != "none" && -n "${COURSE}" ]] \
+        || { echo "ERROR: --bay-parking needs a course with lanes; not with --course none" >&2; exit 2; }
+    [[ "${LANE_CONTROLLER}" == "frenet" ]] \
+        || { echo "ERROR: --bay-parking needs --lane-controller frenet; not ${LANE_CONTROLLER}" >&2; exit 2; }
+    [[ "${DRIVE_MODE}" == "speed_rate" ]] \
+        || { echo "ERROR: --bay-parking needs --drive-mode speed_rate; not ${DRIVE_MODE}" >&2; exit 2; }
 fi
 [[ -z "${START_POSE_ERROR}" || "${START_POSE_ERROR}" =~ ^${NUM},${NUM},${NUM}$ ]] \
     || { echo "ERROR: --start-pose-error must be ALONG,ACROSS,YAW_DEG, e.g. 0.10,0.08,8" >&2; exit 2; }
@@ -602,6 +619,14 @@ EOF
         esac
     done <<< "${check}"
 fi
+if [[ "${BAY_PARKING}" == "true" ]] && (( COURSE_ROADS == 0 )); then
+    echo "ERROR: --bay-parking needs a course with lanes; ${COURSE} has no roads" >&2
+    exit 2
+fi
+if [[ "${BAY_PARKING}" == "true" ]]; then
+    in_ct "grep -q \"'bay_parking'\" /workspace/install/robot_bringup/share/robot_bringup/launch/robot_bringup.launch.py && test -f /workspace/install/ackermann_nav2_bringup/share/ackermann_nav2_bringup/config/nav2_params_bay_parking.yaml" \
+        || { echo "ERROR: the installed robot_bringup or ackermann_nav2_bringup has no bay parking (build them)" >&2; exit 2; }
+fi
 if [[ "${LANE_BORROW}" == "true" ]] && (( COURSE_ROADS == 0 )); then
     echo "ERROR: --lane-borrow needs a course with lanes; ${COURSE} has no roads" >&2
     exit 2
@@ -642,6 +667,11 @@ elif [[ "${LANE_CONTROLLER}" == "frenet" ]]; then
         echo "  Lane borrow:   on (--lane-borrow): passes a blocked lane through the oncoming lane where allowed"
     else
         echo "  Lane borrow:   off: stops before a box in its lane"
+    fi
+    if [[ "${BAY_PARKING}" == "true" ]]; then
+        echo "  Bay parking:   on (--bay-parking): a goal in a bay parks in it (lanes to the hand-over pose, then Regulated Pure Pursuit)"
+    else
+        echo "  Bay parking:   off: a goal in a bay ends on the lane beside it"
     fi
 else
     echo "  Lane goals:    MPPI (FollowPath), as free space"
@@ -705,6 +735,7 @@ SIM_CMD+=" nav2:=true nav2_controller:=mppi reversible_drive:=true rviz:=false"
 SIM_CMD+=" ${COURSE_ARGS}"
 SIM_CMD+=" lane_controller:=${LANE_CONTROLLER} drive_mode:=${DRIVE_MODE}"
 [[ "${LANE_BORROW}" != "true" ]] || SIM_CMD+=" lane_borrow:=true"
+[[ "${BAY_PARKING}" != "true" ]] || SIM_CMD+=" bay_parking:=true"
 [[ "${SPEED_PROFILE}" != "sim" ]] || SIM_CMD+=" nav2_speed_params:=${NAV2_SPEED_FILE}"
 [[ -z "${ODOM_DRIFT}" ]] || SIM_CMD+=" sim_odom_drift:=${ODOM_DRIFT}"
 SIM_CMD+=" 'gazebo_args:=${GAZEBO_ARGS}'"
@@ -897,6 +928,7 @@ SESSION_ENV_TEXT="$(
         "LANE_CONTROLLER=${LANE_CONTROLLER}" \
         "SPEED_PROFILE=${SPEED_PROFILE}" \
         "LANE_BORROW=${LANE_BORROW}" \
+        "BAY_PARKING=${BAY_PARKING}" \
         "DRIVE_MODE=${DRIVE_MODE}" \
         "LANE_MARKINGS=${LANE_MARKINGS}" \
         "COURSE_MARKERS=${COURSE_MARKERS}" \

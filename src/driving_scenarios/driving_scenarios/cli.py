@@ -216,13 +216,15 @@ def main(argv=None) -> int:
     world = session.get('WORLD', 'warehouse')
     wp = sc.course_obj.sim_world_pose
     course_in_world = (wp.x, wp.y, wp.yaw) if wp is not None else (0.0, 0.0, 0.0)
-    lanes = LaneModel(lane_map(sc.layout))
+    lm = lane_map(sc.layout)
+    lanes = LaneModel(lm)
     truth = GazeboTruth(world, course_in_world)
     gz_world = GazeboWorld(world, course_in_world)
     rover = RosRover()
     session_name = session.get('SESSION_NAME') or os.environ.get('SIM_SESSION', '')
     runner = Runner(sc, rover, truth, gz_world, lanes, session, dict(os.environ), meta=meta, log=say,
-                    evidence=lambda kind: px4_evidence.collect(result_dir, session_name))
+                    evidence=lambda kind: px4_evidence.collect(result_dir, session_name),
+                    bays=lm.get('bays'))
     try:
         result = runner.run()
     finally:

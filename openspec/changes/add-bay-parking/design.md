@@ -1,0 +1,570 @@
+## As built (2026-12-12): the functional part only
+
+The lead's scope for this round, in the user's words: "Do not over engineering. Only focus on
+functional part for parking." What was built differs from the decisions below where this section
+says so; the decisions are left as written for the parts still to come.
+
+| Decision | As built |
+|---|---|
+| D1 parking goal | As designed: `BayGoal` tests the goal (held in the course frame) against every bay polygon of `lane_map.json`; inside one, the target is that bay's `parked_pose`, the goal's heading is not used. |
+| D2 hand-over | Computed by `BayGoal` from the lane map (projection of the parked pose on the bay's lane centre line, 1.00 m before a perpendicular bay, 0.90 m past a parallel bay's parked pose, refused off the lane piece or where the lane is not straight). `course_map` is unchanged (no `handover`, `exit`, `zone`, `room` in the lane map). The lane part is today's lane subtree with the hand-over pose as its goal. No skip rule. |
+| D3 manoeuvre | **Not Smac** (the probe of 2026-12-12: Smac's Reeds-Shepp path into P1 used 1.2 m arcs, 7 cm forward stubs and crossed into P2). One small geometric generator for both bay kinds, `planBayPath` in `src/bay_parking.cpp` (no ROS types), run once per goal by the BT node `BayParkingPath` from the pose where the rover stopped: a straight of 0 to 0.6 m, then arc - straight - arc (the four Dubins words) with radius 0.45 m to the parked pose; forward into a perpendicular bay; in reverse into a parallel bay, where the reverse part may end up to 0.30 m deeper in the bay and a forward straight then pulls the rover to the parked pose (one cusp). Of these candidates the one whose swept outline keeps the largest distance from the edge of "own lane + bay" is taken. Why a function in the BT library: the bay and the lane come from the lane map, which only the tree reads; no planner-server parameter changes (the probe: setting Smac parameters at run time reset Nav2). Why the forward pull: without it every reverse S ending at P1's parked pose left lane + bay by 0.052 m (the front corner over P2's line; prototype, lead straights 0 to 1.0 m, hand-over 0.9 to 1.4 m); ending 0.14 m deeper keeps 0.034 m (unit test). |
+| D4 zone | Reduced to the generator's own check: the rover's outline (front 0.237, rear 0.066, half width 0.087 m) along the whole path inside the band of the bay's lane (centre line +- half the lane width) or the bay polygon, at least 0.01 m from its edge; otherwise error 94 with the reason. No `zone` in the lane map, no `PathInZone` node. |
+| D5 controller | As designed: `ParkPath` = Regulated Pure Pursuit, 0.30 m/s, look-ahead 0.20 m, `allow_reversing`, collision detection on the local costmap; velocity smoother and collision monitor in the path as before. Changed: `park_goal_checker` is Nav2's `PositionGoalChecker` (0.08 m, position only; the heading is judged by D6), and the path is driven in two FollowPath calls split at the cusp (a goal checker on the whole path ended the reverse part where it passes near the parked pose). A 1 s wait before planning and before the judge. |
+| D6 judge | `ParkedInBay` with the scenario files' limits (perpendicular 0.123 / 0.103 m / 28 deg, parallel 0.17 / 0.073 m / 19 deg), no estimate margin; outside: error 95 with the numbers. No second attempt (correction move: not in this round). |
+| D7 | Nothing built beyond D5. |
+| D8 leaving | Not built. A goal sent while the rover stands in a bay is driven by the lane part as before (FollowLane cannot back out). |
+| D9 tree | `navigate_to_pose_on_lanes_parking_reversible.xml`: the lane tree with `BayGoal` in its route sequence (route to `lane_goal`), then `Precondition bay_id != ''`: wait, `BayParkingPath`, FollowPath(ParkPath), the part after the cusp if any, wait, `ParkedInBay`. A lane goal runs exactly as in the lane tree (the lane trees' unit tests run on it too). Error codes in `bay_parking_error_code` / `_msg`. |
+| D10 switch | `bay_parking` launch argument of `nav2_bringup.launch.py` and `robot_bringup.launch.py`, default false: the same trees and parameters for every node (launch test). True needs a route graph with `lane_map.json` beside it, `lane_controller:=frenet`, `reversible_drive:=true`, `drive_mode:=speed_rate` and no `bt_xml`, else the launch stops with the reason. `start_sim_session.sh --bay-parking`, `BAY_PARKING` in `session.env`. No `session: bay_parking` key for scenarios (a scenario run uses the running session; `run_scenario.sh --fresh` would start one without bay parking). |
+| D11 runner | The lane guard does not apply while base_link is inside the polygon of the bay the act's goal lies in (not a zone). The scenario files are unchanged. |
+
+Files: `src/ackermann_nav2_bringup/` `include/.../bay_parking.hpp`, `src/bay_parking.cpp`,
+`include/.../plugins/bay_parking_nodes.hpp`, `src/plugins/bay_parking_nodes.cpp` (registered in
+`ackermann_lane_goal_bt_nodes`), `behavior_trees/navigate_to_pose_on_lanes_parking_reversible.xml`,
+`config/nav2_params_bay_parking.yaml`, `launch/nav2_bringup.launch.py`, `CMakeLists.txt`,
+`package.xml`, tests `test/test_bay_parking.cpp`, `test/test_bay_parking_launch.py`,
+`test/test_lane_goal_bt_nodes.cpp` (parking tree), fixture `test/fixtures/lane_map_hall.json`;
+`src/robot_bringup/launch/robot_bringup.launch.py`; `scripts/start_sim_session.sh`;
+`src/driving_scenarios/driving_scenarios/runner.py`, `cli.py`, `test/test_runner.py`.
+
+Results: measured in the simulator on 2026-12-12, PX4 speed and rate mode, simulator speed profile,
+sessions started with `--bay-parking --lane-borrow`, one fresh session per parking run (evidence
+and notes: `log/scenario_checks/parking/`). `park_nose_in` 4 of 4 PASS (stop error along
+-0.018..+0.020 m, across <= 0.009 m, heading 12.7..14.4 deg, backward 0.000 m); `park_parallel`
+4 of 4 PASS (along -0.075..-0.016 m, across <= 0.010 m, heading 6.5..11.2 deg, about 1.1 m
+driven backward). The heading at the stop is the part of the last arc the goal checker cuts off
+(0.08 m before the path's end) [inference]. The story's real-time factor was below 0.40 in 4 of
+the 8 runs (0.37 to 0.39; laptop on a 43 W charger, CPU clamped); `sim_doctor.sh` after each run
+ended without FAIL. With bay parking on, `lane_keep_lap_sim` (acc5) and `pass_box_on_straight`
+PASS once each. Not run: the scenarios of D11 items 3 to 5, `--all`, anything on the rover.
+
+## Context
+
+Labels used in this document: **[code]** read from this repository (or the named source tree) on
+2026-12-12; **[measured]** from a stored result file; **[source Sn]** from a page listed under
+"Sources", read on 2026-12-12; **[arithmetic]** the designer's own calculation from such
+values; **[choice]** the designer's own choice. Nothing here was built or run.
+
+### Facts
+
+The gap:
+
+- [code] A session with a course drives every NavigateToPose goal with the lane tree
+  (`navigate_to_pose_on_lanes_reversible.xml`, chosen by `nav2_bringup.launch.py` when
+  `route_graph` is set). There is no free-space branch in it.
+- [code] The route graph (`course_map/route_graph.py`) has nodes along lanes and junction
+  connectors only. `EndPathAtGoal` ends the path at the goal's projection on the lane when the
+  goal is at most 0.5 m off it. The lane tree's FollowPath uses `lane_goal_checker` (0.10 m,
+  0.35 rad), and Nav2's controller server judges the end of the path it was given.
+- [measured] `park_nose_in_20261210_235654`: goal succeeded, rover on the lane at
+  (-1.77, 2.20), 0.39 m and 90 deg from bay A2's pose (header of `park_nose_in.yaml`).
+- [code] FollowLane (`frenet_pursuit_controller`) drives forward only.
+
+The course (`course_map`, `config/courses/hall.yaml`, `geometry.py`):
+
+- [code] Bays are painted rectangles outside the top straight (lane centre y 2.20, driven
+  toward -x; lane width 0.40 m, so the road reaches from y 1.60 to 2.40). Parallel bays P1, P2:
+  0.65 x 0.32 m. Perpendicular bays A1 to A3: 0.38 x 0.55 m. A bay is not an obstacle; the
+  costmaps see only what the depth scan sees.
+- [code] `lane_map.json` already lists every bay with `id`, `kind`, `polygon` and
+  `parked_pose` (base_link when parked: nose in for perpendicular bays, along the lane for
+  parallel ones). A place `park_A2` resolves to that pose.
+- [code] Parked poses (course frame): A2 (-1.820, 2.590, 90 deg), P1 (-0.190, 2.560,
+  180 deg). Rover outline from base_link: front 0.237 m, rear 0.066 m, half width 0.087 m.
+- [code] Room of a parked rover (scenario files): perpendicular 0.123 m each end, 0.103 m each
+  side, outline inside the bay up to 28.7 deg; parallel 0.17 m, 0.073 m, 19.2 deg. These are
+  the scenarios' `stop_error` limits.
+
+The drive:
+
+- [code] The simulator session runs `reversible_drive:=true`, `drive_mode:=speed_rate`
+  (`/cmd_vel` is a speed and a yaw rate, closed by PX4) and `nav2_controller:=mppi`.
+  Reversible limits in `nav2_bringup.launch.py`: reverse 0.3 m/s (`min_velocity[0]` -0.3).
+- [code] Steering: `RA_MAX_STR_ANG` 0.5236 rad and wheel base 0.174 m give a turning radius of
+  0.301 m [arithmetic]. Nav2 plans with `minimum_turning_radius` 0.45 m (planner, MPPI,
+  `course_map`), so a planned arc uses 67 % of the curvature the steering has [arithmetic].
+- [code] PX4's Ackermann rate control (`AckermannRateControl.cpp` of the session's PX4 tree):
+  the steering feed-forward is `atan(yaw rate x wheel base / speed)` with the signed speed, so
+  it is right in reverse; the yaw-rate feedback runs "Only when driving forwards"; at zero
+  speed the steering setpoint is zero. So there is no steering at standstill in this mode, and
+  reverse steering is feed-forward only.
+- [code] A moving rover is never commanded below 0.30 m/s (the speed the rover's ESC starts
+  at; `nav2_params_sim_speed.yaml`). From 0.30 m/s the simulated rover runs on 0.062 m after
+  a zero command [measured, px4brake 2026-12-12, quoted in that file].
+
+Obstacles:
+
+- [code] One sensor: the depth camera looking forward (80 deg wide [code, URDF 1.396 rad],
+  2.5 m used, nothing nearer than about 0.15 m). Local costmap (odom, 8 x 8 m, 0.05 m) and
+  global costmap (map: RTAB-Map's grid plus the same scan). The footprint is the outline grown
+  by 0.05 m.
+- [code] The collision monitor (`FootprintApproach`, 1.2 s) tests the footprint moved along
+  the commanded motion against the scan's present points. It keeps no memory: behind the
+  rover it sees nothing.
+- [arithmetic] At a hand-over point 1.0 m before A2 the camera sees the bay's mouth 11 to
+  18 deg to the right and its centre 31 deg, inside its 40 deg; the back corners are in view
+  earlier on the approach.
+
+Localisation:
+
+- [measured] The stack's own pose against Gazebo's on the lanes (`estimate_error` in the 25
+  newest result files under `log/scenario_checks`, speed and rate mode): along p95 at most
+  0.027 m (max 0.034 m), across at most 0.006 m. Not measured in or beside a bay.
+- [code] Every lane goal is guarded by `CoursePositionConfirmed`; an unconfirmed position
+  halts the drive (error 91).
+
+Installed (the session's container, read 2026-12-12): Nav2 1.3.11 with `nav2_smac_planner`,
+`nav2_regulated_pure_pursuit_controller`, `nav2_mppi_controller`, `nav2_route`,
+`opennav_docking`; goal checkers Simple, Stopped, Position; BT nodes `ComputePathToPose`
+(`planner_id`), `FollowPath` (`controller_id`, `goal_checker_id`, `progress_checker_id`),
+`GetCurrentPose`, `ArePosesNear`, `GoalUpdated`.
+
+### What series cars and open stacks do
+
+Pages were fetched and read as text (not a model's summary), except where "not verified" says
+otherwise. "Passenger car" below is the page's own vehicle class.
+
+| System | Vehicle | Slot from | Planner | Manoeuvre | Src |
+|---|---|---|---|---|---|
+| Bosch park assist | passenger car | ultrasonic, driving past | path, moves | steers only | S1 |
+| Valeo Park4U | passenger car | ultrasonic side scan | finite moves | under 10 km/h | S5, S6 |
+| Bosch / Mercedes valet | S-Class, EQS | garage cameras | guided by the garage | driverless | S4 |
+| Autoware | road vehicle | goal on the map | arcs; Hybrid A* | one direction a piece | S11-14 |
+| Apollo valet | road vehicle | spot on the HD map | Hybrid A*, optimiser | zig-zag | S15-18 |
+| Nav2 | car-like robots | goal pose only | Hybrid A*, lattice | RPP reverses at cusps | S19-23 |
+
+Slot detection:
+
+- [source S1] Bosch: "A special sensor integrated into the side of the front bumper scans the
+  side of the road as the vehicle drives past." Passenger cars.
+- [source S6] Valeo authors: "Current systems on the market rely solely on range sensor data,
+  typically ultrasonics, for slot detection, remeasurement and collision avoidance"; range
+  sensors "require other obstacles in the scene to identify the bounds of the parking slot",
+  cameras detect "the line markings on the road". Passenger cars.
+- [source S7] ISO 16787 (light vehicles): the system "searches the environment adjacent to the
+  vehicle for suitable parking areas between other parked vehicles or markings on the road
+  such as painted lines".
+- [source S4, S9] Valet parking: the bay is assigned. Bosch cameras in the garage "identify
+  vacant parking spaces, monitor the driving aisle and its surroundings, and detect obstacles
+  or people in the aisle". ISO 23374-1: level 4 "within a prescribed area of a parking
+  facility", with sub-systems "distributed among vehicles, facility equipment and user
+  domains".
+- [source S15] Apollo: the planner's inputs are perception obstacles and "The Region of
+  Interest (ROI) which is obtained via HD Map".
+
+Phases and planning:
+
+- [source S16] Apollo valet has two stages. "Approaching the Parking Spot: ... standard
+  planning algorithms are used ... The car will gradually cruise to a halt once it has found
+  the right stopping point required in order to reverse into the parking spot." Then
+  "Parking: ... Open Space Planner algorithm is used to generate a zig-zag trajectory which
+  involves both forward and reverse driving (gear changes)". [source S15] The planner is
+  Hybrid A* followed by an optimisation that smooths and keeps clear of obstacles.
+- [source S11] Autoware switches from LaneDriving to Parking when "is in parking lot & goal is
+  not in lane", and back when "parking is completed and is in lane". [source S12] Its
+  freespace planner "is currently based on Hybrid A* search algorithm"; "the output
+  trajectory will be split to include only the single direction path"; it can replan "when
+  obstacle has found on the trajectory" or "when vehicle is out of course", and publishes a
+  "stop trajectory before planning new trajectory"; it has thresholds to tell that the
+  vehicle has stopped (1.0 s below 0.01 m/s). [source S14] Its costmap node can work from the
+  map's parking lot area (`use_parkinglot`).
+- [source S13] Autoware's goal planner tries simple geometry first (order "SHIFT",
+  "ARC_FORWARD", "ARC_BACKWARD") and uses the freespace planner when the vehicle "gets
+  stuck". Its geometric parallel parking: "two arc paths with discontinuous curvature. It
+  stops twice in the middle of the path to do dry steering", with the steering limit scaled
+  by 0.72 and 1.38 m/s both ways.
+- [source S1] Bosch: "the system calculates the optimum path into the space, the necessary
+  steering movements, and the number of maneuvers needed". [source S6] Valeo authors: the
+  trajectory ends "in the middle of the parking slot ... without any collision and a finite
+  amount of manoeuvres/direction changes"; for parallel parking "entering the parking space
+  is completed in a single manoeuvre, with further manoeuvres used to align".
+- [source S19] Nav2: SmacPlannerHybrid is the "SE2 planner for ackermann and car-like
+  robots"; Hybrid-A* and State Lattice "are both kinematically feasible and support
+  reversing". `motion_model_for_search` is "DUBIN" or "REEDS_SHEPP"; `reverse_penalty`
+  applies only with the second; `smooth_path` can be switched off.
+
+Control and speed:
+
+- [source S10] UN Regulation 79 (vehicle categories M, N and O: cars, buses, lorries,
+  trailers): a parking function is an "ACSF of Category A", which "shall only operate until
+  10 km/h (+ 2 km/h tolerance)".
+- [source S6] Valeo authors: the vehicle drives the trajectory "within a limited speed range
+  typically under 10kph". [source S17] Apollo: `max_forward_v` 1.0, `max_reverse_v` 1.0,
+  `gear_shift_period_duration` 2.0 (m/s and s by their names).
+- [source S20, S21] Nav2: Regulated Pure Pursuit "is good for exact path following and is
+  typically paired with one of the kinematically feasible planners"; `allow_reversing`
+  "Enables the robot to drive in the reverse direction, when the path planned involves
+  reversing (which is represented by orientation cusps)"; it cannot be combined with
+  `use_rotate_to_heading`. [source S22] MPPI needs `enforce_path_inversion` to change
+  direction where the plan does (tolerances 0.2 m, 0.4 rad by default).
+
+Final pose:
+
+- [source S17] Apollo calls the destination reached within `is_near_destination_threshold`
+  0.1 (m) and `is_near_destination_theta_threshold` 0.05 (rad). [source S18] Its road tests
+  of valet parking ended 0.033 to 0.065 m beside the planned end pose and 0.04 to 1.27 deg
+  off it (road tests; the car is not named in what was read).
+- [source S6] Valeo authors want the slot localised to "30cm in direction of the camera
+  optical axis and 10cm in direction laterally", and say "During the parking manoeuvre the
+  system continues to remeasure the location of both the intended parking slot and the ego
+  vehicle itself."
+- [source S12] Autoware's `th_arrived_distance_m` is 1.0 m: it ends a trajectory piece, it is
+  not a parking tolerance.
+- No primary number for the final pose tolerance of a series car was found (not verified).
+
+Supervision:
+
+- [source S10] R79 5.6.1.1.4: with accelerator or brake control "the vehicle shall be
+  equipped with a means to detect an obstacle (e.g. vehicles, pedestrian) in the manoeuvring
+  area and to bring the vehicle immediately to a stop to avoid a collision". For remote
+  parking the driver holds a control down and the vehicle stops when it is released.
+- [source S3] Bosch home zone park assist: "If the vehicle's surround sensors detect a
+  stationary object in the driveway, the vehicle is braked." Passenger cars.
+- [source S8] ISO 20900 (light vehicles): the driver "supervises the safety throughout the
+  system manoeuvres", from the seat (type 1) or remotely in line of sight (type 2).
+- [source S4] Bosch / Mercedes valet (garage sensors): "Bosch sensors in the parking garage
+  monitor the driving corridor and its surroundings and provide the information needed to
+  guide the vehicle."
+- [source S23] Nav2's collision monitor is there for "obstacles that virtually appear out of
+  no where"; its approach model keeps the robot `time_before_collision` from a collision.
+
+What this change takes from it (the designer's reading, not a claim of equivalence): the two
+phases with a stop between them (Apollo, Autoware); the bay from the map and the manoeuvre
+bounded to a region (Apollo's ROI, Autoware's parking lot); an exact curve first and a search
+only where it is blocked (Autoware's order; Smac's Dubins or Reeds-Shepp expansion is that
+curve); a plain path follower at a fixed low speed (0.30 m/s is 9.7 km/h at the course's 1:9
+[arithmetic]); the end judged against the bay, more tightly than the bay's room. What it does
+not have: a sensor that measures the bay, and a sensor behind the rover.
+
+### Sources
+
+- S1 `https://www.bosch-mobility.com/en/solutions/parking/parking-assist/`
+- S2 `https://www.bosch-mobility.com/en/solutions/parking/remote-park-assist/` (same sensor;
+  "The parking maneuver only continues as long as the driver presses the button")
+- S3 `https://www.bosch-mobility.com/en/solutions/parking/home-zone-park-assist/`
+- S4 Bosch press release of 2022 (one URL, split here):
+  `https://www.bosch-presse.de/pressportal/de/en/world-first-bosch-and-mercedes-benzs-`
+  `driverless-parking-system-approved-for-commercial-use-248960.html`
+- S5 `https://www.valeo.com/en/park4u-automated-parking/`
+- S6 Heimberger, Horgan, Hughes, McDonald, Yogamani (Valeo), "Computer vision in automated
+  parking systems", Image and Vision Computing 68 (2017): `https://arxiv.org/abs/2104.12537`
+  (read as `https://ar5iv.labs.arxiv.org/html/2104.12537`)
+- S7 ISO 16787:2017 abstract: `https://committee.iso.org/standard/73768.html`
+- S8 ISO 20900:2023 abstract: `https://committee.iso.org/standard/82953.html`
+- S9 ISO 23374-1:2023 abstract: `https://committee.iso.org/standard/78420.html`
+- S10 UN Regulation 79, 03 series, in the EU's Official Journal:
+  `https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:42018X1947`
+- S11 to S14 Autoware Universe, under
+  `https://autowarefoundation.github.io/autoware_universe/main/planning/`:
+  `autoware_scenario_selector/`, `autoware_freespace_planner/`,
+  `behavior_path_planner/autoware_behavior_path_goal_planner_module/`,
+  `autoware_costmap_generator/` (flowcharts read in each package's README.md on GitHub)
+- S15 to S17 Apollo r6.0.0, under `https://github.com/ApolloAuto/apollo/blob/r6.0.0/`:
+  `docs/specs/Open_Space_Planner.md`, `modules/planning/README.md`,
+  `modules/planning/conf/planning_config.pb.txt`
+- S18 He et al. (Baidu), "TDR-OBCA", `https://arxiv.org/abs/2009.11345`
+- S19 to S23 Nav2, Jazzy pages under
+  `https://docs.nav2.org/jazzy/configuration_and_development/`:
+  `configuration_guide/planners_plugins/smac/` (and `smac_hybrid/configuring_smac_hybrid/`),
+  `configuration_guide/controller_plugins/configuring_regulated_pp/`, `tuning_guide/`,
+  `configuration_guide/controller_plugins/mppi_controller/configuring_mppic/`,
+  `configuration_guide/core_servers/collision_monitor/configuring_collision_monitor_node/`
+
+Not verified: Tesla Autopark and BMW Parking Assistant (the manual pages refused the fetch;
+only a search engine's excerpts were seen, so nothing from them is used); Continental;
+Mercedes's own page (404); the paper Autoware cites for its arc method (Vorobieva et al.,
+IFAC 2012; not reachable); the ISO standards beyond their abstracts (no number is taken from
+them); the vehicle class of the Autoware and Apollo pages (they do not name one; "road
+vehicle" in the table is the designer's word).
+
+## Goals / Non-Goals
+
+Goals: a goal in a bay parks the rover in that bay or fails with the reason; the lane stack
+drives the lane part unchanged; obstacles are respected; nothing changes with the switch off.
+
+Non-goals: detecting bays from paint or parked vehicles; choosing a free bay; backing into a
+perpendicular bay; the real rover.
+
+## Decisions
+
+### D1. A goal inside a bay's polygon is a parking goal for that bay
+
+[choice] The goal (held in the course frame by `HoldGoalInFrame`, as today) is tested against
+the `polygon` of every bay in `lane_map.json`. Inside one: the target is that bay's
+`parked_pose` from the map, and the heading of the goal that was sent is not used (a click in
+the Control Center has no meaningful heading). Outside all: a lane goal, exactly as today.
+The new node `BayAt` does this for any pose; D8 uses it on the rover's own pose.
+
+Why the map and not detection: the bay's place is known in the course frame and the stack
+keeps its position in that frame; valet systems and both open stacks take the spot from the
+map too (S4, S15, S11). A bay measured from its lines would be better on a real floor and is
+left out (Open points).
+
+### D2. Two phases with a stop between them; the hand-over point is in the lane map
+
+[choice] Phase 1: today's lane subtree (route, `EndPathAtGoal`, FollowLane, `lane_goal_checker`,
+the guard, its recovery) drives to the bay's hand-over pose, a point on the centre of the lane
+beside the bay, and stops there. Phase 2 plans from where the rover then stands.
+
+`course_map` writes the hand-over pose into the lane map [choice]:
+
+- Perpendicular bay: `park_handover_perpendicular_m` (1.00 m) before the bay's centre. A2:
+  (-0.82, 2.20, 180 deg). [arithmetic] With 0.45 m arcs the forward path left-straight-right
+  into A2 needs at least 0.774 m: 21 deg to the left (0.03 m toward the centre line), then
+  111 deg to the right. The outer front corner passes 0.053 m inside the line to A3.
+- Parallel bay: `park_handover_parallel_m` (0.90 m) past the parked pose. P1:
+  (-1.09, 2.20, 180 deg). [arithmetic] The reverse S of two 0.45 m arcs for the 0.36 m side
+  shift is 0.72 m long (53 deg each).
+
+The generator refuses a course whose hand-over pose is not on the straight lane piece beside
+the bay or lies in a junction zone.
+
+Why a stop: both open stacks stop before the manoeuvre (S16, S11, S12); the planner then
+starts from a measured pose at rest, and FollowLane's stop is already tuned.
+
+Phase 1 is skipped when the rover is within 0.20 m of the hand-over pose (stock
+`ArePosesNear`) or stands in the goal bay (a second attempt, D6).
+
+### D3. The manoeuvre is planned once, by SmacPlannerHybrid
+
+[choice] Two more instances of the planner that is already configured, in the planner server
+that already runs, on the global costmap:
+
+- `ParkForward` (`motion_model_for_search` DUBIN) for perpendicular bays: nose in, no
+  reversing, which is what `park_nose_in` demands (`backward_m` 0.02).
+- `ParkReverse` (REEDS_SHEPP) for parallel bays and for leaving a bay (D8).
+
+Both: `minimum_turning_radius` 0.45 (as everywhere; 33 % of the steering stays for the
+controller, D5), `smooth_path` false (the Dubins or Reeds-Shepp curve is kept as computed),
+`lookup_table_size` 5.0 (a manoeuvre is about 1 m), `max_planning_time` 2.0,
+`tolerance` 0.05, the rest as `GridBased`. `BayAt` gives the tree the planner's name for the
+bay's kind. The plan is computed once per attempt, not once a second: a new Hybrid A* answer
+in the middle of a reverse move could change the manoeuvre under the controller (Autoware
+replans only on an obstacle or off course, S12).
+
+Rejected:
+
+- Own arc geometry (Autoware's arc planner, S13): new code for what the planner's analytic
+  expansion already returns, and no answer when a neighbour blocks the curve.
+- Bay connectors in the route graph, driven by FollowLane: no reversing, so no parallel bay
+  and no leaving; a fixed curve that ignores obstacles.
+- Nav2's docking server: its approach controller does not respect a turning radius, and a
+  staging pose in front of a bay does not fit on a 0.8 m road.
+- The State Lattice planner: needs a generated control set; Hybrid A* is already tuned here.
+
+### D4. The manoeuvre stays on the own lane and the bay
+
+[choice] A free-space plan knows no lanes. `course_map` writes a `zone` for every bay: the
+rectangle from the road's centre line to the bay's back line, along the road from 0.10 m
+beyond the hand-over or exit pose (whichever is farther) to 0.10 m beyond the bay's far
+side. The new node `PathInZone` fails a plan when it is empty or when a pose of it lies
+outside the zone (error 94, D6). The rover then never crosses the centre line for a
+manoeuvre, and a plan that would loop through the hall is refused instead of driven.
+Apollo plans inside a region of interest from its map and Autoware inside the map's parking
+lot (S15, S14).
+
+### D5. Regulated Pure Pursuit drives it at 0.30 m/s, both ways
+
+[choice] A third controller plugin `ParkPath`
+(`nav2_regulated_pure_pursuit_controller`), loaded only with the switch on:
+`desired_linear_vel` 0.30 and `min_approach_linear_velocity` 0.30 (one speed, the lowest
+the rover drives; the regulated slow-downs off), `allow_reversing` true,
+`use_rotate_to_heading` false, `lookahead_dist` 0.20 (fixed; first value),
+`use_collision_detection` true. It sends a speed and a yaw rate, which is what the session's
+drive mode takes. The command passes the velocity smoother and the collision monitor as every
+command does.
+
+- Why not FollowLane: forward only, and built around a lane.
+- Why not MPPI first: as tuned here it ends free-space goals 0.35 m and 0.6 rad wide
+  [code, `general_goal_checker`], and it needs `enforce_path_inversion` for a cusp (S22).
+  It is the fallback if RPP cannot hold the tolerances in task 6.
+- No steering at standstill: PX4's mode gives none [code], Autoware's arc method needs it
+  (S13), Reeds-Shepp curves jump in curvature. At 0.30 m/s and a steering lag of about
+  0.1 s the wheels need about 0.03 m of path to follow a jump [arithmetic]; the 33 %
+  curvature reserve is there for that. To be measured (task 1.3).
+- The stop: `park_goal_checker` (SimpleGoalChecker, `stateful` false, 0.08 m, 0.20 rad)
+  only ends FollowPath; it is not the judge (D6). 0.08 m is the run-on from 0.30 m/s
+  (0.062 m [measured]) plus half a control period [arithmetic]; first value.
+
+### D6. The goal succeeds only when the stack's own pose is in the bay
+
+[choice] After FollowPath the new node `ParkedInBay` compares the rover's pose in the course
+frame (the stack's own, from TF) with the bay's pose: along and across the bay pose's heading
+and in heading. Limits: the bay's `room` from the lane map less `estimate_margin_m` 0.03 (the
+measured error of the stack's pose on the lanes, max 0.034 m along), and 0.20 rad:
+
+| bay | along | across | heading |
+|---|---|---|---|
+| perpendicular (room 0.123 / 0.103 m, 28.7 deg) | 0.093 m | 0.073 m | 11.5 deg |
+| parallel (room 0.170 / 0.073 m, 19.2 deg) | 0.140 m | 0.043 m | 11.5 deg |
+
+Inside: the goal succeeds. Outside: a 2 s wait and one more attempt from where the rover
+stands (plan, zone check, drive, judge). For a parallel bay that is a Reeds-Shepp
+correction, the "further manoeuvres used to align" of S6. For a perpendicular bay the
+forward-only planner rarely has one, and the goal then fails; that is honest, and the rule
+"nose in needs no reversing" is the lead's (Open points). After the second attempt the goal
+fails.
+
+Errors (below 100, beside 91 to 93 of the course position guard), with the text in
+`error_msg`: 94 "no manoeuvre into bay A2: ..." (no plan, the planner's code, or the plan
+leaves the zone); 95 "not parked in bay A2: across 0.081 m (limit 0.073 m) ..." .
+
+### D7. Obstacles: what is in the loop, forward and in reverse
+
+- [code, S21] The planner plans on the global costmap with the padded footprint. A box in the
+  goal bay makes the bay pose unreachable: no plan, error 94, the rover stays at the
+  hand-over point. A box in a neighbour bay is planned around or, if that does not fit the
+  zone, refused.
+- [code, S20] While driving, RPP projects the footprint along its command for up to 1 s on
+  the local costmap and stops on a collision; FollowPath then fails and the attempt ends.
+- [code] The collision monitor stays in the command path. Forward it sees what the camera
+  sees. In reverse it sees nothing: the camera looks the other way.
+- So a reverse move is driven on the costmap's memory of what the camera saw while the rover
+  drove past the bay (series cars measure the slot the same way, S1, but then watch the
+  rear, S10). An object that arrives behind the rover after that is not seen. This is the
+  main reason the change is simulator only (D10).
+- [choice] The lane tree's rule "the recovery never clears a costmap" holds here too.
+
+### D8. Leaving a bay: the same parts in the other order
+
+[choice] When a goal arrives while base_link is inside a bay's polygon (`BayAt` on the
+rover's pose) and the goal is not that bay: plan with `ParkReverse` to the bay's `exit`
+pose, check the zone, drive with `ParkPath` to `lane_goal_checker`, then go on with the goal
+as usual. `course_map` writes the exit pose: for a parallel bay the hand-over pose (forward
+out, ahead of the bay); for a perpendicular bay the lane centre 0.50 m before the bay's
+centre (A2: forward 0.06 m, a 90 deg reverse arc of 0.45 m into the lane, 0.05 m straight
+back; then it heads along the lane [arithmetic]). A goal in the bay the rover stands in
+goes straight to the judge of D6.
+
+Without this the rover cannot take a goal after parking (FollowLane cannot back out), and
+the scenario suite stops at the first parking scenario. Backing out of a perpendicular bay
+is a blind reverse into the lane (D7).
+
+### D9. The tree, and what is reused
+
+A new tree file `navigate_to_pose_on_lanes_parking_reversible.xml` [choice], used only with
+the switch on. Sketch:
+
+```
+ReactiveSequence
+  CoursePositionConfirmed                      unchanged: guards everything
+  Sequence
+    HoldGoalInFrame, GetCurrentPose
+    leave first (D8)                           only when the rover stands in another bay
+    IfThenElse
+      BayAt(goal)                              new
+      park:
+        DriveLanes(to the hand-over pose)      today's lane subtree; skipped per D2
+        RecoveryNode, 1 retry, Wait 2 s
+          ComputePathToPose(bay pose, ParkForward | ParkReverse)
+          PathInZone                           new
+          FollowPath(ParkPath, park_goal_checker, progress_checker)
+          ParkedInBay                          new
+      DriveLanes(to the goal)                  today's lane subtree, unchanged
+```
+
+`DriveLanes` is today's `RecoveryNode` with its route, `EndPathAtGoal`, FollowPath and its
+Wait / BackUp recovery, as a subtree with the goal as its port. A new goal during a
+manoeuvre cancels it and the tree decides again (stock `GoalUpdated`); a cancel halts the
+tree as today.
+
+| Part | Status |
+|---|---|
+| route server, `EndPathAtGoal`, FollowLane, lane checkers, the guard | reused unchanged |
+| planner server + SmacPlannerHybrid | reused; two more instances |
+| controller server + RPP | reused; one more plugin and goal checker |
+| velocity smoother, collision monitor, costmaps, blind-zone hold | reused unchanged |
+| `GetCurrentPose`, `ArePosesNear`, `GoalUpdated`, `IfThenElse`, `Wait` | stock nodes |
+| `BayAt`, `PathInZone`, `ParkedInBay` | new, in `ackermann_lane_goal_bt_nodes` |
+| `handover`, `exit`, `zone`, `room` per bay in `lane_map.json` | new, `course_map` |
+| `nav2_params_bay_parking.yaml`, the tree file, launch argument | new |
+
+The three nodes follow `EndPathAtGoal`'s pattern: a function without ROS types that is unit
+tested, and a thin node. They read the lane map file named by the bt_navigator parameter
+`bay_parking.lane_map`, which the launch file sets to the `lane_map.json` beside the route
+graph. `_trees_for_follow_lane` in the launch file leaves a FollowPath node alone that names
+its own controller and checkers.
+
+### D10. Off by default; simulator only
+
+[choice] `bay_parking` (launch argument of `nav2_bringup.launch.py` and
+`robot_bringup.launch.py`), default `false`: the tree file, the plugin lists and every
+parameter are those of today, and a launch test pins that. `true` needs a route graph with a
+lane map, `reversible_drive:=true` and `drive_mode:=speed_rate`; otherwise the launch stops
+with the reason. `start_sim_session.sh --bay-parking` sets it and writes `BAY_PARKING` to
+`session.env`; a scenario asks for it with `session: bay_parking: true`.
+
+Simulator only, and why:
+
+- No sensor looks behind the rover (D7).
+- The rover boots RoverManual, where `angular.z` is a steering command; RPP sends a yaw rate.
+- The rover's ESC has a dead band and its reverse behaviour is not characterised.
+- The rover has no course with bays, and the localisation beside a bay is untested.
+
+### D11. The scenario runner and the finish condition
+
+Runner [choice]: its lane guard (ABORTED when base_link is more than 0.30 m from every lane
+centre; a parked base_link is 0.36 to 0.39 m from it) does not apply while base_link is
+inside the `zone` of the bay the act's goal is in or the rover started the act in. Nothing
+else of the judging changes; the truth is still Gazebo's pose.
+
+The change is done when all of these hold (PX4's speed and rate mode, simulator speed
+profile, `--bay-parking`, a session `sim_doctor.sh` passes, three runs each unless said):
+
+1. `park_nose_in` PASS: goal succeeded, `stop_error` within 0.123 m along, 0.103 m across,
+   28 deg, `backward_m` at most 0.02 (the file's limits, unchanged).
+2. `park_parallel` PASS: goal succeeded, `stop_error` within 0.17 m, 0.073 m, 19 deg
+   (unchanged).
+3. New `park_bay_occupied` (a box in A2) PASS: goal aborted with error code 94, no contact
+   (`min_clearance_m`), base_link still on the lane.
+4. New `park_beside_parked` (rover-sized boxes centred in A1 and A3, goal A2) and
+   `park_parallel_beside_parked` (one in P2, goal P1) PASS: goal succeeded within the limits
+   of 1 and 2, no contact.
+5. New `park_and_leave` (A2, then `start`, then P1, then `start`) PASS: four goals
+   succeeded.
+6. `run_scenario.sh --all`: no scenario that passed before the change fails, the six at the
+   rover's speed included; one run.
+7. With `bay_parking` false: the launch test (same tree, same parameters), and
+   `drive_and_stop` and `lane_keep_lap` PASS; one run.
+8. Unit tests of `course_map`, `ackermann_nav2_bringup`, `driving_scenarios` pass; no new
+   ERROR lines; PX4 stays in its drive mode.
+
+Limits of new scenarios are set from geometry or stack parameters, as the package's README
+requires, when the files are written.
+
+## Risks / Trade-offs
+
+- **Tolerance of the parallel bay.** 0.043 m across at the judge is tight for a pure pursuit
+  that reverses with feed-forward steering only. Mitigation: the correction attempt; then
+  MPPI; then the lead decides about the margin (never the scenario's limit).
+- **Curvature jumps.** No steering at standstill; the reserve between 0.45 m and 0.30 m has
+  to absorb them. Measured in task 1.3 before anything is tuned.
+- **Blind reverse.** See D7. In the simulator a scenario can show a contact; none of the
+  listed ones puts an object behind the rover after it has passed.
+- **Course position beside a bay.** The lane-line localiser has not been run with the rover
+  across the lane or facing the wall. If the position becomes unconfirmed, the guard halts
+  the manoeuvre (error 91) with the rover half in the bay. Task 1.3 measures it.
+- **The camera's view of the bay.** A box deep in a bay may be seen late or not at all from
+  the lane; then the plan goes into it and only RPP's check and the monitor remain (forward).
+- **Smac on a 0.05 m grid.** The goal's heading is binned to 5 deg and collision cells are
+  0.05 m: margins of 0.05 m to a neighbour may read as blocked. `park_beside_parked` shows it.
+- **The cusp.** A path that folds back (leaving A2) can confuse the nearest-pose search of a
+  path follower; `max_robot_pose_search_dist` is the knob.
+- **More in the tree.** One more tree file to keep in step with the lane tree; the launch
+  test compares the shared subtree with the lane tree's.
+- **Two frames.** The manoeuvre is planned in the map frame and the bay lives in the course
+  frame. A correction of the course placement during the few seconds of a manoeuvre is not
+  followed; the judge of D6 works in the course frame and catches it.
+
+## Open points (for the lead)
+
+- Leaving a bay (D8) in this change, as proposed, or as its own change with a rule that
+  refuses goals from inside a bay until then.
+- `backward_m` 0.02 for nose in: keep (no correction for a perpendicular bay), or allow one
+  Reeds-Shepp correction after a miss.
+- 0.30 m/s as the only parking speed: the rover's rule. The simulator could park slower.
+- Empty neighbour bays are free space for the planner. Treating them as closed would need a
+  keep-out layer.
+- On by default in the simulator session once the finish condition is met?
+- A bay pose refined from the painted lines, and a range sensor at the rear: both needed
+  before the rover parks, neither designed here.
