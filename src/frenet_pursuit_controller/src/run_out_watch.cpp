@@ -1,0 +1,394 @@
+#include "frenet_pursuit_controller/run_out_watch.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace frenet_pursuit_controller
+{
+
+namespace
+{
+
+double cross(double ax, double ay, double bx, double by) {return ax * by - ay * bx;}
+
+/// The segments p1-p2 and q1-q2 meet (touching counts).
+bool segmentsMeet(const Point2 & p1, const Point2 & p2, const Point2 & q1, const Point2 & q2)
+{
+  const double d1 = cross(q2.x - q1.x, q2.y - q1.y, p1.x - q1.x, p1.y - q1.y);
+  const double d2 = cross(q2.x - q1.x, q2.y - q1.y, p2.x - q1.x, p2.y - q1.y);
+  const double d3 = cross(p2.x - p1.x, p2.y - p1.y, q1.x - p1.x, q1.y - p1.y);
+  const double d4 = cross(p2.x - p1.x, p2.y - p1.y, q2.x - p1.x, q2.y - p1.y);
+  if (((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) &&
+    ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0)))
+  {
+    return true;
+  }
+  // Touching or collinear: an end point on the other segment.
+  const auto on = [](const Point2 & a, const Point2 & b, const Point2 & c, double d) {
+      return std::fabs(d) < 1e-12 && c.x >= std::min(a.x, b.x) - 1e-12 &&
+             c.x <= std::max(a.x, b.x) + 1e-12 && c.y >= std::min(a.y, b.y) - 1e-12 &&
+             c.y <= std::max(a.y, b.y) + 1e-12;
+    };
+  return on(q1, q2, p1, d1) || on(q1, q2, p2, d2) || on(p1, p2, q1, d3) || on(p1, p2, q2, d4);
+}
+
+bool insidePolygon(const std::vector<Point2> & poly, const Point2 & q)
+{
+  bool in = false;
+  for (std::size_t i = 0, j = poly.size() - 1; i < poly.size(); j = i++) {
+    if ((poly[i].y > q.y) != (poly[j].y > q.y) &&
+      q.x < (poly[j].x - poly[i].x) * (q.y - poly[i].y) / (poly[j].y - poly[i].y) + poly[i].x)
+    {
+      in = !in;
+    }
+  }
+  return in;
+}
+
+}  // namespace
+
+void RunOutWatch::clear()
+{
+  tracks_.clear();
+  lines_.clear();
+}
+
+void RunOutWatch::beginCycle(const RunOutCycle & cycle)
+{
+  c_ = cycle;
+  // The box around the reference ahead, as wide as the watched strip: the scan's points outside
+  // it are dropped before any projection.
+  const double w = c_.half_width + p_.width_m;
+  box_x0_ = box_y0_ = std::numeric_limits<double>::infinity();
+  box_x1_ = box_y1_ = -std::numeric_limits<double>::infinity();
+  for (const auto & q : c_.reference) {
+    box_x0_ = std::min(box_x0_, q.x - w);
+    box_x1_ = std::max(box_x1_, q.x + w);
+    box_y0_ = std::min(box_y0_, q.y - w);
+    box_y1_ = std::max(box_y1_, q.y + w);
+  }
+}
+
+bool RunOutWatch::project(double x, double y, double * s, double * d) const
+{
+  const auto & r = c_.reference;
+  double best = std::numeric_limits<double>::infinity();
+  bool found = false;
+  for (std::size_t i = 0; i + 1 < r.size(); ++i) {
+    const double vx = r[i + 1].x - r[i].x;
+    const double vy = r[i + 1].y - r[i].y;
+    const double l2 = vx * vx + vy * vy;
+    if (l2 < 1e-12) {
+      continue;
+    }
+    const double u = ((x - r[i].x) * vx + (y - r[i].y) * vy) / l2;
+    // Beyond the ends of the reference: not on it.
+    if ((i == 0 && u < 0.0) || (i + 2 == r.size() && u > 1.0)) {
+      continue;
+    }
+    const double uc = std::clamp(u, 0.0, 1.0);
+    const double px = r[i].x + uc * vx;
+    const double py = r[i].y + uc * vy;
+    const double dist2 = (x - px) * (x - px) + (y - py) * (y - py);
+    if (dist2 < best) {
+      best = dist2;
+      *s = r[i].s + uc * (r[i + 1].s - r[i].s);
+      *d = cross(vx, vy, x - r[i].x, y - r[i].y) / std::sqrt(l2);
+      found = true;
+    }
+  }
+  return found;
+}
+
+void RunOutWatch::pointAt(double s, Point2 * p, Point2 * n) const
+{
+  const auto & r = c_.reference;
+  std::size_t i = 0;
+  while (i + 2 < r.size() && r[i + 1].s < s) {
+    ++i;
+  }
+  const double ds = r[i + 1].s - r[i].s;
+  const double u = ds > 1e-12 ? std::clamp((s - r[i].s) / ds, 0.0, 1.0) : 0.0;
+  const double vx = r[i + 1].x - r[i].x;
+  const double vy = r[i + 1].y - r[i].y;
+  const double l = std::max(1e-12, std::hypot(vx, vy));
+  *p = {r[i].x + u * vx, r[i].y + u * vy};
+  *n = {-vy / l, vx / l};
+}
+
+void RunOutWatch::addScan(double t, double sx, double sy, double syaw, const ScanRays & rays)
+{
+  last_projected_ = 0;
+  if (c_.reference.size() < 2) {
+    return;
+  }
+  struct Group
+  {
+    int hits{0};
+    Point2 last;
+    // The nearest hit to the lane centre short of the range limit (the place) and the nearest
+    // near the range limit; the distance from the lane centre of the group's first and last hit,
+    // and whether something cuts the group there (an occluder in front, the field's edge).
+    Point2 place;
+    double place_d{std::numeric_limits<double>::infinity()};
+    double edge_d{std::numeric_limits<double>::infinity()};
+    double first_d{0.0};
+    double last_d{0.0};
+    bool first_cut{false};
+    bool last_cut{false};
+  };
+  std::vector<Group> groups;
+  Group cur;
+  const std::size_t n = rays.ranges.size();
+  // The ray before (or after) ray k returns something in front of its hit at range r (more than
+  // edge_m nearer) or nothing measurable (too near for the sensor), or ray k lies at the field's
+  // edge (its first or last three rays): part of the object may be hidden there.
+  const auto hides = [&](std::size_t k, bool before, double r) {
+      if (before ? k <= 2 : k + 3 >= n) {
+        return true;
+      }
+      const double rj = static_cast<double>(rays.ranges[before ? k - 1 : k + 1]);
+      return std::isnan(rj) || rj < rays.range_min || rj < r - p_.edge_m;
+    };
+  std::size_t last_k = 0;
+  double last_r = 0.0;
+  const auto finish = [&]() {
+      if (cur.hits > 0) {
+        cur.last_cut = hides(last_k, false, last_r);
+      }
+      // The object may go on towards the lane beyond the scan's edge: where a hit near the range
+      // limit lies nearer to the lane than the place, or where the group's end at an occluder or
+      // the field's edge is (about) its nearest point. Else the place is a true extreme of it.
+      const double tol = p_.edge_tolerance_m;
+      if (cur.hits >= p_.group_min_hits && std::isfinite(cur.place_d) &&
+        cur.edge_d >= cur.place_d - tol && !(cur.first_cut && cur.first_d < cur.place_d + tol) &&
+        !(cur.last_cut && cur.last_d < cur.place_d + tol))
+      {
+        groups.push_back(cur);
+      }
+      cur = Group{};
+    };
+  const double reach = std::min(p_.range_m, rays.range_max);
+  const double band = c_.half_width;
+  const double outer = c_.half_width + p_.width_m;
+  const double s_front = c_.s_base + c_.front;
+  for (std::size_t k = 0; k < n; ++k) {
+    const double r = static_cast<double>(rays.ranges[k]);
+    if (!std::isfinite(r) || r < rays.range_min || r > reach) {
+      continue;
+    }
+    const double a = syaw + rays.angle_min + static_cast<double>(k) * rays.angle_increment;
+    const double x = sx + r * std::cos(a);
+    const double y = sy + r * std::sin(a);
+    if (x < box_x0_ || x > box_x1_ || y < box_y0_ || y > box_y1_) {
+      continue;
+    }
+    double s = 0.0;
+    double d = 0.0;
+    ++last_projected_;
+    if (!project(x, y, &s, &d) || s <= s_front) {
+      continue;
+    }
+    const double ad = std::fabs(d);
+    if (ad < band || ad > outer) {
+      continue;
+    }
+    if (cur.hits > 0 && std::hypot(x - cur.last.x, y - cur.last.y) >= p_.group_gap_m) {
+      finish();
+    }
+    if (cur.hits == 0) {
+      cur.first_d = ad;
+      cur.first_cut = hides(k, true, r);
+    }
+    ++cur.hits;
+    cur.last = {x, y};
+    cur.last_d = ad;
+    last_k = k;
+    last_r = r;
+    if (r > reach - p_.edge_m) {
+      cur.edge_d = std::min(cur.edge_d, ad);
+    } else if (ad < cur.place_d) {
+      cur.place_d = ad;
+      cur.place = {x, y};
+    }
+  }
+  finish();
+
+  // Each group continues the nearest track not yet continued by this scan, or starts one.
+  std::vector<bool> used(tracks_.size(), false);
+  for (const auto & g : groups) {
+    int best = -1;
+    double best_d = p_.match_m;
+    for (std::size_t j = 0; j < tracks_.size(); ++j) {
+      if (used[j] || tracks_[j].places.empty()) {
+        continue;
+      }
+      const Place & q = tracks_[j].places.back();
+      const double dist = std::hypot(g.place.x - q.x, g.place.y - q.y);
+      if (dist < best_d) {
+        best_d = dist;
+        best = static_cast<int>(j);
+      }
+    }
+    if (best >= 0) {
+      tracks_[static_cast<std::size_t>(best)].places.push_back({t, g.place.x, g.place.y});
+      used[static_cast<std::size_t>(best)] = true;
+    } else {
+      tracks_.push_back(Track{next_id_++, {{t, g.place.x, g.place.y}}});
+      used.push_back(true);
+    }
+  }
+  // Places older than the window go; a track without places goes.
+  for (auto & tr : tracks_) {
+    while (!tr.places.empty() && tr.places.front().t < t - p_.window_s - 1e-9) {
+      tr.places.pop_front();
+    }
+  }
+  tracks_.erase(std::remove_if(tracks_.begin(), tracks_.end(),
+    [](const Track & tr) {return tr.places.empty();}), tracks_.end());
+}
+
+RunOutEvents RunOutWatch::evaluate(double t_now)
+{
+  RunOutEvents ev;
+  // Tracks whose last place is older than the window (the object left the watched strip, or no
+  // scan came) go.
+  tracks_.erase(std::remove_if(tracks_.begin(), tracks_.end(),
+    [&](const Track & tr) {return tr.places.back().t < t_now - p_.window_s - 1e-9;}),
+    tracks_.end());
+  if (c_.reference.size() >= 2) {
+    for (const auto & tr : tracks_) {
+      if (static_cast<int>(tr.places.size()) < p_.min_scans) {
+        continue;
+      }
+      // Every kept place with this cycle's reference (D3).
+      double n = 0.0, st = 0.0, sg = 0.0;
+      std::vector<std::pair<double, double>> tg;
+      tg.reserve(tr.places.size());
+      double s_obj = 0.0;
+      bool have_last = false;
+      for (const auto & q : tr.places) {
+        double s = 0.0;
+        double d = 0.0;
+        if (!project(q.x, q.y, &s, &d)) {
+          continue;
+        }
+        const double gap = std::fabs(d) - c_.half_width;
+        tg.push_back({q.t, gap});
+        n += 1.0;
+        st += q.t;
+        sg += gap;
+        s_obj = s;
+        have_last = &q == &tr.places.back();
+      }
+      if (!have_last || static_cast<int>(tg.size()) < p_.min_scans) {
+        continue;
+      }
+      const double span = tg.back().first - tg.front().first;
+      if (span < p_.min_time_s - 1e-9) {
+        continue;
+      }
+      const double tm = st / n;
+      const double gm = sg / n;
+      double num = 0.0, den = 0.0;
+      for (const auto & [t, g] : tg) {
+        num += (t - tm) * (g - gm);
+        den += (t - tm) * (t - tm);
+      }
+      if (den < 1e-12) {
+        continue;
+      }
+      const double approach = -num / den;
+      ev.max_approach_mps = std::max(ev.max_approach_mps, approach);
+      if (approach < p_.min_speed_mps || approach * span < p_.min_drop_m - 1e-12) {
+        continue;
+      }
+      const double ahead = s_obj - c_.s_base;
+      if (ahead <= c_.front) {
+        continue;
+      }
+      const double gap_now = std::max(0.0, gm - approach * (t_now - tm));
+      const double entry = gap_now / approach;
+      const double passing = (ahead + c_.rear + p_.pass_extra_m) / std::max(c_.v, c_.v_min);
+      if (entry > passing + p_.time_margin_s || entry > p_.horizon_s) {
+        continue;
+      }
+      auto it = std::find_if(lines_.begin(), lines_.end(),
+          [&tr](const RunOutLine & l) {return l.track == tr.id;});
+      const bool fresh = it == lines_.end();
+      if (fresh) {
+        lines_.push_back(RunOutLine{});
+        it = lines_.end() - 1;
+        it->track = tr.id;
+        it->t_set = t_now;
+      }
+      Point2 p, nrm;
+      pointAt(s_obj, &p, &nrm);
+      const double w = c_.road_half_width;
+      it->a = {p.x + w * nrm.x, p.y + w * nrm.y};
+      it->b = {p.x - w * nrm.x, p.y - w * nrm.y};
+      it->s = s_obj;
+      it->ahead_m = ahead;
+      it->gap_m = gap_now;
+      it->approach_mps = approach;
+      it->entry_s = entry;
+      it->passing_s = passing;
+      it->t_qualified = t_now;
+      if (fresh) {
+        ev.set.push_back(*it);
+      }
+    }
+  }
+  for (auto it = lines_.begin(); it != lines_.end(); ) {
+    if (it->t_qualified < t_now - p_.hold_s - 1e-9) {
+      ev.gone.push_back(*it);
+      it = lines_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  return ev;
+}
+
+bool RunOutWatch::touches(const std::vector<Point2> & polygon) const
+{
+  if (lines_.empty() || polygon.size() < 3) {
+    return false;
+  }
+  for (const auto & l : lines_) {
+    if (insidePolygon(polygon, l.a)) {
+      return true;
+    }
+    for (std::size_t i = 0; i < polygon.size(); ++i) {
+      if (segmentsMeet(l.a, l.b, polygon[i], polygon[(i + 1) % polygon.size()])) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+std::vector<RunOutStation> runOutReference(
+  const ReferenceLine & ref, double s_from, double s_to, double step, double tx, double ty,
+  double tyaw)
+{
+  std::vector<RunOutStation> out;
+  const double a = std::max(0.0, s_from);
+  const double b = std::min(ref.length(), s_to);
+  if (!ref.valid() || !(step > 0.0) || b <= a) {
+    return out;
+  }
+  const double c = std::cos(tyaw);
+  const double sn = std::sin(tyaw);
+  const int n = static_cast<int>(std::ceil((b - a) / step - 1e-9));
+  out.reserve(static_cast<std::size_t>(n) + 1);
+  for (int i = 0; i <= n; ++i) {
+    const double s = std::min(b, a + i * step);
+    const RefPoint q = ref.at(s);
+    out.push_back({s, tx + c * q.x - sn * q.y, ty + sn * q.x + c * q.y});
+  }
+  return out;
+}
+
+}  // namespace frenet_pursuit_controller

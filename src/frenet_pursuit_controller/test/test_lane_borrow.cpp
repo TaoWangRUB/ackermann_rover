@@ -30,6 +30,7 @@
 
 #include "camera_model.hpp"
 #include "closed_loop.hpp"
+#include "frenet_pursuit_controller/run_out_watch.hpp"
 #include "obstacles.hpp"
 #ifdef NAV2_CONFIG_DIR
 #include "rclcpp/rclcpp.hpp"
@@ -339,6 +340,29 @@ struct Pass
   double t_first_cap{kNaN};
 };
 
+/// add-crossing-object-stop: with RUN_OUT_WATCH set in the environment, the runs with the camera
+/// run the run-out watch as the plugin does (the camera's scans, the lane centre's reference) and
+/// its stop lines join the collision and band tests: the gates' numbers with the watch on. The
+/// lines set are printed one by one and in total at the end.
+struct RunOutTally
+{
+  int runs{0};
+  int lines{0};
+  ~RunOutTally()
+  {
+    if (runs > 0) {
+      std::printf("[run-out watch in the lane-borrow runs] %d camera runs, %d stop lines set\n",
+        runs, lines);
+    }
+  }
+};
+
+RunOutTally & runOutTally()
+{
+  static RunOutTally t;
+  return t;
+}
+
 Pass drive(Scenario sc, const SimConfig & cfg, World world, double s_box_far = 1e9)
 {
   Pass out;
@@ -415,6 +439,62 @@ Pass drive(Scenario sc, const SimConfig & cfg, World world, double s_box_far = 1
           cam->updateCostmap();
         }
       };
+    if (std::getenv("RUN_OUT_WATCH") != nullptr) {
+      auto watch = std::make_shared<RunOutWatch>();
+      auto ref = std::make_shared<ReferenceLine>();
+      ref->build(sc.path.empty() ? hall::routePath(sc.route) : sc.path, cfg.controller.reference);
+      ++runOutTally().runs;
+      const obstacles::Footprint fp = obstacles::footprint();
+      const CollisionFn costmap_hits = sc.collides;
+      sc.collides = [costmap_hits, watch](double x, double y, double yaw) {
+          return costmap_hits(x, y, yaw) || watch->touches(camera::footprintPolygon(x, y, yaw));
+        };
+      if (sc.in_band) {
+        const CollisionFn band_hits = sc.in_band;
+        sc.in_band = [band_hits, watch, band](double x, double y, double yaw) {
+            const auto v = obstacles::footprintVertices(x, y, yaw, band);
+            return band_hits(x, y, yaw) ||
+                   watch->touches(std::vector<Point2>(v.begin(), v.end()));
+          };
+      }
+      auto s_hint = std::make_shared<double>(-1.0);
+      auto last = std::make_shared<std::pair<double, Pose2>>(-1.0, Pose2{});
+      const auto on_camera = sc.on_cycle;
+      const double v_min = cfg.controller.planner.speed.v_min;
+      const std::string label = world.label;
+      sc.on_cycle = [cam, watch, ref, s_hint, last, on_camera, v_min, label, fp, &cycle_t,
+          &present](double t, const Pose2 & truth) {
+          cycle_t = t;
+          if (cam->due(t)) {
+            cam->scan(t, truth, present);
+          }
+          const auto pr = *s_hint < 0.0 ? ref->project(truth.x, truth.y, ref->sMin(), 2.0) :
+            ref->project(truth.x, truth.y, *s_hint - 0.3, *s_hint + 1.0);
+          *s_hint = pr.s;
+          const double v = last->first >= 0.0 && t > last->first ?
+            std::hypot(truth.x - last->second.x, truth.y - last->second.y) / (t - last->first) :
+            0.0;
+          *last = {t, truth};
+          RunOutCycle c;
+          c.reference = runOutReference(*ref, pr.s, pr.s + 3.0, 0.05, 0.0, 0.0, 0.0);
+          c.s_base = pr.s;
+          c.v = v;
+          c.v_min = v_min;
+          c.front = fp.front;
+          c.rear = fp.rear;
+          c.half_width = fp.half_width;
+          watch->beginCycle(c);
+          for (const auto & q : cam->queued()) {
+            watch->addScan(q.t, q.sensor.x, q.sensor.y, q.sensor.yaw, q.rays);
+          }
+          for (const auto & l : watch->evaluate(t).set) {
+            ++runOutTally().lines;
+            std::printf("[run-out line] %s t %.2f s: at s %.2f, %.2f m ahead, gap %.3f m, %.3f "
+              "m/s\n", label.c_str(), t, l.s, l.ahead_m, l.gap_m, l.approach_mps);
+          }
+          on_camera(t, truth);
+        };
+    }
   }
   // D19: the controller server and the lane tree around the controller (World::nav2_progress,
   // restart_after_wait_s).

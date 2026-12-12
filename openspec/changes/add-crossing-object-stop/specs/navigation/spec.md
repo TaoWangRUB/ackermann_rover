@@ -3,7 +3,7 @@
 ### Requirement: The lane controller stops for an object coming into its path
 With `run_out_watch` true the lane controller FollowLane SHALL follow the hits of the scan on
 `run_out_scan_topic` that lie beside the band its footprint sweeps (up to `run_out_width_m`
-outside it) and ahead of the footprint's front (up to `collision_check_length_m`), in the
+outside it) and ahead of the footprint's front (up to the scan's reach), in the
 costmap's frame, from scan to scan. For a group of hits whose gap to the band shrinks at
 `run_out_min_speed_mps` or more over at least `run_out_min_time_s`, and that would enter the band
 no later than `run_out_time_margin_s` after the rover has passed its station (and within

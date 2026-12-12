@@ -163,6 +163,9 @@ def test_sim_speed_params_come_last(arguments):
     assert controller['FollowLane.max_obstacle_decel_mps2'] == 3.0
     assert controller['FollowLane.stop_run_on_s'] == 0.21
     assert controller['FollowLane.max_lateral_accel_mps2'] == 1.0
+    # The run-out watch (add-crossing-object-stop): on in the simulator's profile only.
+    assert controller['FollowLane.run_out_watch'] is True
+    assert 'FollowLane.run_out_watch' not in without['controller_server'][1]
     # The launch file's drive limit for reversible_drive comes before the file, so the file wins
     # forward and the reverse limit stays.
     assert smoother['max_velocity'] == [2.0, 0.0, 2.0]

@@ -103,6 +103,14 @@ controller_server:
       # sees the obstacle. (With the 0.30 m least depth the last few centimetres were driven on
       # the local costmap's memory; with the 0.22 m circle before that, the last 0.10-0.18 m.)
       collision_check_length_m: 2.2
+      # Stop for an object coming into the path from the side (openspec change
+      # add-crossing-object-stop): the depth scan's hits beside the band the footprint sweeps are
+      # followed from scan to scan, and one that would be in the band before the rover has passed
+      # it puts a stop line across the road (FollowLane's obstacle stop before it). At 2.0 m/s the
+      # costmap knows a walker only once it is inside the band, 0.9 m before base_link, too late
+      # for a stop (crossing_box_nearside, round 6); the watch sets its line about 1.8-2.2 m
+      # before it (closed-loop model). Simulator only: the rover's camera is untested with it.
+      run_out_watch: true
 
 velocity_smoother:
   ros__parameters:
