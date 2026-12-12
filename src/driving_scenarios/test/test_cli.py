@@ -83,6 +83,9 @@ def test_describe_says_what_a_session_needs():
         'SCENARIO_START_PLACE=start', 'SCENARIO_LANE_CONTROLLER=frenet', 'SCENARIO_COURSE_MARKERS=off',
         'SCENARIO_SPEED_PROFILE=rover', 'SCENARIO_LANE_BORROW=any']
     assert 'SCENARIO_COURSE_MARKERS=any' in cli.describe(load('lane_keep_lap'))
+    # An init place on the half circle: the session still starts at the course's start.
+    lines = cli.describe(load('follow_slow_box'))
+    assert 'SCENARIO_INIT_PLACE=check_one_b' in lines and 'SCENARIO_START_PLACE=start' in lines
 
 
 def test_describe_without_an_init_place(write_scenario):

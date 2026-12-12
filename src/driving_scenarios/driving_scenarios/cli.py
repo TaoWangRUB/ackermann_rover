@@ -138,7 +138,10 @@ def _not_run(name: str, reason: str, result_dir: str, extra: Optional[Dict[str, 
 def describe(sc: Scenario) -> List[str]:
     """What run_scenario.sh needs to start a fitting session (shell assignments)."""
     init_place = sc.init.position.place or ''
-    start = init_place or (sc.course_obj.sim_start or '')
+    # A fresh session starts at the course's start place, not at the scenario's init place: a rover
+    # standing on a half circle (check_one_b) does not always get its course position confirmed
+    # (log/scenario_checks/startplace/, 2026-12-12); the runner's init then drives to the place.
+    start = sc.course_obj.sim_start or init_place
     lines = {'SCENARIO_NAME': sc.name, 'SCENARIO_COURSE': sc.course, 'SCENARIO_INIT_PLACE': init_place,
              'SCENARIO_START_PLACE': start, 'SCENARIO_LANE_CONTROLLER': sc.session.lane_controller,
              'SCENARIO_COURSE_MARKERS': sc.session.course_markers,
