@@ -31,10 +31,17 @@
 // rover standing. What is known about a blockage outlives the path and the controller server's
 // reset() after a goal (frenet_pursuit.hpp), for borrow_block_memory_s; a path in another frame
 // drops it.
+//
+// The run-out watch (run_out_watch.hpp; run_out_watch, off by default): the scans of
+// run_out_scan_topic (the same subscription as the view rule's when both are on) are fed to the
+// watch at the next control cycle with the sensor's pose at the scan's stamp in the costmap's
+// frame; its stop lines join the collision test and the band test (the footprint polygon against
+// each line), so FollowLane makes its obstacle stop before a line and holds there.
 #ifndef FRENET_PURSUIT_CONTROLLER__FRENET_PURSUIT_CONTROLLER_HPP_
 #define FRENET_PURSUIT_CONTROLLER__FRENET_PURSUIT_CONTROLLER_HPP_
 
 #include <deque>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -42,6 +49,7 @@
 
 #include "frenet_pursuit_controller/control_period.hpp"
 #include "frenet_pursuit_controller/frenet_pursuit.hpp"
+#include "frenet_pursuit_controller/run_out_watch.hpp"
 #include "frenet_pursuit_controller/seen_space.hpp"
 #include "geometry_msgs/msg/point.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
@@ -111,8 +119,16 @@ private:
   void publishTrajectory(const StepResult & result, const rclcpp::Time & stamp);
   /// The footprint at (x, y, yaw) in the path frame touches a lethal cell of the costmap.
   bool touches(double x, double y, double yaw, const std::vector<geometry_msgs::msg::Point> & fp);
-  /// Marks the scans queued since the last cycle in the seen space (D17).
-  void markQueuedScans();
+  /// Marks the scans queued since the last cycle in the seen space (D17, with view_rule) and feeds
+  /// them to the run-out watch (with watch).
+  void markQueuedScans(bool view_rule, bool watch);
+  /// The run-out watch's cycle (before the scans): the reference ahead in the costmap's frame.
+  void beginRunOutCycle(const Pose2 & p, double v);
+  /// The stop lines touched by the footprint fp at (x, y, yaw) in the path frame.
+  bool touchesRunOutLine(
+    double x, double y, double yaw, const std::vector<geometry_msgs::msg::Point> & fp);
+  /// The run-out parameters' problem, empty if none.
+  static std::string runOutProblem(const RunOutParams & p);
   /// The view footprint placed with base_link at (x, y, yaw) of the costmap frame, in view_polygon_.
   void placeFootprint(double x, double y, double yaw);
   /// The view check of this cycle (D17): empty without the rule; else whether the seen space covers
@@ -180,6 +196,14 @@ private:
   // Wall time of marking one scan, the last one and the largest (microseconds, for the log).
   double mark_us_last_{0.0};
   double mark_us_max_{0.0};
+
+  // The run-out watch (control thread only): on or off, its topic and parameters, the rover's
+  // station of the last cycle on the current path (NaN: none yet), the polygon scratch.
+  bool run_out_on_{false};
+  std::string run_out_topic_;
+  RunOutWatch run_out_;
+  double run_out_last_s_{std::numeric_limits<double>::quiet_NaN()};
+  std::vector<Point2> run_out_polygon_;
 
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_;
   std::shared_ptr<rclcpp_lifecycle::LifecyclePublisher<nav_msgs::msg::Path>> trajectory_pub_;

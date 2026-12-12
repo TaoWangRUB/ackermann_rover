@@ -117,8 +117,49 @@ depth camera (noise, missing returns). On in `nav2_params_sim_speed.yaml`. The s
 `run_out_scan_topic` (default `/scan`); with lane borrowing on, the one subscription serves
 both.
 
+### As built (2026-12-12, deviations found in the simulator and the review)
+
+Evidence `log/scenario_checks/runout/` (NOTES.md). Where the code differs from D1-D6:
+
+- **D2:** watched stations run to the scan's reach (`run_out_range_m` + 0.5 m), not
+  `collision_check_length_m`: with the cap the walker's track started at 2.2 m instead of 2.7 m.
+  A line beyond the checked length acts once the plan reaches it.
+- **D2, grouping:** counted hits are joined across skipped rays, not only consecutive ones.
+- **D3:** "the gap fell by at least 0.02 m" uses the fitted drop (approach speed x span).
+- **D4:** a line's half width is max(1.5 x lane width + line width, band + `run_out_width_m`):
+  0.537 m without lane borrowing.
+- **New: the scan-edge rule** (fixed constants): a group is dropped when its lane-side end sits
+  within 0.10 m of the range limit (effective range 2.4 m), next to a ray more than 0.10 m nearer
+  or without a return, or on the field's first or last three rays, and that end is within
+  0.01 m as near the lane as the place. Why (measured): slanted course-marker boards entering the
+  2.5 m range, and markers seen behind the slow car in `follow_slow_box`, looked like objects
+  approaching at 0.09-0.20 m/s and set false lines. The parked-van case still works (the van cuts
+  the walker's far side).
+- **Run time:** the doubles can be set at run time; the watch can be switched off and on again,
+  but not on where the file had it off (the subscription is made at configure); a scan topic
+  other than the view rule's is refused.
+
+**Result (PX4's speed and rate mode, 2 m/s profile; many runs at real-time factor 0.35-0.39,
+indicative):** `crossing_box_nearside` 3 of 3 PASS (0.18-0.23 m to the walker), 
+`crossing_box_behind_parked` 3 of 3 PASS (0.18-0.21 m), the line set 1.75-2.11 m ahead; round 6
+and the braking phase: 0 of 6 (contact or about 0 m). No line in 3 laps, `follow_slow_box`,
+`box_appears_after_curve`, `pass_box_on_straight`, `pass_box_on_arc`,
+`both_lanes_blocked_then_clear`, all PASS with round 6's numbers. Tests: 12 binaries, 203 cases.
+
 ## Risks / Trade-offs
 
+- **The scan-edge rule can hide a real walker** (independent review, inference): one that
+  steps out from behind something nearer the lane (a car in the oncoming lane, a pole, the car
+  being followed), or on the inside of a curve toward the field's edge; on the D435, a walker
+  whose lane-side neighbour ray has no depth (open background) would always be dropped. Not
+  tested. The costmap stop and the collision monitor remain.
+- **Scan rate and latency:** the watch needs 6 scans within 0.35 s (about 17 Hz or more) and drops
+  a track whose newest place is older than 0.35 s; the session's `/scan` runs at 17-23 per
+  simulated second. Neither is checked or logged.
+- **During a pass** the watched strip follows the lane centre, not the trajectory being driven.
+- **Scans retried after a TF failure** go back to the front of the queue, so a track's places can
+  be out of time order: a line can be missed or late (review, read from code; not seen in a run).
+- A line with lane borrowing on is not tested (no crossing ran with borrowing).
 - **False stops.** A standing object whose nearest hit changes as the view changes (a round or
   slanted object) looks like motion. The tests cover a box seen from a moving camera on the
   straight and in a curve; the simulator runs must show laps and the lane-borrow scenarios

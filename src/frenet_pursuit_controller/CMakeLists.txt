@@ -40,6 +40,7 @@ add_library(${PROJECT_NAME}_core STATIC
   src/frenet_pursuit.cpp
   src/control_period.cpp
   src/seen_space.cpp
+  src/run_out_watch.cpp
   src/vehicle_model.cpp)
 set_target_properties(${PROJECT_NAME}_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(${PROJECT_NAME}_core PUBLIC
@@ -72,7 +73,7 @@ if(BUILD_TESTING)
 
   # Library tests (no ROS graph).
   foreach(t test_reference_line test_frenet_planner test_pure_pursuit test_closed_loop
-      test_control_period test_lane_corridor)
+      test_control_period test_lane_corridor test_run_out_watch)
     ament_add_gtest(${t} test/${t}.cpp TIMEOUT 300)
     if(TARGET ${t})
       target_link_libraries(${t} ${PROJECT_NAME}_core)
@@ -106,6 +107,14 @@ if(BUILD_TESTING)
       target_include_directories(test_sim_speed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
       target_compile_definitions(test_sim_speed PRIVATE NAV2_CONFIG_DIR="${NAV2_CONFIG_DIR}")
       ament_target_dependencies(test_sim_speed rclcpp rclcpp_lifecycle nav2_costmap_2d tf2_ros)
+    endif()
+    # The run-out watch in the closed loop: the crossing scenarios with the command chain.
+    ament_add_gtest(test_run_out test/test_run_out.cpp TIMEOUT 600)
+    if(TARGET test_run_out)
+      target_link_libraries(test_run_out ${PROJECT_NAME})
+      target_include_directories(test_run_out PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
+      target_compile_definitions(test_run_out PRIVATE NAV2_CONFIG_DIR="${NAV2_CONFIG_DIR}")
+      ament_target_dependencies(test_run_out rclcpp rclcpp_lifecycle nav2_costmap_2d tf2_ros)
     endif()
     # The two steering laws compared on the simulator's drive and command chain.
     ament_add_gtest(test_steering_law test/test_steering_law.cpp TIMEOUT 600)

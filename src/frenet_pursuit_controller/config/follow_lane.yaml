@@ -237,6 +237,27 @@ controller_server:
                                     # end offsets inside the own lane only. A path in another
                                     # frame is driven without borrowing (one warning)
 
+      # --- Run-out watch (openspec change add-crossing-object-stop) ------------------------
+      run_out_watch: false          # stop for an object coming into the path from the side: the
+                                    # scan's hits beside the band the footprint sweeps are
+                                    # followed from scan to scan (costmap frame); one whose gap
+                                    # to the band shrinks and that would be in the band before
+                                    # the rover has passed it puts a stop line across the road,
+                                    # and FollowLane makes its obstacle stop before it (a pass
+                                    # does not go round it). Off: the rover's camera is untested
+      run_out_scan_topic: "/scan"   # the scan; with the view rule on, the same topic (one
+                                    # subscription serves both)
+      run_out_range_m: 2.5          # hits up to this far from the sensor
+      run_out_width_m: 0.40         # ... and up to this far beside the band
+      run_out_window_s: 0.35        # an object's places are kept this long
+      run_out_min_time_s: 0.25      # it is coming in once followed this long (and 6 scans) ...
+      run_out_min_speed_mps: 0.06   # ... at least this fast toward the band (least squares)
+      run_out_time_margin_s: 0.5    # in the band at most this long after the rover has passed
+      run_out_horizon_s: 3.0        # ... and at most this far ahead in time
+      run_out_hold_s: 0.6           # a line stays this long after its object last qualified
+                                    # (run time: the doubles and switching off; switching on only
+                                    # where the file had it on)
+
       # --- Reference line from the Nav2 path -------------------------------------------------
       path_simplify_tolerance_m: 0.003  # Douglas-Peucker tolerance before the spline
       path_knot_spacing_m: 0.25         # longest distance between spline knots

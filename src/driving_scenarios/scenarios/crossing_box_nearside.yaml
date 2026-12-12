@@ -14,15 +14,18 @@
 # crossing before a trigger timed on the half circle (seen in the simulator on 2026-12-10). The
 # rover reaches 1.48 m/s on the half circle after 0.37 m, and 2.0 m/s 0.30 m after it (road s
 # 11.58), 0.70 m before it is 2.0 m from the crossing point.
-# Designed numbers (scen_v2.py of step 8, the rover by the simulator profile): the walker starts
-# at course (-0.50, 2.62), its near face 0.15 m from the band the costmap circle sweeps (0.22 m
-# either side of the lane's centre, y 2.42), and enters that band 1.0 s later. The trigger is
-# 4.40 m of the rover's path (road s 10.64 on the half circle, 1.48 m/s, 3.14 s after the start):
-# 1.0 s later the rover is 2.0 m before the crossing point (road s 12.28, 6.11 m of path) at
-# 2.0 m/s. Without a reaction it would reach the crossing 1.0 s after the walker enters the band;
-# the walker clears the band (its rear face past y 1.98) 4.6 s after its start. The walker is in
-# the scan's view (2.5 m range) from base_link 2.71 m before the crossing point, 0.64 s after it
-# started.
+# Designed numbers (scen_v2.py of step 8, the rover by the simulator profile), timed on the band
+# of the costmap circle used until 2026-12-11 (0.22 m either side of the lane's centre, y 2.42):
+# the walker starts at course (-0.50, 2.62), its near face 0.15 m from that band, and enters it
+# 1.0 s later. The trigger is 4.40 m of the rover's path (road s 10.64 on the half circle,
+# 1.48 m/s, 3.14 s after the start): 1.0 s later the rover is 2.0 m before the crossing point
+# (road s 12.28, 6.11 m of path) at 2.0 m/s. The band the costmap footprint sweeps since
+# 2026-12-11 (the outline grown by 0.05 m: 0.137 m either side, y 2.337) is narrower: the
+# walker's near face starts 0.233 m from it and enters it 1.55 s after its start, with base_link
+# about 0.9 m before the crossing point; without a reaction base_link would reach the crossing
+# point 0.45 s later; the walker clears that band (its rear face past y 2.063) 4.05 s after its
+# start. The walker is in the scan's view (2.5 m range) from base_link 2.71 m before the crossing
+# point, 0.64 s after it started.
 # Why the 2.0 m design is expected to stop: the layer expected to brake first is the collision
 # monitor. Its approach polygon projects the commanded motion for time_before_collision 1.2 s,
 # about 2.4 m at 2.0 m/s. Measured on 2026-12-10 in the timing step's reaction test (a box
@@ -30,8 +33,8 @@
 # rover stood 1.00 to 1.64 m after the box appeared, and no run hit it.
 # The lane controller's profile alone would be short: braking to 0.30 m/s 0.65 m + stop
 # approach 0.5 m + 2.0 m/s x 0.40 s of latencies 0.80 m + obstacle_stop_margin_m 0.15 m =
-# 2.10 m to the circle's contact, against the 1.73 m left when the walker enters the band
-# (2.0 - 0.05 walker - 0.22 circle).
+# 2.10 m to the footprint's contact, against about 0.56 m left when the walker enters the
+# footprint's band (0.9 - 0.05 walker - 0.287 footprint front; 1.73 m with the circle).
 # Limits: where each comes from is said beside it (geometry, a parameter or design value of
 # the stack, or the lead's own rule).
 format: 1

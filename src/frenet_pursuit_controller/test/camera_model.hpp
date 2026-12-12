@@ -341,7 +341,7 @@ public:
   const ScanRays & rays() const {return rays_;}
   const Pose2 & sensor() const {return sensor_;}
 
-private:
+  /// A scan taken and not yet marked by updateSeen: its time, the sensor's and base_link's pose.
   struct Queued
   {
     double t;
@@ -349,6 +349,10 @@ private:
     Pose2 base;
     ScanRays rays;
   };
+  /// The scans since the last updateSeen (the run-out watch reads them before it).
+  const std::vector<Queued> & queued() const {return queued_;}
+
+private:
 
   CameraParams p_;
   obstacles::Grid costmap_;

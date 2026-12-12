@@ -26,6 +26,7 @@
 #include <array>
 #include <cmath>
 #include <deque>
+#include <functional>
 #include <limits>
 #include <map>
 #include <random>
@@ -134,12 +135,27 @@ struct LapStart
   double heading{0.0};
 };
 
+/// Obstacles in a lap (add-crossing-object-stop): what the controller's collision test is and
+/// observers of the run. Empty, the default: no collision test, the lap as without them.
+struct LapHooks
+{
+  /// The controller's collision test (path frame = course frame here).
+  CollisionFn collides;
+  /// At every control cycle before the controller: the time, the true pose, the pose and speed
+  /// the controller gets.
+  std::function<void(double t, const Pose2 & truth, const Pose2 & meas, double v_meas)> on_cycle;
+  /// After the controller, with its result.
+  std::function<void(double t, const StepResult & r)> on_result;
+  /// At every plant sample (0.01 s): the time, the true pose and speed.
+  std::function<void(double t, const Pose2 & truth, double v)> on_sample;
+};
+
 /// A lap of one or more legs (lane goals one after the other; the next leg starts once the
 /// rover has stood at the previous one's end for 1 s, as closed_loop::run finishes).
 inline LapResult runLap(
   const std::vector<std::vector<hall::Piece>> & legs, const SimConfig & cfg,
   const ChainSettings & ch = ChainSettings(), double t_max_per_leg = 150.0,
-  const LapStart & start = LapStart())
+  const LapStart & start = LapStart(), const LapHooks & hooks = LapHooks())
 {
   LapResult out;
   const bool chain = ch.active();
@@ -269,7 +285,13 @@ inline LapResult runLap(
         v_meas = veh.speed() + cfg.speed_noise_mps * n01(rng);
         w_meas = veh.yawRate() + cfg.yaw_rate_noise_radps * n01(rng);
       }
-      const StepResult r = ctrl.step(meas, v_meas, w_meas, CollisionFn(), t);
+      if (hooks.on_cycle) {
+        hooks.on_cycle(t, veh.pose(), meas, v_meas);
+      }
+      const StepResult r = ctrl.step(meas, v_meas, w_meas, hooks.collides, t);
+      if (hooks.on_result) {
+        hooks.on_result(t, r);
+      }
       if (r.status != StepStatus::kOk) {
         all_finished = false;
         break;
@@ -400,6 +422,9 @@ inline LapResult runLap(
           const double ts = sample_times[si];
           ++si;
           const Pose2 p = veh.pose();
+          if (hooks.on_sample) {
+            hooks.on_sample(ts, p, veh.speed());
+          }
           driven += std::hypot(p.x - last.x, p.y - last.y);
           last = p;
           hint = nearestTrue(truth, p.x, p.y, hint);

@@ -280,6 +280,29 @@ void FrenetPursuitController::loadParameters(const rclcpp_lifecycle::LifecycleNo
     }
   }
 
+  // The run-out watch (add-crossing-object-stop): off by default, the rover's depth camera has
+  // not been seen by it (noise, missing returns); on in the simulator's speed profile.
+  run_out_on_ = declareAndGet(node, p + "run_out_watch", false);
+  run_out_topic_ = declareAndGet(node, p + "run_out_scan_topic", std::string("/scan"));
+  RunOutParams ro;
+  ro.range_m = declareAndGet(node, p + "run_out_range_m", ro.range_m);
+  ro.width_m = declareAndGet(node, p + "run_out_width_m", ro.width_m);
+  ro.window_s = declareAndGet(node, p + "run_out_window_s", ro.window_s);
+  ro.min_time_s = declareAndGet(node, p + "run_out_min_time_s", ro.min_time_s);
+  ro.min_speed_mps = declareAndGet(node, p + "run_out_min_speed_mps", ro.min_speed_mps);
+  ro.time_margin_s = declareAndGet(node, p + "run_out_time_margin_s", ro.time_margin_s);
+  ro.horizon_s = declareAndGet(node, p + "run_out_horizon_s", ro.horizon_s);
+  ro.hold_s = declareAndGet(node, p + "run_out_hold_s", ro.hold_s);
+  const std::string ro_problem = runOutProblem(ro);
+  if (!ro_problem.empty()) {
+    throw std::runtime_error("FrenetPursuitController: " + p + ro_problem);
+  }
+  if (run_out_on_ && run_out_topic_.empty()) {
+    throw std::runtime_error("FrenetPursuitController: " + p + "run_out_watch needs "
+            "run_out_scan_topic");
+  }
+  run_out_.setParams(ro);
+
   // The control period starts as the controller server's nominal one and is then measured from
   // the calls (control_period.hpp).
   double frequency = 10.0;
@@ -445,7 +468,8 @@ void FrenetPursuitController::configure(
   }
 
   // The seen space for the view rule, in the local costmap's frame and cell size, as wide as the
-  // costmap (all memory allocated here); the scans' subscription only with lane borrowing.
+  // costmap (all memory allocated here); the scans' subscription only with lane borrowing's view
+  // rule or the run-out watch (one subscription serves both).
   scan_sub_.reset();
   {
     std::lock_guard<std::mutex> lock(scan_mutex_);
@@ -457,8 +481,30 @@ void FrenetPursuitController::configure(
     cells > 0 ? cells : 160);
   mark_us_last_ = 0.0;
   mark_us_max_ = 0.0;
-  if (lb.enabled && !view_scan_topic_.empty()) {
-    scan_sub_ = node->create_subscription<sensor_msgs::msg::LaserScan>(view_scan_topic_,
+  run_out_.clear();
+  run_out_last_s_ = std::numeric_limits<double>::quiet_NaN();
+  const bool view_sub = lb.enabled && !view_scan_topic_.empty();
+  if (view_sub && run_out_on_ && view_scan_topic_ != run_out_topic_) {
+    throw std::runtime_error("FrenetPursuitController: " + plugin_name_ + ".borrow_view_scan_topic "
+            "('" + view_scan_topic_ + "') and run_out_scan_topic ('" + run_out_topic_ + "') must "
+            "name the same scan: one subscription serves the view rule and the run-out watch");
+  }
+  if (run_out_on_) {
+    const RunOutParams & ro = run_out_.params();
+    RCLCPP_INFO(logger_, "%s: run-out watch on: hits of '%s' up to %.2f m from the sensor and up "
+      "to %.2f m beside the band are followed; an object coming in at %.2f m/s or more over at "
+      "least %.2f s (window %.2f s) that would be in the band before the rover has passed it "
+      "(+%.2f s, within %.1f s) puts a stop line across the road, held %.2f s",
+      plugin_name_.c_str(), run_out_topic_.c_str(), ro.range_m, ro.width_m, ro.min_speed_mps,
+      ro.min_time_s, ro.window_s, ro.time_margin_s, ro.horizon_s, ro.hold_s);
+    if (!collision_check_) {
+      RCLCPP_WARN(logger_, "%s: run_out_watch is on but collision_check is off: its stop lines "
+        "stop nothing", plugin_name_.c_str());
+    }
+  }
+  if (view_sub || run_out_on_) {
+    const std::string topic = view_sub ? view_scan_topic_ : run_out_topic_;
+    scan_sub_ = node->create_subscription<sensor_msgs::msg::LaserScan>(topic,
         rclcpp::SensorDataQoS(),
         [this](sensor_msgs::msg::LaserScan::ConstSharedPtr msg) {
           std::lock_guard<std::mutex> lock(scan_mutex_);
@@ -471,7 +517,7 @@ void FrenetPursuitController::configure(
   }
 }
 
-void FrenetPursuitController::markQueuedScans()
+void FrenetPursuitController::markQueuedScans(bool view_rule, bool watch)
 {
   std::deque<QueuedScan> todo;
   {
@@ -490,8 +536,6 @@ void FrenetPursuitController::markQueuedScans()
       // The sensor and the rover where they were when the scan was taken.
       const auto stamp = tf2_ros::fromMsg(m.header.stamp);
       const auto sensor = tf_->lookupTransform(frame, m.header.frame_id, stamp);
-      const auto rover = tf_->lookupTransform(frame, base, stamp);
-      const auto t0 = std::chrono::steady_clock::now();
       ScanRays rays;
       rays.angle_min = m.angle_min;
       rays.angle_increment = m.angle_increment;
@@ -499,14 +543,23 @@ void FrenetPursuitController::markQueuedScans()
       rays.range_max = m.range_max > 0.0f ? m.range_max : std::numeric_limits<double>::infinity();
       rays.ranges = m.ranges;
       const double t = rclcpp::Time(m.header.stamp, clock_->get_clock_type()).seconds();
-      seen_.markScan(rays, sensor.transform.translation.x, sensor.transform.translation.y,
-        yawOf(sensor.transform.rotation), view_max_range_m_, t);
-      placeFootprint(rover.transform.translation.x, rover.transform.translation.y,
-        yawOf(rover.transform.rotation));
-      seen_.markPolygon(view_polygon_, t);
-      mark_us_last_ = std::chrono::duration<double, std::micro>(
-        std::chrono::steady_clock::now() - t0).count();
-      mark_us_max_ = std::max(mark_us_max_, mark_us_last_);
+      const double sx = sensor.transform.translation.x;
+      const double sy = sensor.transform.translation.y;
+      const double syaw = yawOf(sensor.transform.rotation);
+      if (view_rule) {
+        const auto rover = tf_->lookupTransform(frame, base, stamp);
+        const auto t0 = std::chrono::steady_clock::now();
+        seen_.markScan(rays, sx, sy, syaw, view_max_range_m_, t);
+        placeFootprint(rover.transform.translation.x, rover.transform.translation.y,
+          yawOf(rover.transform.rotation));
+        seen_.markPolygon(view_polygon_, t);
+        mark_us_last_ = std::chrono::duration<double, std::micro>(
+          std::chrono::steady_clock::now() - t0).count();
+        mark_us_max_ = std::max(mark_us_max_, mark_us_last_);
+      }
+      if (watch) {
+        run_out_.addScan(t, sx, sy, syaw, rays);
+      }
     } catch (const tf2::TransformException &) {
       // TF may not have reached the scan's stamp yet: tried again in the next cycles, then
       // dropped (a scan without a transform marks nothing).
@@ -545,6 +598,78 @@ void FrenetPursuitController::placeFootprint(double x, double y, double yaw)
   }
 }
 
+void FrenetPursuitController::beginRunOutCycle(const Pose2 & p, double v)
+{
+  const ReferenceLine & ref = core_.reference();
+  // base_link's station: near the last cycle's on this path, else as the core finds it first.
+  ReferenceLine::Projection proj;
+  if (std::isnan(run_out_last_s_)) {
+    proj = ref.project(p.x, p.y, ref.sMin(), std::min(ref.length(),
+      params_.initial_search_length_m));
+    if (proj.distance > params_.max_distance_from_path_m) {
+      proj = ref.project(p.x, p.y, ref.sMin(), ref.sMax());
+    }
+  } else {
+    proj = ref.project(p.x, p.y, run_out_last_s_ - 0.3, run_out_last_s_ + 1.0);
+  }
+  RunOutCycle c;
+  // Out to the scan's reach: the sensor's range plus its place ahead of base_link (0.2 m here).
+  c.reference = runOutReference(ref, proj.s, proj.s + run_out_.params().range_m + 0.5, 0.05,
+      tf_x_, tf_y_, tf_yaw_);
+  c.s_base = proj.s;
+  c.v = v;
+  c.v_min = params_.planner.speed.v_min;
+  double front = 0.0, rear = 0.0, half = 0.0;
+  for (const auto & q : footprint_) {
+    front = std::max(front, q.x);
+    rear = std::max(rear, -q.x);
+    half = std::max(half, std::fabs(q.y));
+  }
+  c.front = front;
+  c.rear = rear;
+  c.half_width = half;
+  // Across the road, both lanes when the lane geometry is known (lane borrowing): no lateral
+  // candidate gets round a line; without it the watched strip's width.
+  const LaneBorrowParams & lb = params_.borrow;
+  c.road_half_width = std::max(1.5 * lb.lane_width_m + lb.line_width_m,
+      half + run_out_.params().width_m);
+  run_out_.beginCycle(c);
+}
+
+bool FrenetPursuitController::touchesRunOutLine(
+  double x, double y, double yaw, const std::vector<geometry_msgs::msg::Point> & fp)
+{
+  if (run_out_.lines().empty()) {
+    return false;
+  }
+  const double wx = tf_x_ + tf_cos_ * x - tf_sin_ * y;
+  const double wy = tf_y_ + tf_sin_ * x + tf_cos_ * y;
+  const double c = std::cos(yaw + tf_yaw_);
+  const double s = std::sin(yaw + tf_yaw_);
+  run_out_polygon_.resize(fp.size());
+  for (std::size_t i = 0; i < fp.size(); ++i) {
+    run_out_polygon_[i] = {wx + c * fp[i].x - s * fp[i].y, wy + s * fp[i].x + c * fp[i].y};
+  }
+  return run_out_.touches(run_out_polygon_);
+}
+
+std::string FrenetPursuitController::runOutProblem(const RunOutParams & p)
+{
+  if (!(p.range_m > 0.0) || !(p.width_m > 0.0) || !(p.window_s > 0.0) ||
+    !(p.min_speed_mps > 0.0) || !(p.horizon_s > 0.0))
+  {
+    return "run_out_range_m, run_out_width_m, run_out_window_s, run_out_min_speed_mps and "
+           "run_out_horizon_s must be positive";
+  }
+  if (!(p.min_time_s > 0.0) || p.min_time_s > p.window_s) {
+    return "run_out_min_time_s must be positive and at most run_out_window_s";
+  }
+  if (!(p.time_margin_s >= 0.0) || !(p.hold_s >= 0.0)) {
+    return "run_out_time_margin_s and run_out_hold_s must not be negative";
+  }
+  return "";
+}
+
 const std::vector<std::string> & FrenetPursuitController::runtimeParameters()
 {
   static const std::vector<std::string> names = {
@@ -568,6 +693,9 @@ rcl_interfaces::msg::SetParametersResult FrenetPursuitController::onParameters(
   PurePursuitParams & pp = p.pursuit;
   SpeedProfileParams & sp = p.planner.speed;
   bool changed = false;
+  RunOutParams ro = run_out_.params();
+  bool ro_changed = false;
+  int run_out_set_on = -1;
   for (const auto & param : parameters) {
     const std::string & full = param.get_name();
     if (full.rfind(prefix, 0) != 0) {
@@ -596,6 +724,37 @@ rcl_interfaces::msg::SetParametersResult FrenetPursuitController::onParameters(
       changed = true;
       RCLCPP_INFO(logger_, "%s: steering_law set to %s at run time (from the next cycle)",
         plugin_name_.c_str(), law.c_str());
+      continue;
+    }
+    if (name.rfind("run_out_", 0) == 0 && name != "run_out_scan_topic") {
+      // The run-out watch: on / off and its doubles, checked together below.
+      if (name == "run_out_watch") {
+        if (param.get_type() != rclcpp::ParameterType::PARAMETER_BOOL) {
+          result.successful = false;
+          result.reason = full + " must be a bool";
+          return result;
+        }
+        run_out_set_on = param.as_bool();
+        continue;
+      }
+      if (param.get_type() != rclcpp::ParameterType::PARAMETER_DOUBLE) {
+        result.successful = false;
+        result.reason = full + " must be a double";
+        return result;
+      }
+      double * target =
+        name == "run_out_range_m" ? &ro.range_m :
+        name == "run_out_width_m" ? &ro.width_m :
+        name == "run_out_window_s" ? &ro.window_s :
+        name == "run_out_min_time_s" ? &ro.min_time_s :
+        name == "run_out_min_speed_mps" ? &ro.min_speed_mps :
+        name == "run_out_time_margin_s" ? &ro.time_margin_s :
+        name == "run_out_horizon_s" ? &ro.horizon_s :
+        name == "run_out_hold_s" ? &ro.hold_s : nullptr;
+      if (target != nullptr) {
+        *target = param.as_double();
+        ro_changed = true;
+      }
       continue;
     }
     const auto & names = runtimeParameters();
@@ -632,6 +791,34 @@ rcl_interfaces::msg::SetParametersResult FrenetPursuitController::onParameters(
     changed = true;
     RCLCPP_INFO(logger_, "%s: %s set to %.4f at run time", plugin_name_.c_str(), name.c_str(), v);
   }
+  // The run-out watch: its values checked as at configure; switched on only where configure made
+  // the scan subscription for it (or for the view rule, on the same topic).
+  if (ro_changed) {
+    const std::string problem = runOutProblem(ro);
+    if (!problem.empty()) {
+      result.successful = false;
+      result.reason = prefix + problem;
+      return result;
+    }
+  }
+  if (run_out_set_on == 1 && !run_out_on_ &&
+    (!scan_sub_ || (params_.borrow.enabled && view_scan_topic_ != run_out_topic_)))
+  {
+    result.successful = false;
+    result.reason = prefix + "run_out_watch can be switched on at run time only where the "
+      "parameter file had it on (the scan subscription is made at configure)";
+    return result;
+  }
+  if (ro_changed) {
+    run_out_.setParams(ro);
+    RCLCPP_INFO(logger_, "%s: run-out watch values set at run time", plugin_name_.c_str());
+  }
+  if (run_out_set_on >= 0 && (run_out_set_on == 1) != run_out_on_) {
+    run_out_on_ = run_out_set_on == 1;
+    run_out_.clear();
+    RCLCPP_INFO(logger_, "%s: run_out_watch set to %s at run time", plugin_name_.c_str(),
+      run_out_on_ ? "true" : "false");
+  }
   if (changed) {
     params_ = p;
     core_.setParams(params_);
@@ -659,6 +846,7 @@ void FrenetPursuitController::cleanup()
   core_.reset();
   core_.forgetKnownBlock();
   known_frame_.clear();
+  run_out_.clear();
 }
 
 void FrenetPursuitController::activate()
@@ -683,6 +871,7 @@ void FrenetPursuitController::reset()
   clearLaneWaitReport(board_key_);
   core_.reset();
   path_frame_.clear();
+  run_out_last_s_ = std::numeric_limits<double>::quiet_NaN();
 }
 
 void FrenetPursuitController::setPlan(const nav_msgs::msg::Path & path)
@@ -722,6 +911,7 @@ void FrenetPursuitController::setPlan(const nav_msgs::msg::Path & path)
     FPC_THROW_INVALID_PATH("FrenetPursuitController: " + err);
   }
   path_frame_ = frame;
+  run_out_last_s_ = std::numeric_limits<double>::quiet_NaN();
 }
 
 void FrenetPursuitController::setSpeedLimit(const double & speed_limit, const bool & percentage)
@@ -788,6 +978,8 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
   CollisionFn in_band_fn;
   std::unique_ptr<std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t>> costmap_lock;
   const bool view_rule = params_.borrow.enabled && !view_scan_topic_.empty();
+  // The run-out watch's lines act through the collision test only.
+  const bool watch = run_out_on_ && collision_check_;
   if (collision_check_ || view_rule) {
     try {
       const auto t = tf_->lookupTransform(costmap_ros_->getGlobalFrameID(), path_frame_,
@@ -810,6 +1002,11 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
     collides_fn = [this](double x, double y, double yaw) {
         return touches(x, y, yaw, footprint_);
       };
+    if (watch) {
+      collides_fn = [this](double x, double y, double yaw) {
+          return touches(x, y, yaw, footprint_) || touchesRunOutLine(x, y, yaw, footprint_);
+        };
+    }
     const double clearance = params_.borrow.pass_clearance_m;
     if (params_.borrow.enabled && clearance > 0.0) {
       // The band: a circular footprint grown in radius, a polygon padded as the costmap pads.
@@ -828,6 +1025,12 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
       in_band_fn = [this](double x, double y, double yaw) {
           return touches(x, y, yaw, band_footprint_);
         };
+      if (watch) {
+        in_band_fn = [this](double x, double y, double yaw) {
+            return touches(x, y, yaw, band_footprint_) ||
+                   touchesRunOutLine(x, y, yaw, band_footprint_);
+          };
+      }
     }
   }
 
@@ -842,12 +1045,34 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
     for (const auto & q : costmap_ros_->getRobotFootprint()) {
       view_footprint_.push_back({q.x, q.y});
     }
-    markQueuedScans();
+  }
+  if (watch) {
+    beginRunOutCycle(p, velocity.linear.x);
+  }
+  if (view_rule || watch) {
+    markQueuedScans(view_rule, watch);
+  }
+  if (watch) {
+    const RunOutEvents ev = run_out_.evaluate(t_call);
+    for (const auto & l : ev.set) {
+      RCLCPP_INFO_THROTTLE(logger_, *clock_, 500, "%s: run-out stop line set at %.2f m along the "
+        "path, %.2f m ahead of base_link: an object %.3f m beside the band coming in at %.2f m/s, "
+        "in the band in %.2f s, the rover past it in %.2f s", plugin_name_.c_str(), l.s,
+        l.ahead_m, l.gap_m, l.approach_mps, l.entry_s, l.passing_s);
+    }
+    for (const auto & l : ev.gone) {
+      RCLCPP_INFO_THROTTLE(logger_, *clock_, 500, "%s: run-out stop line at %.2f m along the path "
+        "gone (set %.2f s ago, its object last coming in %.2f s ago)", plugin_name_.c_str(), l.s,
+        t_call - l.t_set, t_call - l.t_qualified);
+    }
   }
   const ViewFn in_view_fn = viewCheck(t_call);
   const StepResult r = core_.step(p, velocity.linear.x, velocity.angular.z, collides_fn, t_call,
       in_band_fn, in_view_fn);
   costmap_lock.reset();
+  if (r.status == StepStatus::kOk) {
+    run_out_last_s_ = r.s;
+  }
   // D19 (B): a wait at the wait point or at the lane edge counts as progress for Nav2's progress
   // check (LaneWaitProgressChecker reads this report) up to borrow_wait_limit_s.
   reportLaneWait(board_key_, LaneWaitReport{t_call, r.wait_counts_as_progress, r.waiting_s});

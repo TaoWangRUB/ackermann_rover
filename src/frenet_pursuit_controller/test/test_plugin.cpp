@@ -1364,3 +1364,210 @@ TEST_F(PluginBorrowViewTest, WarnsWhenTheViewMemoryIsShorterThanTheWaitLimit)
   ctrl_->activate();
   EXPECT_EQ(log.count("borrow_view_memory_s (30 s) is shorter than borrow_wait_limit_s (120 s)"), 1);
 }
+
+// ------------------------------------------------------------------------------------------------
+// The run-out watch (openspec change add-crossing-object-stop, task 3.2).
+
+namespace
+{
+
+constexpr char kRunOutTopic[] = "/frenet_run_out_test_scan";
+
+// The watch on, lane borrowing off.
+class PluginRunOutTest : public PluginTest
+{
+protected:
+  PluginRunOutTest()
+  {
+    given_ = {rclcpp::Parameter("FollowLane.run_out_watch", true),
+      rclcpp::Parameter("FollowLane.run_out_scan_topic", std::string(kRunOutTopic))};
+  }
+};
+
+// The watch on with lane borrowing and its view rule on the same scan.
+class PluginRunOutBorrowTest : public PluginTest
+{
+protected:
+  PluginRunOutBorrowTest()
+  {
+    given_ = borrowParams("course", kRunOutTopic);
+    given_.push_back(rclcpp::Parameter("FollowLane.run_out_watch", true));
+    given_.push_back(rclcpp::Parameter("FollowLane.run_out_scan_topic",
+      std::string(kRunOutTopic)));
+  }
+};
+
+/// Publishes the camera model's scans of boxes (course frame) on the watch's topic, with the
+/// camera's and base_link's transforms at the scan's stamp.
+class RunOutFeeder
+{
+public:
+  RunOutFeeder(rclcpp_lifecycle::LifecycleNode::SharedPtr node, std::shared_ptr<tf2_ros::Buffer> tf)
+  : node_(std::move(node)), tf_(std::move(tf))
+  {
+    pub_node_ = std::make_shared<rclcpp::Node>("frenet_run_out_test_scan_pub");
+    pub_ = pub_node_->create_publisher<sensor_msgs::msg::LaserScan>(kRunOutTopic,
+        rclcpp::SensorDataQoS());
+    for (int i = 0; i < 200 && pub_->get_subscription_count() == 0; ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+  }
+
+  std::size_t subscriptions() const {return pub_->get_subscription_count();}
+
+  void operator()(double x, double y, double yaw, const std::vector<obstacles::Rect> & boxes)
+  {
+    const rclcpp::Time now = node_->now();
+    cam_.scan(0.0, {x, y, yaw}, boxes);
+    const auto & sensor = cam_.sensor();
+    const auto frame = [this, &now](const char * child, double cx, double cy, double cyaw) {
+        geometry_msgs::msg::TransformStamped t;
+        t.header.frame_id = "odom";
+        t.header.stamp = now;
+        t.child_frame_id = child;
+        courseToOdom(cx, cy, t.transform.translation.x, t.transform.translation.y);
+        t.transform.rotation.z = std::sin(0.5 * (cyaw + kYaw));
+        t.transform.rotation.w = std::cos(0.5 * (cyaw + kYaw));
+        tf_->setTransform(t, "test", false);
+      };
+    frame("run_out_test_camera", sensor.x, sensor.y, sensor.yaw);
+    frame("base_link", x, y, yaw);
+    sensor_msgs::msg::LaserScan msg;
+    msg.header.frame_id = "run_out_test_camera";
+    msg.header.stamp = now;
+    msg.angle_min = static_cast<float>(cam_.rays().angle_min);
+    msg.angle_increment = static_cast<float>(cam_.rays().angle_increment);
+    msg.angle_max = static_cast<float>(cam_.rays().angle_min +
+      (cam_.rays().ranges.size() - 1) * cam_.rays().angle_increment);
+    msg.range_min = 0.1f;
+    msg.range_max = 20.0f;
+    msg.ranges = cam_.rays().ranges;
+    pub_->publish(msg);
+    for (int i = 0; i < 10; ++i) {
+      rclcpp::spin_some(node_->get_node_base_interface());
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }
+
+private:
+  rclcpp_lifecycle::LifecycleNode::SharedPtr node_;
+  std::shared_ptr<tf2_ros::Buffer> tf_;
+  rclcpp::Node::SharedPtr pub_node_;
+  rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr pub_;
+  camera::CameraModel cam_;
+};
+
+struct RunOutDrive
+{
+  double line_x{-1.0};   ///< how far the walker had walked when the line was logged
+  int cycles{0};
+};
+
+/// The rover held at course (0.2, 0) on an 8 m path reporting 1.0 m/s, a 0.10 m box at x 2.3
+/// beside the lane (its near face gap0 from the band) walking toward it at u (0: standing), a scan
+/// every 33 ms of wall time and a control cycle every third: 1.5 s.
+RunOutDrive holdBesideAWalker(
+  nav2_core::Controller & ctrl, RunOutFeeder & feed, const LogCapture & log, double gap0,
+  double u)
+{
+  RunOutDrive out;
+  geometry_msgs::msg::Twist v;
+  v.linear.x = 1.0;
+  const auto t0 = std::chrono::steady_clock::now();
+  const double y0 = 0.137 + gap0 + 0.05;
+  for (int k = 0; k < 45; ++k) {
+    const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    feed(0.2, 0.0, 0.0, {obstacles::box(2.3, y0 - u * t, 0.0, 0.10, 0.10)});
+    if (k % 3 == 2) {
+      ctrl.computeVelocityCommands(odomPose(0.2, 0.0, 0.0), v, nullptr);
+      ++out.cycles;
+      if (out.line_x < 0.0 && log.count("run-out stop line set") > 0) {
+        out.line_x = u * t;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+  }
+  return out;
+}
+
+}  // namespace
+
+// Off by default: no scan subscribed for it, and switching it on at run time is refused (the
+// subscription is made at configure).
+TEST_F(PluginDefaultsTest, RunOutWatchIsOffByDefault)
+{
+  EXPECT_FALSE(node_->get_parameter("FollowLane.run_out_watch").as_bool());
+  EXPECT_EQ(node_->get_parameter("FollowLane.run_out_scan_topic").as_string(), "/scan");
+  EXPECT_EQ(node_->count_subscribers("/scan"), 0u);
+  const auto r = node_->set_parameter(rclcpp::Parameter("FollowLane.run_out_watch", true));
+  EXPECT_FALSE(r.successful);
+  EXPECT_NE(r.reason.find("only where the parameter file had it on"), std::string::npos);
+}
+
+// On with lane borrowing off: one subscription; a walker coming in puts a stop line before it
+// (the obstacle stop, logged) before it is in the band, a standing box does not.
+TEST_F(PluginRunOutTest, WalkerComingInStopsTheRoverAndAStandingBoxDoesNot)
+{
+  waitOutTheLogThrottle();
+  ctrl_->setPlan(straightPath(8.0));
+  RunOutFeeder feed(node_, tf_);
+  EXPECT_EQ(feed.subscriptions(), 1u);
+  {
+    LogCapture log;
+    holdBesideAWalker(*ctrl_, feed, log, 0.15, 0.0);
+    std::printf("[plugin run-out] standing box: %d 'stop line set', %d 'obstacle on the "
+      "trajectory'\n", log.count("run-out stop line set"), log.count("obstacle on the trajectory"));
+    EXPECT_EQ(log.count("run-out stop line set"), 0);
+    EXPECT_EQ(log.count("obstacle on the trajectory"), 0);
+  }
+  ctrl_->reset();
+  ctrl_->setPlan(straightPath(8.0));
+  waitOutTheLogThrottle();
+  LogCapture log;
+  const RunOutDrive d = holdBesideAWalker(*ctrl_, feed, log, 0.15, 0.15);
+  std::printf("[plugin run-out] walker: line after it walked %.3f m; %d 'stop line set', %d "
+    "'obstacle on the trajectory'\n", d.line_x, log.count("run-out stop line set"),
+    log.count("obstacle on the trajectory"));
+  for (const auto & l : LogCapture::lines()) {
+    if (l.find("run-out") != std::string::npos) {
+      std::printf("      log: %s\n", l.c_str());
+    }
+  }
+  EXPECT_EQ(log.count("run-out stop line set"), 1);
+  EXPECT_GE(log.count("obstacle on the trajectory"), 1);
+  // Before the walker is in the band (0.15 m to go).
+  EXPECT_GE(d.line_x, 0.0);
+  EXPECT_LT(d.line_x, 0.15);
+}
+
+// Its values change at run time, checked as at configure; it can be switched off and on again.
+TEST_F(PluginRunOutTest, ValuesChangeAtRunTime)
+{
+  EXPECT_TRUE(node_->set_parameters_atomically({
+    rclcpp::Parameter("FollowLane.run_out_hold_s", 0.8),
+    rclcpp::Parameter("FollowLane.run_out_min_speed_mps", 0.05)}).successful);
+  EXPECT_FALSE(node_->set_parameter(
+    rclcpp::Parameter("FollowLane.run_out_min_time_s", 0.5)).successful);   // > window 0.35
+  EXPECT_FALSE(node_->set_parameter(
+    rclcpp::Parameter("FollowLane.run_out_hold_s", "x")).successful);
+  EXPECT_TRUE(node_->set_parameter(
+    rclcpp::Parameter("FollowLane.run_out_watch", false)).successful);
+  EXPECT_TRUE(node_->set_parameter(
+    rclcpp::Parameter("FollowLane.run_out_watch", true)).successful);
+}
+
+// With lane borrowing's view rule on the same scan: one subscription serves both. Different
+// topics are refused at configure.
+TEST_F(PluginRunOutBorrowTest, OneSubscriptionServesTheViewRuleAndTheWatch)
+{
+  EXPECT_EQ(node_->count_subscribers(kRunOutTopic), 1u);
+  ctrl_->deactivate();
+  ctrl_->cleanup();
+  node_->set_parameter(rclcpp::Parameter("FollowLane.run_out_scan_topic", std::string("/other")));
+  EXPECT_THROW(ctrl_->configure(node_, "FollowLane", tf_, costmap_), std::runtime_error);
+  node_->set_parameter(rclcpp::Parameter("FollowLane.run_out_scan_topic",
+    std::string(kRunOutTopic)));
+  ctrl_->configure(node_, "FollowLane", tf_, costmap_);
+  ctrl_->activate();
+  EXPECT_EQ(node_->count_subscribers(kRunOutTopic), 1u);
+}
