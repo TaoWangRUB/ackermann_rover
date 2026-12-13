@@ -1,0 +1,103 @@
+# A box that appears late on a curve where passing is allowed (known-gaps gap 3): the rover
+# comes round the east half circle at the curve speed with lane borrowing on, and a box appears
+# on its lane at the top of the curve (pass_box_on_arc's box) when base_link is 1.8 m of lane
+# before the box's near face. Either outcome is right: a pass through the oncoming lane, or a
+# stop in the own lane. After a stop the box is taken away once the rover has stood 3 s (as in
+# box_appears_after_curve: a late box that stays after a close stop leaves the rover no way on,
+# a known limit, add-lane-borrow-pass D18 / Findings 20 (c)), so both outcomes end at the goal.
+# Taken from CARLA leaderboard scenario 17 (obstacle avoidance without prior action); this file
+# is not that scenario.
+#
+# Physical limit: a box that appears inside the stopping distance is reached unless a pass fits.
+# At the curve speed (1.48 m/s) with 3.0 m/s^2 and about 0.4 s of latencies the rover needs about
+# 0.96 m of travel, plus the 0.287 m from base_link to the footprint's front: a box appearing
+# nearer than about 1.25 m before base_link cannot be met without contact. This file adds the box
+# at 1.8 m, outside that distance, at the designed stop from the curve speed (1.815 m, worked out
+# in box_appears_after_curve). The closed loop (test_lane_borrow
+# LaneBorrowSimSpeed.LateBoxesOnTheArcNeverLeaveTheRoad, simulator file, camera model) ends there
+# in a stop in the lane up to 1.70 m (at 0.50 m, inside the stopping distance, 2 of 8 drove on after
+# contact, as version 1 alone), in either at 1.75 to 1.85 m and in a pass from 1.90 m; the
+# create request reaches the pose feed about 0.2 m of path later in the simulator (measured in
+# box_appears_after_curve), so a stop is the likelier outcome here.
+#
+# Route (as pass_box_on_arc): loop/F0 -> loop/F1 (straight through J1) -> loop/F2, 11.9 m of lane.
+# When to add the box: lane from the start place (road s 0.2) to the box's near face (road s
+# 8.1416 less 0.1 m of lane / 1.1 = 8.0507) = bottom straight 4.8 + half circle (8.0507 - 5.0) x
+# 1.1 = 3.356 (r 2.2) = 8.156 m; less 1.8 m: the box is added at 6.36 m of path (base_link at road
+# s 6.41, 1.56 m of lane into the half circle, at the curve speed).
+# Limits: all taken from the suite's scenarios, where each comes from is said beside it; no
+# clearance_at (its event does not fire when the rover passes, judges.py _v_clearance_at).
+format: 1
+name: box_appears_on_curve
+description: >
+  With lane borrowing on, the rover comes round the east half circle at the curve speed and a
+  0.20 x 0.20 x 0.30 m box appears on its lane at the top of the curve, 1.8 m ahead of it (outside
+  the stopping distance from the curve speed, about 1.25 m: a box appearing nearer is a physical
+  limit). The rover passes it through the oncoming lane or stops before it in its own lane; after
+  a stop the box is taken away once the rover has stood 3 s, and the rover drives on to its goal.
+course: hall
+session:
+  lane_controller: frenet
+  course_markers: any
+  speed_profile: sim     # general driving in the simulator: lane goals up to 2.0 m/s
+  lane_borrow: true      # FollowLane.lane_borrow (start_sim_session.sh --lane-borrow)
+entities:
+  - id: box1
+    box: {length_m: 0.20, width_m: 0.20, height_m: 0.30}
+    # pass_box_on_arc's box: course (4.70, 0.00), the top of the east half circle, 3.8 m before
+    # junction J2's no-borrow zone (road s 11.58), so a pass fits.
+    position: {lane: {road: loop, lane: forward, s: 8.1416, offset: 0.0}}
+    yaw_deg: 0.0
+    added: never           # only by the event box_appears
+init:
+  position: {place: start}
+story:
+  - act: round_the_curve
+    # Course (2.28, 2.20) on the north straight, before J2's no-borrow zone (as pass_box_on_arc).
+    action: {acquire_position: {lane: {road: loop, lane: forward, s: 11.5}}}
+    events:
+      # base_link 1.8 m of lane before the box's near face (above).
+      - event: box_appears
+        start_trigger: [[{traveled_distance: 6.36}]]
+        action: {add_entity: box1}
+      # After a stop: the box goes once the rover has stood 3 s; the 7.1 m (0.74 m after the box
+      # appeared; a stop before it comes after about 7.7 m of path) make sure that is that stop
+      # (the rover also stands at the act's start). After a pass this never fires.
+      - event: box_taken_away
+        start_trigger: [[{traveled_distance: 7.1}, {stand_still: 3.0}]]
+        action: {delete_entity: box1}
+    # Safety stop (sim s): as pass_box_on_arc, plus the 3 s wait after a stop.
+    timeout_s: 180
+    expect:
+      goal: succeeded
+      stop_error:
+        along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
+        across_m: 0.089    # geometry: body between the lane's lines in the 2.0 m curves
+        yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
+      # Lead's own rule, the floor of stop_for_box (as pass_box_on_arc, box_appears_after_curve).
+      min_clearance_m: 0.05
+      # Once stopped before the box, the rover must not drive on towards it while the box is there
+      # (as box_appears_after_curve). The first stop: 1 s standing after 7.1 m of path; after a
+      # pass that never holds, so the goal's end counts as the stop (nothing comes after it).
+      forward_after_stop:
+        stop: [[{traveled_distance: 7.1}, {stand_still: 1.0}], [{goal: done}]]   # the first stop, or the goal (above)
+        # Stack: one step of the Frenet controller's collision check (it checks its trajectory
+        # every 0.05 m), so a stop lands anywhere in a 0.05 m band.
+        max_m: 0.05
+      corner_offset:
+        - lane: {road: loop, lane: forward}
+          from_s: 0.2      # the start place
+          to_s: 11.5       # the goal
+          # Design (pass_box_on_arc): base_link at most the first free 0.05 m grid offset plus
+          # one step, 0.45 m; the rear left corner then 0.536 m on this half circle. Rounded up.
+          left_max_m: 0.54
+          right_max_m: 0.19   # geometry: the inner face of the lane's right edge line (0.20 - 0.01)
+        - lane: {road: loop, lane: forward}
+          # The path's last metre (no_borrow_before_path_end_m 1.0 m), as pass_box_on_arc.
+          from_s: 10.57
+          to_s: 11.5       # the goal
+          left_max_m: 0.19    # geometry: the centre line's inner face (0.20 - 0.01): back in the own lane
+expect:
+  backward_m: 0.02         # lead's own rule: a forward drive does not reverse
+  position_state: confirmed   # stack: lane goals need a confirmed position (add-lane-goal-rules)
+  tilt_deg: 5              # lead's own rule: the hall floor is flat (the runner's upright check)

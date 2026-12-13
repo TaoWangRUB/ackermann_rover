@@ -24,6 +24,7 @@ ON_ROUTE = {
     'box_ahead_brakes': ['car'],
     'both_lanes_blocked_then_clear': ['box_own'],
     'box_appears_after_curve': ['box1'],
+    'box_appears_on_curve': ['box1'],
     'crossing_box_behind_parked': ['walker'],
     'crossing_box_nearside': ['walker'],
     'follow_slow_box': ['car'],
