@@ -1598,6 +1598,43 @@ plugin's worst cycle would have to be about 15 times slower there than here
 to fill the budget; I have no measured factor between the two CPUs. No
 optimisation.
 
+### Known gap: a late box on a curve (as built, 2026-12-13)
+
+Design: `artifacts/ai/known-gaps/design.md` section 3 (not in git). Tests and one scenario, no
+stack change. Evidence `log/scenario_checks/knowngaps/` (`NOTES.md`, `res_<tag>/`).
+
+- Closed loop [measured, `arc_sweep_run1.txt`]: `lateBoxSweep` with a `LateGeometry` (route, box,
+  near and far face, zones, camera model); `LaneBorrowSimSpeed.LateBoxesOnTheArcNeverLeaveTheRoad`
+  puts pass_box_on_arc's box (top of the east half circle, forward lane r 2.2 m) into the camera
+  model's world when base_link is 0.50-2.50 m before its near face, simulator file, four periods,
+  two seeds, 328 runs each with version 1 alone. Up to 1.70 m: stop in the lane (at 0.50 m 2 of 8
+  drove on to the end after contact, as version 1 alone); 1.75 m (2 of 8
+  pass), 1.80 m (4 of 8), 1.85 m (6 of 8); from 1.90 m every run passes. None off the road
+  (corners up to +0.536 m), touching only at 0.50 m (7 of 8), 0.55 and 0.60 m (1 each), exactly
+  where version 1 alone touches (the box appears inside its stopping distance); no pass given up.
+  The straight in the same round (`colcon_test_frenet_final.log`): 1.75 m 2 of 8 pass, 1.80 m 5 of
+  8, 1.85 m 7 of 8: the same stop boundary, the mixed band differs by one run per step at most.
+  The sweep now also fails a pass given up with a body corner beyond the centre line's face
+  (0.19 m), on the straight too. `test_lane_borrow` took 832 to 834 s (measured, `colcon_test_*.log`): CTest time-out 1500 s.
+- Scenario `box_appears_on_curve` (lane borrowing on): the box added 1.8 m of lane before its
+  near face (6.36 m of path from the start place), at the curve speed. Outside the physical
+  stopping distance from 1.48 m/s (about 1.25 m from base_link [calc]); at the designed stop
+  (1.815 m). The box is taken away after 3 s standing (a late box that stays leaves the rover no
+  way on: D18 / Findings 20 (c), accepted as a limit). Limits only from the suite; no
+  `clearance_at` (fails when the rover passes); `forward_after_stop` takes the goal's end as the
+  stop when the rover passes.
+- Simulator [measured; PX4 Rover Speed Rate, profile `sim`, session with lane borrowing, main
+  tree 413cb4c + this work]: before the low-object layer 3 of 3 PASS (stood 0.233 / 0.210 /
+  0.206 m, story RTF 0.539 / 0.517 / 0.539); with it 3 of 3 PASS (0.164 / 0.170 / 0.171 m, RTF
+  0.537 / 0.456 / 0.534); with the layer switched off at run time in that session 0.181 / 0.204 m
+  (2 runs). Each run stopped in the own lane (corners left at most 0.100 m): the box reaches the
+  pose feed about 0.2 m of path late, so the simulator sits at the stop end of the model's mixed
+  band; a pass on this timing is covered by the closed loop only. The closer stops with the layer
+  are within one 0.05 m check step of the runs without it; cause not proven (few runs).
+  `box_appears_after_curve` with lane borrowing on: PASS 0.216 m (RTF 0.527; a second PASS at RTF
+  0.291 not valid), with the layer PASS 0.206 m (RTF 0.532; one ABORTED before it: Gazebo's create
+  service did not answer, no sample).
+
 ## Findings (for the lead)
 
 1. **Grazing the box (round 1)**: settled by D12. Every pass of a single

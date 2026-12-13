@@ -1,7 +1,8 @@
 # The simulator's speed profile: lane goals and laps up to 2.0 m/s.
 #
-# Simulator only. nav2_bringup.launch.py loads this file last for the controller server and the
-# velocity smoother when its argument speed_params names it (robot_bringup nav2_speed_params;
+# Simulator only. nav2_bringup.launch.py loads this file last for the controller server (and so
+# for the local costmap, which runs in its process) and the velocity smoother when its argument
+# speed_params names it (robot_bringup nav2_speed_params;
 # scripts/start_sim_session.sh passes it unless --rover-speed is given). With the argument
 # empty, the default, nothing here is loaded: the real rover keeps nav2_params.yaml and
 # nav2_params_follow_lane.yaml (0.30 m/s).
@@ -125,3 +126,46 @@ velocity_smoother:
     # Angular unchanged.
     max_accel: [6.0, 0.0, 3.2]
     max_decel: [-6.0, 0.0, -3.2]
+
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      # Low objects (known-gaps gap 2, 2026-12-13; simulator only: the rover's depth noise on the
+      # floor is untested with it). /scan is one plane 0.221 m above the floor, so nothing lower
+      # reached the costmaps and the rover drove into a 0.08 m box at 2 m/s (low_object_in_lane).
+      # This layer marks what the depth camera's point cloud (/camera/cloud, rtabmap_util
+      # point_cloud_xyz) has between 0.04 and 0.30 m above the floor. Heights are z in the
+      # costmap's frame, odom: TF odom -> base_link carries Gazebo's z, roll and pitch
+      # (odom_tf_relay), base_link stands 0.038 m above odom's z = 0 at rest (measured in the
+      # session, 2026-12-13), so the floor is z 0 and floor points stay there when the rover
+      # pitches. 0.04 m: a reasonable lowest height, clear of the floor; lower objects leave the
+      # image before the stop point anyway (the camera looks level from 0.17 m above base_link).
+      # A layer of its own on purpose: in obstacle_layer the scan's rays pass over a low box and
+      # clear its cells. Here only the camera's own rays clear (low_clear, the floor points
+      # included), and the layer clears before it marks in each update, so a box in view stays
+      # marked. A 0.08 m box top stays in the image until base_link is about 0.40 m from it,
+      # inside FollowLane's stop margin, so the rover does not creep on towards it.
+      plugins: ["obstacle_layer", "low_obstacle_layer", "inflation_layer"]
+      low_obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: True
+        max_obstacle_height: 0.30
+        observation_sources: low_mark low_clear
+        low_mark:
+          topic: /camera/cloud
+          data_type: "PointCloud2"
+          marking: True
+          clearing: False
+          min_obstacle_height: 0.04
+          max_obstacle_height: 0.30
+          obstacle_max_range: 2.5      # as the scan
+          obstacle_min_range: 0.0
+        low_clear:
+          topic: /camera/cloud
+          data_type: "PointCloud2"
+          marking: False
+          clearing: True
+          min_obstacle_height: -0.20   # the floor points too: their rays clear
+          max_obstacle_height: 0.30
+          raytrace_max_range: 3.0      # as the scan
+          raytrace_min_range: 0.0

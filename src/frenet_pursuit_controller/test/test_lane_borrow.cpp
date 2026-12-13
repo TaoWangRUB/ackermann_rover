@@ -1469,16 +1469,46 @@ bool touches(const Pass & p)
   return p.fp_hits > 0 || p.min_body_clearance <= 0.0;
 }
 
-/// A 0.20 m box on the lane centre of a 10 m straight (near face at x 4.9) that appears when
-/// base_link is gap metres before its near face, for every gap from gap_from to gap_to (0.05 m
-/// apart), control period and seed; each with lane borrowing and with version 1 alone (the
-/// plain stop in the lane). Checks: no run leaves the road, none touches the box where version
-/// 1 alone does not, no command reverses, crawls or exceeds the curvature limit.
+/// Where the late box of a sweep stands: the route, the box, the stations of its near and far
+/// faces on the route, the no-borrow zones; camera: the controller's costmap holds only what the
+/// camera model has seen (camera_model.hpp), for version 1 and lane borrowing alike.
+struct LateGeometry
+{
+  Scenario sc;
+  obstacles::Rect box;
+  double s_near;
+  double s_far;
+  std::vector<std::vector<Point2>> zones;
+  bool camera{false};
+};
+
+/// A 0.20 m box on the lane centre of a 10 m straight (near face at x 4.9), known as soon as it
+/// appears.
+LateGeometry lateOnTheStraight()
+{
+  return {straight(10.0), obstacles::box(5.0, 0.0, 0.0, 0.2, 0.2), 4.9, 5.1, {}, false};
+}
+
+/// known-gaps gap 3: the box of pass_box_on_arc, on the forward lane's centre at the top of the
+/// east half circle (radius 2.2 m, oncoming lane inside), seen through the camera model.
+LateGeometry lateOnTheArc()
+{
+  return {halfCircle(), obstacles::box(2.5 + 2.2, 0.0, M_PI / 2.0, 0.2, 0.2), kArcBoxS - 0.1,
+    kArcBoxS + 0.1, hall::noBorrowZones(), true};
+}
+
+/// A 0.20 m box (geo; by default on a 10 m straight) that appears when base_link is gap metres
+/// before its near face, for every gap from gap_from to gap_to (0.05 m apart), control period
+/// and seed; each with lane borrowing and with version 1 alone (the plain stop in the lane).
+/// Checks: no run leaves the road, none touches the box where version 1 alone does not, no pass
+/// given up (D16) takes a body corner beyond the centre line's face, no command reverses, crawls
+/// or exceeds the curvature limit.
 void lateBoxSweep(
   const std::string & label, const std::function<SimConfig(unsigned, double)> & config,
-  double gap_from, double gap_to, const std::vector<unsigned> & seeds)
+  double gap_from, double gap_to, const std::vector<unsigned> & seeds,
+  const LateGeometry & geo = lateOnTheStraight())
 {
-  Scenario sc = straight(10.0);
+  Scenario sc = geo.sc;
   sc.t_max = 40.0;
   int gaps = static_cast<int>(std::round((gap_to - gap_from) / 0.05));
   for (int g = 0; g <= gaps; ++g) {
@@ -1494,14 +1524,21 @@ void lateBoxSweep(
     double k_max = 0.0;
     int held_kept = 0;
     int held_stops = 0;
+    int given_up = 0;
+    int given_up_out = 0;
     for (const double period : kPeriods) {
       for (const unsigned seed : seeds) {
         World world;
-        world.late_box = obstacles::box(5.0, 0.0, 0.0, 0.2, 0.2);
-        world.appear_at_s = 4.9 - gap;
+        world.camera = geo.camera;
+        world.late_box = geo.box;
+        world.appear_at_s = geo.s_near - gap;
         const SimConfig base = config(seed, period);
         const Pass v1 = drive(sc, base, world);
-        const Pass p = drive(sc, withBorrow(base, {}), world, 5.1);
+        const Pass p = drive(sc, withBorrow(base, geo.zones), world, geo.s_far);
+        const bool out_after_give_up = p.given_up > 0 &&
+          p.max_corner_after_given_up > kCentreLineFace;
+        given_up += p.given_up > 0 ? 1 : 0;
+        given_up_out += out_after_give_up ? 1 : 0;
         if (p.r.finished) {
           ++pass;
         } else if (p.borrow_starts > 0) {
@@ -1536,14 +1573,16 @@ void lateBoxSweep(
         if (!touches(v1)) {
           EXPECT_FALSE(touches(p));
         }
+        EXPECT_FALSE(out_after_give_up);
         expectSafeCommands(p);
       }
     }
     std::printf("[late] %s gap %.2f m: pass %d, stop %d, stop after a borrow start %d | off the "
-      "road %d | touching %d (version 1 alone %d) | corners up to %+.3f m, body clearance "
-      "%s, |k| max %.2f | held trajectory kept in %d plans, stopped on in %d\n", label.c_str(),
-      gap, pass, stop, borrow_stop, off, touch, touch_v1, corner_max,
-      clearanceText(body_min).c_str(), k_max, held_kept, held_stops);
+      "road %d | touching %d (version 1 alone %d) | given up %d (corner beyond 0.19 m after it "
+      "%d) | corners up to %+.3f m, body clearance %s, |k| max %.2f | held trajectory kept in %d "
+      "plans, stopped on in %d\n", label.c_str(), gap, pass, stop, borrow_stop, off, touch,
+      touch_v1, given_up, given_up_out, corner_max, clearanceText(body_min).c_str(), k_max,
+      held_kept, held_stops);
   }
 }
 
@@ -2872,6 +2911,14 @@ TEST_F(LaneBorrowSimSpeed, BothLanesBlockedStops)
 TEST_F(LaneBorrowSimSpeed, LateBoxesNeverLeaveTheRoad)
 {
   lateBoxSweep("simulator 2 m/s", simSpeed, 0.50, 2.50, {1u, 2u});
+}
+
+// known-gaps gap 3: the same sweep on the east half circle (pass_box_on_arc's box, where
+// borrowing is allowed), seen through the camera model: the move out starts from the curve speed
+// with part of the curvature already used by the curve. Same checks as on the straight.
+TEST_F(LaneBorrowSimSpeed, LateBoxesOnTheArcNeverLeaveTheRoad)
+{
+  lateBoxSweep("simulator 2 m/s arc camera", simSpeed, 0.50, 2.50, {1u, 2u}, lateOnTheArc());
 }
 
 // The checked length the pass needs at the simulator's speed profile: the pass cases for

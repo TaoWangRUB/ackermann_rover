@@ -99,6 +99,12 @@ D19, the approach budget, the test results and the findings.
 - [ ] 8.8 On the rover: the wait, the limit and the lane progress checker with the real stack.
 - [ ] 8.9 The reason in the NavigateToPose result's `error_msg` (Nav2 1.3.11 leaves it empty; a BT node of our own would have to carry it): open.
 
+### 9. A late box on a curve (known-gaps gap 3, 2026-12-13; design "Known gap: a late box on a curve")
+
+- [x] 9.1 The late-box sweep on the east half circle: `lateBoxSweep` takes the place of the box (`LateGeometry`: route, box, near and far face, zones, camera model); `LaneBorrowSimSpeed.LateBoxesOnTheArcNeverLeaveTheRoad` (pass_box_on_arc's box, simulator file, camera model, 0.50-2.50 m every 0.05 m, four periods, two seeds, 328 runs, each with version 1 alone): never off the road, no contact where version 1 alone has none, no pass given up with a body corner beyond the centre line's face (the last check added to every sweep). Measured (`log/scenario_checks/knowngaps/arc_sweep_run1.txt`, `colcon_test_gap3.log`): PASS; `test_lane_borrow`'s CTest time-out 900 -> 1500 s (the sweep adds about 190 s to about 720 s).
+- [x] 9.2 Scenario `box_appears_on_curve` (lane borrowing on, the box added 1.8 m before its near face, taken away after 3 s standing, limits from the suite only, no `clearance_at`; `forward_after_stop` with the goal's end as the stop when the rover passes); the package's lists (`test_scenario.py`, `test_routes.py`), README rows.
+- [x] 9.3 In the simulator (PX4 Rover Speed Rate, speed profile `sim`, session with lane borrowing): `box_appears_on_curve` 3 of 3 PASS before the low-object layer and 3 of 3 PASS with it, each a stop in the own lane; `box_appears_after_curve` PASS with lane borrowing on (design "Known gap: a late box on a curve").
+
 ## Simulator (later, in the main tree, after the scenario runner)
 
 - [x] 5.1 Runner additions (add-driving-scenarios D10, design.md "Simulator checks: what the runner needs"): the `lane_borrow` session key (`start_sim_session.sh --lane-borrow`, `session.env` `LANE_BORROW`, scenario `session.lane_borrow`, `run_scenario.sh` starts with `--lane-borrow`), the stack's `FollowLane.lane_borrow` checked and recorded, `corner_offset`. Left out for a first check: `lane_deviation` with `except_road_s`, `max_speed_across`, `borrows`.

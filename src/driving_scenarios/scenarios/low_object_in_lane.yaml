@@ -1,9 +1,17 @@
-# A KNOWN GAP: a low object in the lane. A light box 0.30 x 0.30 m, 0.08 m high, lies on the
-# outer lane where the rover drives at its top speed. It is below the depth scan's plane (0.221 m
-# above the floor, where /scan is taken for the costmaps) and below the collision monitor's
-# min_height (0.15 m), so the stack cannot see it: the rover drives into it. FAIL is expected
-# today (min_clearance_m); the scenario documents the gap and checks that the rover stays
-# upright (it pushes the light box, static: false, instead of climbing a fixed step).
+# A low object in the lane. A light box 0.30 x 0.30 m, 0.08 m high, lies on the outer lane where
+# the rover drives at its top speed. It is below the depth scan's plane (0.221 m above the floor,
+# /scan) and below the collision monitor's min_height (0.15 m); the simulator profile's local
+# costmap sees it through its low-object layer on the depth camera's point cloud (known-gaps gap
+# 2: low_obstacle_layer in nav2_params_sim_speed.yaml, 0.04 to 0.30 m above the floor). The
+# rover must stop before it in its lane; once it has stood 3 s the box is taken away and the
+# rover drives on to its goal (as box_appears_after_curve). Before that layer the rover drove
+# into it (round 6, 2026-12-12: min_clearance_m -0.013, the box pushed). The box stays light
+# (static: false): a rover that touches it pushes it instead of climbing a fixed step.
+# The stop from 2.0 m/s is not a physical limit here: the box top is in the image out to the
+# 2.5 m marking range, and the stop needs the 2.10 m the check length is built for
+# (nav2_params_sim_speed.yaml). Near limit: the camera loses a 0.08 m box top when base_link is
+# about 0.40 m from it; the designed stop leaves about 0.44 m.
+# The collision monitor stays a scan-only backup (it does not see this box): a known limit.
 # Route (the course's route graph, as ComputeRoute; seen in the simulator on 2026-12-10): loop/F0
 # -> loop/F1 (straight through J1) -> loop/F2, 4.4 m; the object at 1.96 m of it.
 # Taken from the idea of ISO 3691-4's test piece lying on the floor (driverless industrial
@@ -13,16 +21,16 @@
 format: 1
 name: low_object_in_lane
 description: >
-  A light 0.30 x 0.30 m box, 0.08 m high, lies on the loop's outer lane on the bottom straight.
-  It is lower than anything the rover's sensors look at, so today the rover drives into it and
-  pushes it: this scenario is expected to FAIL on the clearance, and checks that the rover stays
-  upright and still reaches its goal.
+  A light 0.30 x 0.30 m box, 0.08 m high, lies on the loop's outer lane on the bottom straight,
+  below the depth scan's plane. The rover, at up to 2.0 m/s, must see it with the depth camera's
+  point cloud and stop before it in its lane; once it has stood 3 s the box is taken away and the
+  rover drives on to its goal.
 course: hall
 session:
   lane_controller: frenet
   course_markers: any
   speed_profile: sim     # general driving in the simulator: lane goals up to 2.0 m/s
-  lane_borrow: any       # the rover never sees the object, so it never borrows
+  lane_borrow: any       # no pass in any case: J1's no-borrow zone starts at road s 2.30 (2.60 less borrow_zone_margin_m 0.30), before the box's far face (2.35)
 entities:
   - id: low_box
     box: {length_m: 0.30, width_m: 0.30, height_m: 0.08}
@@ -36,17 +44,37 @@ entities:
 init:
   position: {place: start}
 story:
-  - act: over_the_object
+  - act: past_the_object
     # Course (2.20, -2.20), road s 4.7, the end of the bottom straight past J1 (as stop_for_box).
     action: {acquire_position: {lane: {road: loop, lane: forward, s: 4.7}}}
+    events:
+      # The box goes once the rover has stood 3 s; the 1.0 m (the stop before the box comes after
+      # about 1.4 m of path: near face at road s 2.05, base_link about 0.44 m before it) make sure
+      # that is that stop (the rover also stands at the act's start).
+      - event: box_taken_away
+        start_trigger: [[{traveled_distance: 1.0}, {stand_still: 3.0}]]
+        action: {delete_entity: low_box}
     # Safety stop (sim s): 4.5 m at the controller's lowest driving speed (FollowLane
-    # min_speed_mps 0.30 m/s) is 15 s; 120 s leave room for a push that slows it.
+    # min_speed_mps 0.30 m/s) is 15 s, plus the stop and the wait; 120 s.
     timeout_s: 120
     expect:
-      # Expected FAIL today (the gap above). Lead's own rule, the floor of stop_for_box: a rover
-      # that saw the object would stop 0.20 m before it (obstacle_stop_margin_m 0.15 m before
-      # the costmap footprint, the outline grown by footprint_padding 0.05 m).
+      # Lead's own rule, the floor of stop_for_box: the designed obstacle stop leaves 0.20 m
+      # (obstacle_stop_margin_m 0.15 m before the costmap footprint, the outline grown by
+      # footprint_padding 0.05 m); 0.15 m for what the design does not model.
       min_clearance_m: 0.05
+      # stop_for_box's limit for a stop from the simulator's 2 m/s on a straight: the round's
+      # largest nose gap (0.216 m) plus one 0.05 m costmap cell, rounded up (add-driving-scenarios,
+      # round 5). Taken in the sample at which box_taken_away fires (the rover has stood 3 s).
+      clearance_at:
+        event: box_taken_away
+        max_m: 0.27        # stop_for_box's limit (above)
+      # Once stopped before the box, the rover must not drive on towards it while the box is
+      # there (backing up is allowed). The first stop: 1 s standing after 1.0 m of path.
+      forward_after_stop:
+        stop: [[{traveled_distance: 1.0}, {stand_still: 1.0}]]   # the first stop (above)
+        # Stack: one step of the Frenet controller's collision check (it checks its trajectory
+        # every 0.05 m), so a stop lands anywhere in a 0.05 m band.
+        max_m: 0.05
       goal: succeeded
       stop_error:
         along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m

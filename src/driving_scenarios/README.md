@@ -336,7 +336,7 @@ oncoming lane", "back in the own lane"); the runner does not count those lines.
 
 ## Scenarios with other road users, low objects and parking
 
-Twelve scenario files (eleven cases), all at the simulator's speed profile (`speed_profile:
+Thirteen scenario files (twelve cases), all at the simulator's speed profile (`speed_profile:
 sim`), on the hall course, every other road user a box. Each is taken from a public test or
 scenario catalogue; the files are not those tests. Speeds of other road users are divided by 9
 (the hall course is about 1:9 of a road, times kept equal: the rover's 2.0 m/s stands for about
@@ -349,7 +349,8 @@ has its geometry and designed numbers.
 | `pass_box_on_right_curve` | start | J1 left, cross road, J2 right, inner lane | pass a box in the right curve of the east half circle | CARLA 12a (as above, on a curve) | true |
 | `pass_box_at_lane_edge` | start | outer lane round the east half circle | pass a box half over the edge line, moving out only as far as needed | CARLA 14a (hazard at the lane edge; CARLA's moves, this one stands) | true |
 | `box_appears_after_curve` | check_one_b | outer lane | a box appears 1.8 m ahead just after the east half circle, inside J2; stop | CARLA 17 (obstacle avoidance without prior action) | any |
-| `low_object_in_lane` | start | outer lane | a light box 0.08 m high in the lane | the idea of ISO 3691-4's test piece lying on the floor (sizes not checked) | any |
+| `box_appears_on_curve` | start | outer lane round the east half circle | a box appears 1.8 m ahead at the top of the curve, borrowing allowed; pass or stop | CARLA 17 (obstacle avoidance without prior action) | true |
+| `low_object_in_lane` | start | outer lane | a light box 0.08 m high in the lane, below the depth scan (the simulator profile's low-object layer sees it); stop | the idea of ISO 3691-4's test piece lying on the floor (sizes not checked) | any |
 | `follow_slow_box` | check_one_b | outer lane, shared with the car | follow a box at 0.5 m/s that parks in bay P1 | Euro NCAP CCRm | false |
 | `box_ahead_brakes` | check_one_b | outer lane, shared with the car | a box ahead at 1.5 m/s brakes at 3.0 m/s^2 while the rover closes at 2.0 m/s | Euro NCAP CCRb, CARLA 16 (leading vehicle brakes) | false |
 | `oncoming_box_during_pass` | start | outer lane round the east half circle | `pass_box_on_arc` with a box coming in the oncoming lane | CARLA 12a with opposite-direction traffic | true |

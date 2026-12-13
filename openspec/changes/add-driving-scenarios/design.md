@@ -687,6 +687,53 @@ What the round says:
   needs the walker noticed before it is in the lane (the open item of the lead's list: an
   object that comes toward the lane, a lower speed beside what hides one).
 
+### Known gaps: low objects, a late box on a curve (2026-12-13)
+
+Design `artifacts/ai/known-gaps/design.md` sections 2 and 3 (not in git); the late box on a curve
+is add-lane-borrow-pass "Known gap: a late box on a curve". Evidence
+`log/scenario_checks/knowngaps/`. All runs PX4 Rover Speed Rate, speed profile `sim`, sessions on
+domain 78 with lane borrowing, main tree 413cb4c with this work uncommitted.
+
+Low objects, as built:
+- `nav2_params_sim_speed.yaml` (simulator only) adds `low_obstacle_layer` to the local costmap:
+  an ObstacleLayer on `/camera/cloud` (rtabmap_util point_cloud_xyz), `low_mark` marking points
+  0.04-0.30 m above the floor up to 2.5 m, `low_clear` clearing with every point up to 0.30 m, the
+  floor included, up to 3.0 m. A layer of its own so the scan's rays cannot clear a low box while
+  the camera still sees it. It keeps nothing below the image: low_clear's rays to the floor beyond
+  the box clear its cells once its top has left the image (about 0.40-0.42 m from base_link
+  [calc]); the stop holds because the designed stop (about 0.44 m) is still in view, a margin of
+  a few cm, and `forward_after_stop` would catch a creep.
+  Heights in odom: TF odom -> base_link carries Gazebo's z, roll and pitch (`odom_tf_relay`, z
+  roll pitch pass through) [code]; base_link at z 0.038 at rest [measured, tf2_echo in the session; not kept in a file; the
+  0.0385 m floor offset also in `sim_b_after_low.log:50`, lane_marking_localizer]: the floor is
+  z 0, floor points stay there when the rover pitches.
+- The collision monitor stays on the scan (min_height 0.15): in the three runs FollowLane stopped
+  the rover from the local costmap ("obstacle on the trajectory, stopping before it"), the
+  monitor logged no action ("Robot to ..." 0 times in `sim_b_after_low.log`). Limit: it is no
+  backup for objects below the scan plane.
+- `low_object_in_lane` expects a stop: 3 of 3 PASS, stood 0.251 / 0.256 / 0.215 m before the box
+  (`clearance_at` 0.27), forward after the stop at most 0.0006 m, goal reached after the box was
+  taken away, tilt 0.0 deg; story RTF 0.546 / 0.535 / 0.511 (round 6: FAIL, -0.013 m, pushed).
+- RTF: idle RTF before each run, 30 s windows: without the layer median 0.551 (6 runs, 0.459-0.605),
+  with it 0.589 (19 runs, 0.466-0.619); story RTF median 0.521 (7) and 0.503 (18), lowest 0.291
+  (without) and 0.377 (with); doctor 0.58 / 0.64 without, 0.58 / 0.56 / 0.56 with. No drop
+  measured. controller_server (with the layer) about 15 % of a core [seen in the session, not
+  kept in a file; no figure without the layer].
+
+Regression with the layer (one run each, story RTF): `pass_box_on_arc` PASS 0.201 m, corner 0.487
+(0.523); `pass_box_on_straight` PASS 0.193 m (0.442); `pass_box_on_right_curve` PASS 0.178 m
+(0.495); `pass_box_at_lane_edge` PASS 0.205 m, corner 0.331 (0.434); `both_lanes_blocked` PASS,
+waited 0.841 m (0.534); `both_lanes_blocked_then_clear` PASS, waited 0.908 m, corner 0.527
+(0.479); `no_pass_in_junction` PASS 0.220 m (0.483); `no_pass_near_goal` PASS 0.199 m (0.377
+indicative) and 0.194 m (0.440); `lane_keep_lap` (2 m/s copy) PASS, lane max 0.021 m, p95 0.019
+m (0.549); `drive_and_stop` (2 m/s copy) PASS, max 0.023, p95 0.018 m (0.475). As round 6 or
+better; no false stop on the free course. The same two copies without the layer: PASS, lap max
+0.022 / p95 0.019 m (0.476), drive_and_stop max 0.027 / p95 0.020 m (0.521).
+
+Not verified: the layer on the rover (its depth noise on the floor; the rover's parameter files
+are unchanged); low objects with lane borrowing passing them (J1's zone forbids a pass here);
+objects lower than 0.08 m in the simulator.
+
 ## Open points
 
 - D10: the lane-borrow scenarios ran in the simulator (2026-12-10 and 11, round 5
