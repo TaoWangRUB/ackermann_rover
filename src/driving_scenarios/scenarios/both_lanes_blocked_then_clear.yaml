@@ -31,6 +31,7 @@ session:
   course_markers: any
   speed_profile: sim     # general driving in the simulator: lane goals up to 2.0 m/s
   lane_borrow: true      # FollowLane.lane_borrow (start_sim_session.sh --lane-borrow)
+  oncoming_traffic: false   # assumption: no oncoming traffic on the course (--no-oncoming-traffic)
 entities:
   # Course (-2.02, 2.20) and (-2.02, 2.60), road s 15.8 on both lanes, as pass_box_on_straight's
   # box: 2.1 m of road after J2's no-borrow zone and its margin (road s 13.98). The box's near

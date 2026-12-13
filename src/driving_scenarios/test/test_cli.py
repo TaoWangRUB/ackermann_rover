@@ -81,7 +81,7 @@ def test_describe_says_what_a_session_needs():
     assert cli.describe(load('goal_refused_unconfirmed')) == [
         'SCENARIO_NAME=goal_refused_unconfirmed', 'SCENARIO_COURSE=hall', 'SCENARIO_INIT_PLACE=start',
         'SCENARIO_START_PLACE=start', 'SCENARIO_LANE_CONTROLLER=frenet', 'SCENARIO_COURSE_MARKERS=off',
-        'SCENARIO_SPEED_PROFILE=rover', 'SCENARIO_LANE_BORROW=any']
+        'SCENARIO_SPEED_PROFILE=rover', 'SCENARIO_LANE_BORROW=any', 'SCENARIO_ONCOMING_TRAFFIC=any']
     assert 'SCENARIO_COURSE_MARKERS=any' in cli.describe(load('lane_keep_lap'))
     # An init place on the half circle: the session still starts at the course's start.
     lines = cli.describe(load('follow_slow_box'))

@@ -170,6 +170,14 @@ ARGUMENTS = [
                     '(lane_controller:=frenet with a course that has lanes); off by default.'
     ),
     DeclareLaunchArgument(
+        'oncoming_traffic',
+        default_value='true',
+        choices=['true', 'false'],
+        description='With lane_borrow: false states that the course has no oncoming traffic '
+                    '(FollowLane borrow_oncoming_speed_mps 0); true (default): a pass starts only '
+                    'where the oncoming lane is seen clear far enough for traffic not seen yet.'
+    ),
+    DeclareLaunchArgument(
         'bay_parking',
         default_value='false',
         choices=['true', 'false'],
@@ -1024,6 +1032,7 @@ def generate_launch_description() -> LaunchDescription:
             'lane_controller': LaunchConfiguration('lane_controller'),
             'speed_params': LaunchConfiguration('nav2_speed_params'),
             'lane_borrow': LaunchConfiguration('lane_borrow'),
+            'oncoming_traffic': LaunchConfiguration('oncoming_traffic'),
             'drive_mode': LaunchConfiguration('drive_mode'),
             'bay_parking': LaunchConfiguration('bay_parking'),
         }.items()

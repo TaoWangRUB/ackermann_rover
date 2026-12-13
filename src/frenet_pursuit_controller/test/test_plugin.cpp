@@ -214,6 +214,8 @@ std::vector<rclcpp::Parameter> borrowParams(
     rclcpp::Parameter("FollowLane.no_borrow_zones", std::string("[]")),
     rclcpp::Parameter("FollowLane.no_borrow_zones_frame", zones_frame),
     rclcpp::Parameter("FollowLane.borrow_view_scan_topic", scan_topic),
+    // No oncoming traffic assumed (D20 adds nothing): the passes of these tests.
+    rclcpp::Parameter("FollowLane.borrow_oncoming_speed_mps", 0.0),
   };
 }
 

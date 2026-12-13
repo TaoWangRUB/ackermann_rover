@@ -46,12 +46,28 @@ bool insidePolygon(const std::vector<Point2> & poly, const Point2 & q)
   return in;
 }
 
+/// The two polygons overlap or touch (edges meet, or one holds a vertex of the other).
+bool polygonsMeet(const std::vector<Point2> & a, const std::vector<Point2> & b)
+{
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    const Point2 & p1 = a[i];
+    const Point2 & p2 = a[(i + 1) % a.size()];
+    for (std::size_t j = 0; j < b.size(); ++j) {
+      if (segmentsMeet(p1, p2, b[j], b[(j + 1) % b.size()])) {
+        return true;
+      }
+    }
+  }
+  return insidePolygon(a, b.front()) || insidePolygon(b, a.front());
+}
+
 }  // namespace
 
 void RunOutWatch::clear()
 {
   tracks_.clear();
   lines_.clear();
+  strips_.clear();
 }
 
 void RunOutWatch::beginCycle(const RunOutCycle & cycle)
@@ -137,6 +153,9 @@ void RunOutWatch::addScan(double t, double sx, double sy, double syaw, const Sca
     double last_d{0.0};
     bool first_cut{false};
     bool last_cut{false};
+    // The hit with the smallest station (D20).
+    Point2 front;
+    double front_s{std::numeric_limits<double>::infinity()};
   };
   std::vector<Group> groups;
   Group cur;
@@ -202,6 +221,10 @@ void RunOutWatch::addScan(double t, double sx, double sy, double syaw, const Sca
       cur.first_cut = hides(k, true, r);
     }
     ++cur.hits;
+    if (s < cur.front_s) {
+      cur.front_s = s;
+      cur.front = {x, y};
+    }
     cur.last = {x, y};
     cur.last_d = ad;
     last_k = k;
@@ -232,10 +255,11 @@ void RunOutWatch::addScan(double t, double sx, double sy, double syaw, const Sca
       }
     }
     if (best >= 0) {
-      tracks_[static_cast<std::size_t>(best)].places.push_back({t, g.place.x, g.place.y});
+      tracks_[static_cast<std::size_t>(best)].places.push_back(
+        {t, g.place.x, g.place.y, g.front.x, g.front.y});
       used[static_cast<std::size_t>(best)] = true;
     } else {
-      tracks_.push_back(Track{next_id_++, {{t, g.place.x, g.place.y}}});
+      tracks_.push_back(Track{next_id_++, {{t, g.place.x, g.place.y, g.front.x, g.front.y}}});
       used.push_back(true);
     }
   }
@@ -261,6 +285,9 @@ RunOutEvents RunOutWatch::evaluate(double t_now)
     for (const auto & tr : tracks_) {
       if (static_cast<int>(tr.places.size()) < p_.min_scans) {
         continue;
+      }
+      if (c_.oncoming) {
+        oncomingStrip(tr, t_now, &ev);
       }
       // Every kept place with this cycle's reference (D3).
       double n = 0.0, st = 0.0, sg = 0.0;
@@ -348,13 +375,128 @@ RunOutEvents RunOutWatch::evaluate(double t_now)
       ++it;
     }
   }
+  for (auto it = strips_.begin(); it != strips_.end(); ) {
+    if (it->t_qualified < t_now - p_.hold_s - 1e-9 || !c_.oncoming) {
+      ev.strips_gone.push_back(*it);
+      it = strips_.erase(it);
+    } else {
+      ++it;
+    }
+  }
   return ev;
+}
+
+void RunOutWatch::oncomingStrip(const Track & tr, double t_now, RunOutEvents * ev)
+{
+  // The front's stations with this cycle's reference, and the place's side now.
+  double n = 0.0, st = 0.0, ss = 0.0;
+  std::vector<std::pair<double, double>> ts;
+  ts.reserve(tr.places.size());
+  double s_front = 0.0;
+  double d_place = 0.0;
+  bool have_last = false;
+  for (const auto & q : tr.places) {
+    double s = 0.0, d = 0.0, sp = 0.0, dp = 0.0;
+    if (!project(q.fx, q.fy, &s, &d) || !project(q.x, q.y, &sp, &dp)) {
+      continue;
+    }
+    ts.push_back({q.t, s});
+    n += 1.0;
+    st += q.t;
+    ss += s;
+    s_front = s;
+    d_place = dp;
+    have_last = &q == &tr.places.back();
+  }
+  if (!have_last || static_cast<int>(ts.size()) < p_.min_scans) {
+    return;
+  }
+  if ((d_place > 0.0) != c_.oncoming_left) {
+    return;   // on the own lane's outer side, not the oncoming lane's
+  }
+  const double span = ts.back().first - ts.front().first;
+  if (span < p_.min_time_s - 1e-9) {
+    return;
+  }
+  const double tm = st / n;
+  const double sm = ss / n;
+  double num = 0.0, den = 0.0;
+  for (const auto & [t, s] : ts) {
+    num += (t - tm) * (s - sm);
+    den += (t - tm) * (t - tm);
+  }
+  if (den < 1e-12) {
+    return;
+  }
+  const double closing = -num / den;
+  const double ahead = s_front - c_.s_base;
+  if (closing < p_.min_speed_mps || closing * span < p_.min_drop_m - 1e-12 || ahead <= c_.front) {
+    return;
+  }
+  auto it = std::find_if(strips_.begin(), strips_.end(),
+      [&tr](const RunOutStrip & x) {return x.track == tr.id;});
+  const bool fresh = it == strips_.end();
+  if (fresh) {
+    strips_.push_back(RunOutStrip{});
+    it = strips_.end() - 1;
+    it->track = tr.id;
+    it->t_set = t_now;
+  }
+  // From base_link's station to the front, every 0.10 m: the inner edge out, the outer edge back.
+  const double side = c_.oncoming_left ? 1.0 : -1.0;
+  const double d_in = std::fabs(d_place);
+  const double d_out = std::max(d_in + 0.05, c_.road_half_width);
+  std::vector<Point2> inner, outer;
+  const int k = std::max(1, static_cast<int>(std::ceil(ahead / 0.10)));
+  for (int i = 0; i <= k; ++i) {
+    const double s = c_.s_base + ahead * i / k;
+    Point2 p, nrm;
+    pointAt(s, &p, &nrm);
+    inner.push_back({p.x + side * d_in * nrm.x, p.y + side * d_in * nrm.y});
+    outer.push_back({p.x + side * d_out * nrm.x, p.y + side * d_out * nrm.y});
+  }
+  it->polygon = inner;
+  it->polygon.insert(it->polygon.end(), outer.rbegin(), outer.rend());
+  it->x0 = it->y0 = std::numeric_limits<double>::infinity();
+  it->x1 = it->y1 = -std::numeric_limits<double>::infinity();
+  for (const auto & q : it->polygon) {
+    it->x0 = std::min(it->x0, q.x);
+    it->x1 = std::max(it->x1, q.x);
+    it->y0 = std::min(it->y0, q.y);
+    it->y1 = std::max(it->y1, q.y);
+  }
+  it->s_from = c_.s_base;
+  it->s_to = s_front;
+  it->d_inner = d_in;
+  it->closing_mps = closing;
+  it->ahead_m = ahead;
+  it->t_qualified = t_now;
+  if (fresh) {
+    ev->strips_set.push_back(*it);
+  }
 }
 
 bool RunOutWatch::touches(const std::vector<Point2> & polygon) const
 {
-  if (lines_.empty() || polygon.size() < 3) {
+  if ((lines_.empty() && strips_.empty()) || polygon.size() < 3) {
     return false;
+  }
+  if (!strips_.empty()) {
+    double x0 = polygon[0].x, x1 = x0, y0 = polygon[0].y, y1 = y0;
+    for (const auto & q : polygon) {
+      x0 = std::min(x0, q.x);
+      x1 = std::max(x1, q.x);
+      y0 = std::min(y0, q.y);
+      y1 = std::max(y1, q.y);
+    }
+    for (const auto & st : strips_) {
+      if (x1 < st.x0 || x0 > st.x1 || y1 < st.y0 || y0 > st.y1) {
+        continue;
+      }
+      if (polygonsMeet(polygon, st.polygon)) {
+        return true;
+      }
+    }
   }
   for (const auto & l : lines_) {
     if (insidePolygon(polygon, l.a)) {

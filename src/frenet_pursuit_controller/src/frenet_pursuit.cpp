@@ -86,6 +86,7 @@ std::string FrenetPursuit::setPath(const std::vector<Point2> & points, bool borr
   borrow_on_path_ = borrow_on_path;
   corridor_.build(ref_, params_.borrow, borrow_on_path_);
   blocked_ = false;  // its station was on the old path; the known block is taken over below
+  sight_impossible_ = false;
   view_pending_ = false;
   waiting_ = false;
   capped_ = false;
@@ -126,6 +127,7 @@ void FrenetPursuit::reset()
   borrow_on_path_ = true;
   borrowing_ = false;
   blocked_ = false;
+  sight_impossible_ = false;
   view_pending_ = false;
   waiting_ = false;
   capped_ = false;
@@ -187,6 +189,67 @@ bool FrenetPursuit::borrowAllowedOver(double s_from, double s_to) const
   return corridor_.borrowAllowed(s_to);
 }
 
+void FrenetPursuit::setSight(double first_contact, double v_pass, const CollisionFn & collides)
+{
+  sight_to_ = std::numeric_limits<double>::quiet_NaN();
+  sight_back_ = std::numeric_limits<double>::quiet_NaN();
+  const LaneBorrowParams & b = params_.borrow;
+  if (!(b.oncoming_speed_mps > 0.0) || !held_.valid || std::isnan(first_contact)) {
+    return;
+  }
+  // Where the own lane is free again past the obstacle: the footprint on the lane centre, along
+  // it, every check step from the first contact on, up to the checked length beyond it (nothing to
+  // check against: the first contact). Not found there (an obstacle longer than the checked
+  // length, a parked car, a row of boxes): how far the pass reaches is not known, so its sight
+  // cannot be met (+infinity: no pass; review 2026-12-13: taking the checked length's end as the
+  // free point underestimated the sight for such an obstacle).
+  const double step = std::max(0.01, params_.planner.check_step_m);
+  const double s_end = first_contact + params_.planner.collision_check_length_m;
+  double s_free = collides ? std::numeric_limits<double>::infinity() : first_contact;
+  if (collides) {
+    for (double s = first_contact; s <= s_end + 1e-9; s += step) {
+      const RefPoint q = ref_.at(std::min(s, ref_.length()));
+      if (!collides(q.x, q.y, q.theta)) {
+        s_free = s;
+        break;
+      }
+    }
+  }
+  if (std::isinf(s_free)) {
+    sight_back_ = sight_to_ = std::numeric_limits<double>::infinity();
+    return;
+  }
+  // Back in the own lane: a way back as long as the move out (the body is in its lane before the
+  // way back ends, so this errs on the long side).
+  const double s_back = s_free + held_.S;
+  double s_out = planner_.ownLaneEnd(ref_, held_, held_.s0, s_back, corridor_);
+  if (!std::isfinite(s_out)) {
+    s_out = held_.s0;
+  }
+  const double t_pass = std::max(0.0, s_back - s_out) / std::max(1e-3, v_pass);
+  sight_back_ = s_back;
+  sight_to_ = s_back + b.oncoming_speed_mps * t_pass;
+}
+
+bool FrenetPursuit::stretchInView(const ViewFn & in_view, const ViewFn & in_view_recent) const
+{
+  if (!in_view) {
+    return true;
+  }
+  if (!planner_.inViewOutsideOwnLane(ref_, held_, held_.s0, view_to_s_, corridor_, in_view)) {
+    return false;
+  }
+  if (std::isnan(sight_to_) || sight_to_ <= view_to_s_) {
+    return true;
+  }
+  // Beyond the path's end the lane is not known here: not seen.
+  if (sight_to_ > ref_.length()) {
+    return false;
+  }
+  return planner_.inViewOutsideOwnLane(ref_, held_, view_to_s_, sight_to_, corridor_,
+           in_view_recent ? in_view_recent : in_view);
+}
+
 FrenetState FrenetPursuit::measuredState(const Pose2 & pose, double v, double yaw_rate, double s) const
 {
   CartesianState c;
@@ -205,7 +268,7 @@ FrenetState FrenetPursuit::measuredState(const Pose2 & pose, double v, double ya
 
 StepResult FrenetPursuit::step(
   const Pose2 & pose, double v, double yaw_rate, const CollisionFn & collides, double t_s,
-  const CollisionFn & in_band, const ViewFn & in_view)
+  const CollisionFn & in_band, const ViewFn & in_view, const ViewFn & in_view_recent)
 {
   const auto t0 = Clock::now();
   StepResult r;
@@ -317,7 +380,7 @@ StepResult FrenetPursuit::step(
     }
     // D17: the held move out waits for its stretch to be seen; once it is, re-plan at once.
     if (reason == ReplanReason::kNone && view_pending_ && in_view && corridor_.active() &&
-      planner_.inViewOutsideOwnLane(ref_, held_, held_.s0, view_to_s_, corridor_, in_view))
+      stretchInView(in_view, in_view_recent))
     {
       reason = ReplanReason::kViewCleared;
     }
@@ -377,6 +440,20 @@ StepResult FrenetPursuit::step(
         blocked_ = false;
         view_pending_ = false;
         r.pass_given_up = true;
+        if (held_.view_stop && planned.obstacle_stop &&
+          planned.profile.sStop() > held_.profile.sStop())
+        {
+          // Given up on the way to, or standing at, the commit point (D17): the own lane's stop
+          // is not beyond it. The body there is at the lane edge, turned towards the oncoming
+          // lane, and the own lane's plan on from there bends out further first (D20,
+          // 2026-12-13: a car seen closing while the rover stood there; driving on to the wait
+          // point put a corner 0.193 m left of the lane centre, on the centre line).
+          const auto sp = params_.planner.speed.forObstacle();
+          planned.profile.build(ref_, proj.s, start.v, targetSpeed(),
+            std::max(proj.s, held_.profile.sStop()), sp);
+          planned.profile.capFromStart(std::min(targetSpeed(), params_.borrow.max_speed_mps),
+            sp.decel_max);
+        }
       } else if (std::isinf(sb)) {
         planned = held_;
         r.held_kept = true;
@@ -388,7 +465,11 @@ StepResult FrenetPursuit::step(
           // Still waiting for the view (D17): not beyond the commit point.
           s_stop = std::min(s_stop, held_.profile.sStop());
         }
-        planned.view_stop = false;
+        // While the view is still pending the stop stays a commit point stop, so the next re-plan
+        // keeps it there too (D20, 2026-12-13: a car seen closing while the rover stood at the
+        // commit point blocked the held move out; with the flag cleared the next stop went on
+        // towards the car, the body corner 0.20 m left of the lane centre).
+        planned.view_stop = held_.view_stop && view_pending_;
         planned.profile.build(ref_, proj.s, start.v, targetSpeed(), s_stop,
             params_.planner.speed.forObstacle());
         planned.profile.capFromStart(std::min(targetSpeed(), params_.borrow.max_speed_mps),
@@ -409,10 +490,12 @@ StepResult FrenetPursuit::step(
           blocked_ = true;
           blocked_since_s_ = now;
           blocked_station_ = stats.first_contact_s;
+          sight_impossible_ = false;
         } else if (now - blocked_since_s_ >= b.confirm_s - 1e-6) {
           // Blocked at the same station in every plan for long enough: the oncoming lane may
           // be used from this plan on.
           PlanStats again;
+          const Trajectory own_stop = held_;
           held_ = planner_.plan(ref_, start, targetSpeed(), ref_.length(), collides, &again,
               corridor, true, in_band);
           again.collision_checks += stats.collision_checks;
@@ -421,6 +504,29 @@ StepResult FrenetPursuit::step(
           again.first_contact_s = stats.first_contact_s;
           stats = again;
           r.borrow_confirmed = true;
+          // D20: a pass whose sight for oncoming traffic would have to reach beyond the path's end
+          // can never be seen (the lane there is not known): no pass now, the own lane's stop
+          // stays the plan and D18 waits in the lane, straight, instead of moving out to the lane
+          // edge to wait there (from where, turned and standing, the rover did not always find
+          // its way back once the lane cleared: closed loop and simulator, 2026-12-13). Once
+          // found, kept while the lane stays blocked at that place: the estimate shrinks as the
+          // rover slows (a shorter move out), and a pass must not start because of that alone.
+          if (in_view && !stats.own_offsets_only && params_.borrow.oncoming_speed_mps > 0.0 &&
+            !corridor_.contains(ref_, start.s, held_.d_end, 0.0, false))
+          {
+            setSight(stats.first_contact_s,
+              std::min(targetSpeed(), params_.borrow.max_speed_mps), collides);
+            if (!std::isnan(sight_to_) && sight_to_ > ref_.length()) {
+              sight_impossible_ = true;
+            }
+            if (sight_impossible_) {
+              r.sight_to_s = sight_to_;
+              r.sight_back_s = sight_back_;
+              r.sight_not_seen = true;
+              held_ = own_stop;
+              stats.own_offsets_only = true;
+            }
+          }
         }
         r.own_lane_blocked = true;
         r.blocked_for_s = now - blocked_since_s_;
@@ -516,6 +622,7 @@ StepResult FrenetPursuit::step(
         }
       } else {
         blocked_ = false;
+        sight_impossible_ = false;
         capped_ = false;
         known_ = KnownBlock{};
         if (waiting_) {
@@ -549,6 +656,14 @@ StepResult FrenetPursuit::step(
         view_to_s_ = (std::isnan(r.plan_stats.first_contact_s) ?
           start.s + params_.planner.collision_check_length_m : r.plan_stats.first_contact_s) +
           params_.borrow.view_beyond_contact_m;
+        // D20: and on, for sight of oncoming traffic, to where the body is back in its lane plus
+        // what such traffic covers meanwhile.
+        if (in_view) {
+          setSight(r.plan_stats.first_contact_s,
+            std::min(targetSpeed(), params_.borrow.max_speed_mps), collides);
+        } else {
+          sight_to_ = sight_back_ = std::numeric_limits<double>::quiet_NaN();
+        }
       }
       if (!in_view) {
         view_pending_ = false;
@@ -558,7 +673,7 @@ StepResult FrenetPursuit::step(
       if (view_pending_ && borrowing_ && !stats.own_offsets_only &&
         !corridor_.contains(ref_, proj.s, held_.d_end, 0.0, false))
       {
-        if (planner_.inViewOutsideOwnLane(ref_, held_, held_.s0, view_to_s_, corridor_, in_view)) {
+        if (stretchInView(in_view, in_view_recent)) {
           view_pending_ = false;
           r.view_cleared = !r.borrow_started;
         } else {
@@ -597,6 +712,10 @@ StepResult FrenetPursuit::step(
   r.borrowing = borrowing_;
   r.d_end = held_.d_end;
   r.view_pending = view_pending_ && held_.view_stop;
+  if (borrowing_) {
+    r.sight_to_s = sight_to_;
+    r.sight_back_s = sight_back_;
+  }
   // D18: every cycle, whether the held plan stops at the wait point (and where); D19: a wait, or
   // the approach capped there before the confirmation.
   r.wait_point = held_.wait_stop && !held_.wait_cap;

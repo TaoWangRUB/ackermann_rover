@@ -48,6 +48,16 @@
 //   is set when the entry time is at most the passing time plus time_margin_s and at most
 //   horizon_s. It crosses the road at the object's station, perpendicular to the reference, out
 //   to road_half_width on both sides, and stays hold_s after its track last qualified (D5).
+// - Oncoming traffic (add-lane-borrow-pass D20, design A; only when the cycle says the oncoming
+//   lane's side, i.e. with lane borrowing): each kept place also holds the group's hit with the
+//   smallest station (the object's front towards the rover). A track whose place lies on the
+//   oncoming lane's side and whose front closes on the rover along the lane (minus the
+//   least-squares slope of the front's station, at least min_speed_mps, the station fell by at
+//   least min_drop_m over the span, the same counts as above) gets a strip: the oncoming lane from
+//   base_link's station to the front's station, from the place's distance from the lane centre out
+//   to road_half_width. It joins touches() as the lines do (a pass into the oncoming lane before a
+//   car that comes towards the rover is blocked; the own lane is not, the strip starts where the
+//   car is) and stays hold_s after its track last qualified.
 #ifndef FRENET_PURSUIT_CONTROLLER__RUN_OUT_WATCH_HPP_
 #define FRENET_PURSUIT_CONTROLLER__RUN_OUT_WATCH_HPP_
 
@@ -103,6 +113,25 @@ struct RunOutCycle
   double rear{0.0};
   double half_width{0.0};
   double road_half_width{0.6};  ///< a line reaches this far either side of the lane centre
+  /// Oncoming traffic (D20): strips for tracks on the oncoming lane's side (true: left) that
+  /// close on the rover along the lane; false: none.
+  bool oncoming{false};
+  bool oncoming_left{true};
+};
+
+/// A strip of the oncoming lane blocked before a car that comes towards the rover (D20).
+struct RunOutStrip
+{
+  int track{0};
+  std::vector<Point2> polygon;   ///< costmap frame, vertices in order
+  double x0{0.0}, y0{0.0}, x1{0.0}, y1{0.0};   ///< its bounding box
+  double s_from{0.0};            ///< base_link's station when last qualified
+  double s_to{0.0};              ///< the car's front
+  double d_inner{0.0};           ///< from the lane centre, unsigned
+  double closing_mps{0.0};       ///< along the lane towards the rover
+  double ahead_m{0.0};           ///< the front from base_link
+  double t_set{0.0};
+  double t_qualified{0.0};
 };
 
 /// A stop line and the track that set it (for the log).
@@ -126,6 +155,9 @@ struct RunOutEvents
 {
   std::vector<RunOutLine> set;
   std::vector<RunOutLine> gone;
+  /// Strips of oncoming traffic (D20) set and dropped this cycle.
+  std::vector<RunOutStrip> strips_set;
+  std::vector<RunOutStrip> strips_gone;
   /// The largest approach speed of a track with enough places this cycle (for tests and the log;
   /// -inf: none).
   double max_approach_mps{-std::numeric_limits<double>::infinity()};
@@ -150,7 +182,8 @@ public:
   RunOutEvents evaluate(double t_now);
 
   const std::vector<RunOutLine> & lines() const {return lines_;}
-  /// The polygon (costmap frame, vertices in order) touches a stop line.
+  const std::vector<RunOutStrip> & strips() const {return strips_;}
+  /// The polygon (costmap frame, vertices in order) touches a stop line or a strip.
   bool touches(const std::vector<Point2> & polygon) const;
   /// Number of tracks kept now (for tests and the cost measure).
   std::size_t trackCount() const {return tracks_.size();}
@@ -163,6 +196,8 @@ private:
     double t;
     double x;
     double y;
+    double fx;   // the group's hit with the smallest station (its front towards the rover)
+    double fy;
   };
   struct Track
   {
@@ -174,6 +209,8 @@ private:
   bool project(double x, double y, double * s, double * d) const;
   /// The reference's point and unit normal (left) at s.
   void pointAt(double s, Point2 * p, Point2 * n) const;
+  /// D20: the strip of a track that closes on the rover in the oncoming lane (set or refreshed).
+  void oncomingStrip(const Track & tr, double t_now, RunOutEvents * ev);
 
   RunOutParams p_;
   RunOutCycle c_;
@@ -183,6 +220,7 @@ private:
   double box_y1_{0.0};
   std::vector<Track> tracks_;
   std::vector<RunOutLine> lines_;
+  std::vector<RunOutStrip> strips_;
   int next_id_{1};
   int last_projected_{0};
 };

@@ -59,6 +59,11 @@ NO_BORROW_SCENARIOS = ('box_ahead_brakes', 'crossing_box_behind_parked', 'crossi
 ON_THE_HALF_CIRCLE = ('box_ahead_brakes', 'box_appears_after_curve', 'crossing_box_behind_parked',
                       'crossing_box_nearside', 'follow_slow_box')
 # The regression set at the real rover's 0.30 m/s; every other scenario drives at the simulator's speed.
+# The scenarios that pass a box assume a course without oncoming traffic (add-lane-borrow-pass
+# D20: with oncoming traffic possible no pass on the hall course has the sight it needs); the one
+# with an oncoming car assumes traffic; the others say nothing.
+NO_ONCOMING_TRAFFIC_SCENARIOS = ('both_lanes_blocked_then_clear', 'box_appears_on_curve', 'pass_box_at_lane_edge',
+                                 'pass_box_on_arc', 'pass_box_on_right_curve', 'pass_box_on_straight')
 ROVER_SPEED_SCENARIOS = ('drive_and_stop', 'goal_refused_unconfirmed', 'lane_keep_lap', 'stop_for_box',
                          'stop_for_box_abort', 'stop_on_cancel')
 
@@ -93,6 +98,8 @@ def test_package_scenario_loads(path):
                                       'false' if sc.name in NO_BORROW_SCENARIOS else 'any')
     if sc.name in LANE_BORROW_SCENARIOS:
         assert sc.entities and all(a.expect.get('corner_offset') for a in sc.story)
+    assert sc.session.oncoming_traffic == ('false' if sc.name in NO_ONCOMING_TRAFFIC_SCENARIOS else
+                                           'true' if sc.name == 'oncoming_box_during_pass' else 'any')
     for act in sc.story:
         if act.action.kind == 'acquire_position':
             assert act.timeout_s is not None

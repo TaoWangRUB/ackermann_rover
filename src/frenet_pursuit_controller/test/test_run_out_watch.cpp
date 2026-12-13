@@ -44,6 +44,8 @@ struct Case
   double stop_at{-1.0};
   /// Depth noise: a normal error of this standard deviation on every return (0: none).
   double range_noise_m{0.0};
+  /// D20: the cycle names the oncoming lane's side (left), lane geometry of the hall.
+  bool oncoming{false};
 };
 
 struct Out
@@ -61,6 +63,15 @@ struct Out
   double max_us{0.0};
   int cycles{0};
   int max_projected{0};
+  // D20: strips set, the first one's closing speed and front ahead of base_link, and whether, at
+  // the first cycle with a strip, the footprint (base_link 1.0 m ahead along the lane) touches it
+  // in the own lane at the body's outermost place (0.083 m left) and in the oncoming lane (0.40 m).
+  int strips_set{0};
+  double t_first_strip{-1.0};
+  double strip_closing{0.0};
+  double strip_ahead{0.0};
+  int strip_touches_own{-1};
+  int strip_touches_oncoming{-1};
 };
 
 const obstacles::Footprint kFp = obstacles::footprint();
@@ -118,6 +129,11 @@ Out run(const Case & c)
       cy.front = kFp.front;
       cy.rear = kFp.rear;
       cy.half_width = kFp.half_width;
+      if (c.oncoming) {
+        cy.oncoming = true;
+        cy.oncoming_left = true;
+        cy.road_half_width = 1.5 * 0.40 + 0.02;
+      }
       watch.beginCycle(cy);
       for (const auto & sc : queued) {
         watch.addScan(sc.t, sc.sensor.x, sc.sensor.y, sc.sensor.yaw, sc.rays);
@@ -146,6 +162,20 @@ Out run(const Case & c)
       }
       if (!watch.lines().empty()) {
         out.t_last_line = t;
+      }
+      out.strips_set += static_cast<int>(ev.strips_set.size());
+      if (!ev.strips_set.empty() && out.t_first_strip < 0.0) {
+        out.t_first_strip = t;
+        out.strip_closing = ev.strips_set.front().closing_mps;
+        out.strip_ahead = ev.strips_set.front().ahead_m;
+        const auto at = [&](double d) {
+            const auto r = ref.at(s + 1.0);
+            const auto poly = camera::footprintPolygon(r.x - d * std::sin(r.theta),
+                r.y + d * std::cos(r.theta), r.theta);
+            return watch.touches(poly) ? 1 : 0;
+          };
+        out.strip_touches_own = at(0.083);
+        out.strip_touches_oncoming = at(0.40);
       }
     }
     s += v * dt;
@@ -415,4 +445,71 @@ TEST(RunOutWatch, CostPerCycle)
   // A bound far above the measure (a few hundred microseconds expected): it catches a watch that
   // projects every ray against every station without its filters.
   EXPECT_LT(o.mean_us, 5000.0);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Oncoming traffic (add-lane-borrow-pass D20, design A): with the oncoming lane's side given, a
+// track on that side whose front closes on the rover along the lane blocks the oncoming lane
+// before it; nothing else does.
+
+namespace
+{
+
+/// A 0.30 x 0.20 m car in the lane 0.40 m left (or right) of the own lane's centre, its centre at
+/// x0 at time 0, moving along x at u (negative: towards the rover).
+std::function<std::vector<obstacles::Rect>(double)> car(double x0, double u, double y = 0.40)
+{
+  return [x0, u, y](double t) {
+           return std::vector<obstacles::Rect>{obstacles::box(x0 + u * t, y, 0.0, 0.30, 0.20)};
+         };
+}
+
+Out oncomingRun(double v, std::function<std::vector<obstacles::Rect>(double)> boxes,
+  double period, bool oncoming = true)
+{
+  Case c;
+  c.route = straightLane();
+  c.s_start = 1.0;
+  c.v = v;
+  c.period = period;
+  c.boxes = std::move(boxes);
+  c.t_end = 2.0;
+  c.oncoming = oncoming;
+  return run(c);
+}
+
+}  // namespace
+
+// A car 3.2 m ahead in the oncoming lane at 0.5 m/s towards the rover (0.5 m/s): a strip within
+// the watch's window once it is in range, its closing speed about 0.5 m/s; it blocks the oncoming
+// lane before the car and not the own lane.
+TEST(RunOutWatchOncoming, ClosingCarBlocksTheOncomingLaneBeforeIt)
+{
+  for (const double period : {0.025, 0.05, 0.1}) {
+    const Out o = oncomingRun(0.5, car(1.0 + 3.2, -0.5), period);
+    std::printf("[run-out oncoming] closing car, period %.3f s: first strip %.2f s, %.2f m "
+      "ahead, closing %.3f m/s, strips set %d, lines set %d; footprint at 0.083 m touches %d, at "
+      "0.40 m %d\n", period, o.t_first_strip, o.strip_ahead, o.strip_closing, o.strips_set,
+      o.lines_set, o.strip_touches_own, o.strip_touches_oncoming);
+    SCOPED_TRACE(period);
+    ASSERT_GE(o.t_first_strip, 0.0);
+    EXPECT_NEAR(o.strip_closing, 0.5, 0.1);
+    EXPECT_EQ(o.strip_touches_own, 0);
+    EXPECT_EQ(o.strip_touches_oncoming, 1);
+    EXPECT_EQ(o.lines_set, 0);
+  }
+}
+
+// No strip for a car that stands (rover at 0.5 and 2.0 m/s), one that drives away, one closing on
+// the own lane's other side, or without the oncoming side given.
+TEST(RunOutWatchOncoming, NoStripWithoutAClosingCarInTheOncomingLane)
+{
+  for (const double period : {0.025, 0.1}) {
+    SCOPED_TRACE(period);
+    EXPECT_EQ(oncomingRun(0.5, car(3.5, 0.0), period).strips_set, 0);
+    EXPECT_EQ(oncomingRun(2.0, car(5.5, 0.0), period).strips_set, 0);
+    EXPECT_EQ(oncomingRun(0.5, car(3.5, 0.5), period).strips_set, 0);
+    EXPECT_EQ(oncomingRun(0.5, car(4.2, -0.5, -0.40), period).strips_set, 0);
+    EXPECT_EQ(oncomingRun(0.5, car(4.2, -0.5), period, false).strips_set, 0);
+  }
 }

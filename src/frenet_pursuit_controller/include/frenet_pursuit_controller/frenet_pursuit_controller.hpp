@@ -32,11 +32,18 @@
 // reset() after a goal (frenet_pursuit.hpp), for borrow_block_memory_s; a path in another frame
 // drops it.
 //
+// Sight for oncoming traffic (D20; borrow_oncoming_speed_mps, default 0.5 m/s, 0: none assumed):
+// with the view rule the stretch that must be seen goes on to where the body is back in its lane
+// plus what traffic at that speed covers meanwhile, that part seen within the last 0.5 s
+// (frenet_pursuit.hpp).
+//
 // The run-out watch (run_out_watch.hpp; run_out_watch, off by default): the scans of
 // run_out_scan_topic (the same subscription as the view rule's when both are on) are fed to the
 // watch at the next control cycle with the sensor's pose at the scan's stamp in the costmap's
 // frame; its stop lines join the collision test and the band test (the footprint polygon against
-// each line), so FollowLane makes its obstacle stop before a line and holds there.
+// each line), so FollowLane makes its obstacle stop before a line and holds there. With lane
+// borrowing it also blocks a strip of the oncoming lane before a track there that comes towards
+// the rover (D20, design A), through the same tests.
 #ifndef FRENET_PURSUIT_CONTROLLER__FRENET_PURSUIT_CONTROLLER_HPP_
 #define FRENET_PURSUIT_CONTROLLER__FRENET_PURSUIT_CONTROLLER_HPP_
 
@@ -132,8 +139,9 @@ private:
   /// The view footprint placed with base_link at (x, y, yaw) of the costmap frame, in view_polygon_.
   void placeFootprint(double x, double y, double yaw);
   /// The view check of this cycle (D17): empty without the rule; else whether the seen space covers
-  /// the footprint at a pose (path frame, through this cycle's path -> costmap transform).
-  ViewFn viewCheck(double t_now);
+  /// the footprint at a pose (path frame, through this cycle's path -> costmap transform), seen
+  /// within memory_s (D17's memory; D20's recent sight).
+  ViewFn viewCheck(double t_now, double memory_s);
 
   rclcpp_lifecycle::LifecycleNode::WeakPtr node_;
   std::string plugin_name_;

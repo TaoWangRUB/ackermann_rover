@@ -734,6 +734,50 @@ Not verified: the layer on the rover (its depth noise on the floor; the rover's 
 are unchanged); low objects with lane borrowing passing them (J1's zone forbids a pass here);
 objects lower than 0.08 m in the simulator.
 
+### Known gap: oncoming traffic (2026-12-13; add-lane-borrow-pass D20)
+
+FollowLane now assumes oncoming traffic at 0.5 m/s where it has not seen any, unless the session
+states there is none (`oncoming_traffic`, design D20 of add-lane-borrow-pass). On the hall course no
+pass has that sight, so the scenarios that pass a box assume a course without oncoming traffic
+(`oncoming_traffic: false`, `--no-oncoming-traffic`); `oncoming_box_during_pass` assumes traffic
+and now expects the rover to wait in its lane while the car (0.5 m/s, not braking) goes by, the box
+taken away once the car is past and the rover has stood 3 s.
+
+Runs after the review fixes (2026-12-13 evening; PX4 Rover Speed Rate, speed profile `sim`, the
+working tree on 05a1aa5 built before the sessions; `log/scenario_checks/oncoming/runs_summary2.txt`:
+one line per run with the `sim_doctor` run right after it, `run_*.followlane.log` the controller's
+lines, `run_*.power.txt` the laptop's state). The laptop ran on AC (online, battery 100 %, the USB-C
+source reporting 5.0 V x 2.23 A now, max 19.5 V, 43 W) with the CPU package at 76-95 deg C under
+load: the real-time factor fell to 0.34-0.39 in some runs; those were repeated after a cool-down.
+Valid = story RTF >= 0.40 and the doctor after the run without a FAIL.
+
+| scenario | session | runs (story RTF) | verdict | key numbers |
+|---|---|---|---|---|
+| `oncoming_box_during_pass` | borrow, oncoming traffic possible | 3 (0.540, 0.537, 0.537) | PASS x3, valid | no move out (logs: "no pass: ... seen clear up to 13.67 / 13.68 / 13.54 m ... beyond the path's end at 11.89 m", no "passing through" line), car at 0.209-0.211 m, the new no-move-out stretch (road s 6.0-8.3) left 0.098 m (0.19) |
+| `both_lanes_blocked` | same | 1 (0.528) | PASS, valid | 0.856 m |
+| `no_pass_near_goal` | same | 1 (0.534) | PASS, valid | 0.159 m |
+| `box_appears_after_curve` | same | 1 (0.402) | PASS, valid | stood 0.175 m (0.25) |
+| `no_pass_in_junction` | same | 6 (0.399, 0.532, 0.383, 0.363, 0.377, 0.345) | 1 valid run FAIL, 5 indicative PASS | `clearance_at box_taken_away` 0.2506 m > 0.25 m in the valid run; 0.227-0.247 m in the others. No D20 line in those runs' controller logs; borrowing is not allowed in the junction zone, so the sight and the strips have nothing to act on there (code). Open: the stop lands at the limit (the 0.05 m check step); the limit is unchanged |
+| `pass_box_on_arc` | borrow, no oncoming traffic | 2 (0.417, 0.540) | PASS x2; run 1's doctor FAIL (RTF 0.39), run 2 valid | 0.199 m, corner 0.486 m (0.54) |
+| `pass_box_on_straight` | same | 1 (0.545) | PASS, valid | 0.199 m, corner 0.494 m (0.59) |
+| `pass_box_on_right_curve` | same | 2 (0.389, 0.439) | PASS x2, run 2 valid | 0.097 m |
+| `pass_box_at_lane_edge` | same | 2 (0.364, 0.529) | PASS x2, run 2 valid | 0.200 m, corner 0.325 m (0.39) |
+| `both_lanes_blocked_then_clear` | same | 1 (0.414) | PASS, valid | 0.208 m, corner 0.528 m (0.59) |
+| `box_appears_on_curve` | same | 1 (0.537) | PASS, valid | 0.198 m, stop in the lane (corner 0.101 m) |
+
+The first round (before the review; `runs_summary.txt`) gave the same verdicts; its session A
+doctor failed twice on the real-time factor (doctor_A1 0.30, doctor_A2 0.34). The crossing
+scenarios ran in that round only (lane borrowing off, D20 does not act there):
+`crossing_box_nearside` PASS (0.191 m, RTF 0.51); `crossing_box_behind_parked` run 1 FAIL, real
+contact with the walker (-0.024 m, then 0.336 m backwards; act RTF 0.41, story 0.39), run 2 PASS
+(0.171 m, 0.53): an open finding of the run-out watch (add-crossing-object-stop, Open points; round
+6 failed it at valid RTF too), not of D20.
+
+Before the final code two runs of `oncoming_box_during_pass` (the rover moved out to D17's commit
+point and waited there) FAILed `goal`: the car went by at 0.136 m, the box was taken away, and the
+rover never left the lane edge; D19's limit ended the goal (add-lane-borrow-pass D20 item 3 (c)).
+The second of them was not valid (a build into `install/` during the run).
+
 ## Open points
 
 - D10: the lane-borrow scenarios ran in the simulator (2026-12-10 and 11, round 5

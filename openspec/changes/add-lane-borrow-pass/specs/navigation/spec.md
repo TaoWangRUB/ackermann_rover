@@ -251,6 +251,41 @@ With `lane_borrow` true the rover SHALL never drive past a wait point without a 
 - **WHEN** FollowLane and `LaneWaitProgressChecker` are loaded on one node and the rover waits before both lanes blocked longer than `movement_time_allowance`
 - **THEN** every progress check SHALL pass, and at `borrow_wait_limit_s` the controller SHALL throw `ControllerTimedOut` with "the lane has been blocked for"; a FollowPath failure 107 SHALL end both lane trees at once without a recovery
 
+### Requirement: Oncoming traffic
+With the view rule, a pass SHALL leave the own lane only once the oncoming lane has been seen clear far enough that traffic at `borrow_oncoming_speed_mps` (default 0.5 m/s), not seen yet, cannot reach the rover's front before its body is back in its own lane: D17's stretch lengthened to the estimated back-in-lane station plus that speed times the pass's time from where the body leaves the own lane, the part beyond D17's stretch seen within the last 0.5 s; until then the rover SHALL wait at the commit point as for an unseen stretch, and where that stretch would reach beyond the path's end it SHALL not move out at all and wait before the obstacle in its lane (D18). 0 (`--no-oncoming-traffic`, `oncoming_traffic:=false`) SHALL add no sight beyond D17's stretch; the two commit-point fixes (a stop on a blocked held move out stays at the commit point while the view is pending, and a pass given up on the way to or at the commit point stops there) and the strips act whatever the speed. With lane borrowing and the run-out watch, a track in the oncoming lane whose front closes on the rover SHALL block the oncoming lane from base_link's station to that front, from the track's inner side to the road's edge, in the collision and band tests; the own lane SHALL stay free of it.
+
+#### Scenario: No sight on the hall course
+- **WHEN** a box blocks the lane on the hall's straight or half circles, nothing else is there, and oncoming traffic is possible (0.5 m/s)
+- **THEN** the rover SHALL wait with its body in its lane and not pass: at the commit point, or before the box without moving out where the sight would reach beyond the path's end
+
+#### Scenario: The lane clears during such a wait
+- **WHEN** the rover waits before the box because the sight would reach beyond the path's end and the box is taken away
+- **THEN** it SHALL drive on in its lane to the goal, its body in its lane
+
+#### Scenario: No oncoming traffic stated
+- **WHEN** the same runs have `borrow_oncoming_speed_mps` 0
+- **THEN** they SHALL pass as before D20
+
+#### Scenario: An obstacle longer than the checked length
+- **WHEN** the own lane is still blocked at the checked length's end past the first contact and oncoming traffic is possible
+- **THEN** no pass SHALL start and the rover SHALL wait in its lane
+
+#### Scenario: Sight far enough
+- **WHEN** the camera sees the oncoming lane far enough (a 14 m straight, 6 m of view)
+- **THEN** the rover SHALL pass with oncoming traffic possible
+
+#### Scenario: A car seen closing before the pass
+- **WHEN** a car comes towards the rover in the oncoming lane and is seen before the move out
+- **THEN** the rover SHALL stay in its lane while the car goes by, at least 0.05 m from it, and with no oncoming traffic assumed beyond it SHALL pass afterwards
+
+#### Scenario: A car out of view when the pass would start
+- **WHEN** the car is beyond the camera's range when the rover reaches the box and oncoming traffic is possible
+- **THEN** the rover SHALL not leave its lane, and the car SHALL go by at least 0.05 m from it
+
+#### Scenario: A car seen during the move out
+- **WHEN** a closing car comes into view while the body is still in its lane
+- **THEN** the pass SHALL be given up with the body in its lane
+
 ### Requirement: Lane geometry and zones from the course
 With a route graph whose course has a lane map and the launch argument `lane_borrow` true, `nav2_bringup.launch.py` SHALL pass `FollowLane` the lane width, the line width, the side of the oncoming lane and the no-borrow zones in the course frame: per junction the through road between its split stations, the side road from the junction to its mouth line, and every connector. Without a lane map the launch SHALL pass none of these. The lane overlay SHALL keep `lane_borrow` false; a launch argument `lane_borrow` of `nav2_bringup.launch.py` (default false), which `robot_bringup.launch.py` SHALL declare and pass through, SHALL set it. With the argument false the controller SHALL get the same parameter sources as without this change (the parameter file and the lane overlay).
 

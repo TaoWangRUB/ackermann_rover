@@ -20,6 +20,7 @@ session:
   course_markers: any
   speed_profile: sim     # general driving in the simulator: lane goals up to 2.0 m/s
   lane_borrow: true      # FollowLane.lane_borrow (start_sim_session.sh --lane-borrow)
+  oncoming_traffic: false   # assumption: no oncoming traffic on the course (--no-oncoming-traffic)
 entities:
   - id: box1
     box: {length_m: 0.20, width_m: 0.20, height_m: 0.30}

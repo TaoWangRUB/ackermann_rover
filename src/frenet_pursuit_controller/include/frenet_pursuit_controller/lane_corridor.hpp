@@ -83,6 +83,20 @@ struct LaneBorrowParams
   /// While that stretch has not been seen, the move out's speed profile stops at the commit
   /// point: the last station where the stopped body is still inside the own lane, less this.
   double view_stop_margin_m{0.0};
+  /// Sight for oncoming traffic (D20; known gap 1, 2026-12-13), used with the view check: a pass
+  /// starts only once the oncoming lane has been seen clear far enough that traffic coming at this
+  /// speed, not seen yet, cannot reach the rover's front before its body is back in its own lane.
+  /// D17's stretch is lengthened to where the body is back in its own lane (estimated: where the
+  /// own lane is free again past the obstacle, plus the move out's own length for the way back)
+  /// plus this speed x the time from where the body leaves the own lane to there at the pass speed
+  /// (max_speed_mps); where that is not in view the rover waits at the commit point (D17, D18).
+  /// 0.5 m/s is a car at 18 km/h on the hall's 1:9 scale: a reasonable assumption for slow traffic,
+  /// not derived. With the hall's 80 deg camera and 2.5 m view no pass on the hall course meets it
+  /// (measured, design D20). 0: the operator states there is no oncoming traffic; nothing is added.
+  double oncoming_speed_mps{0.5};
+  /// The part of that stretch beyond D17's counts only where it was seen within this long (traffic
+  /// moves: a sight of seconds ago says nothing about it now); about 15 scans of the camera.
+  double oncoming_view_recent_s{0.5};
   /// D18: with the own lane blocked where borrowing is allowed and no pass possible now (no valid
   /// candidate with the oncoming lane allowed), the rover stops this far before the blockage
   /// instead of obstacle_stop_margin_m and waits there: along the path, from base_link's station

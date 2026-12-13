@@ -236,6 +236,15 @@ void FrenetPursuitController::loadParameters(const rclcpp_lifecycle::LifecycleNo
       lb.view_beyond_contact_m);
   lb.view_stop_margin_m = declareAndGet(node, p + "borrow_view_stop_margin_m",
       lb.view_stop_margin_m);
+  // Sight for oncoming traffic (D20): the assumed speed of oncoming traffic not seen yet (m/s); a
+  // pass starts only once the oncoming lane has been seen clear far enough for it. 0: the operator
+  // states there is no oncoming traffic (scripts/start_sim_session.sh --no-oncoming-traffic).
+  lb.oncoming_speed_mps = declareAndGet(node, p + "borrow_oncoming_speed_mps",
+      lb.oncoming_speed_mps);
+  if (!(lb.oncoming_speed_mps >= 0.0)) {
+    throw std::runtime_error("FrenetPursuitController: " + p + "borrow_oncoming_speed_mps must "
+            "not be negative");
+  }
   if (!(view_max_range_m_ > 0.0) || !(view_memory_s_ > 0.0) || !(lb.view_beyond_contact_m >= 0.0) ||
     !(lb.view_stop_margin_m >= 0.0))
   {
@@ -398,16 +407,25 @@ void FrenetPursuitController::configure(
         "through the oncoming lane; end offsets inside the own lane only", plugin_name_.c_str(),
         zones_frame_.empty() ? "not given (no_borrow_zones_frame is empty)" : "unreadable");
     } else {
-      char view[320];
+      char view[640];
       if (view_scan_topic_.empty()) {
         std::snprintf(view, sizeof(view), "no view rule (borrow_view_scan_topic is empty): "
-          "space the costmap has no mark in counts as free");
+          "space the costmap has no mark in counts as free, no sight for oncoming traffic");
       } else {
+        char sight[256];
+        if (lb.oncoming_speed_mps > 0.0) {
+          std::snprintf(sight, sizeof(sight), "and, for oncoming traffic at %.2f m/s not seen yet, "
+            "on to where the body is back in its lane plus what such traffic covers meanwhile "
+            "(seen within the last %.1f s)", lb.oncoming_speed_mps, lb.oncoming_view_recent_s);
+        } else {
+          std::snprintf(sight, sizeof(sight), "no oncoming traffic assumed "
+            "(borrow_oncoming_speed_mps 0)");
+        }
         std::snprintf(view, sizeof(view), "leaving the lane only once the scan '%s' has seen the "
           "oncoming lane beside the obstacle (up to %.2f m from the sensor, seen within the last "
-          "%.1f s, up to %.2f m beyond the first contact), else waiting at the lane edge (%.2f m "
+          "%.1f s, up to %.2f m beyond the first contact) %s, else waiting at the lane edge (%.2f m "
           "before it)", view_scan_topic_.c_str(), view_max_range_m_, view_memory_s_,
-          lb.view_beyond_contact_m, lb.view_stop_margin_m);
+          lb.view_beyond_contact_m, sight, lb.view_stop_margin_m);
       }
       char wait[320];
       if (lb.wait_gap_m > 0.0) {
@@ -574,16 +592,16 @@ void FrenetPursuitController::markQueuedScans(bool view_rule, bool watch)
   }
 }
 
-ViewFn FrenetPursuitController::viewCheck(double t_now)
+ViewFn FrenetPursuitController::viewCheck(double t_now, double memory_s)
 {
   if (!params_.borrow.enabled || view_scan_topic_.empty()) {
     return ViewFn();
   }
-  return [this, t_now](double x, double y, double yaw) {
+  return [this, t_now, memory_s](double x, double y, double yaw) {
            const double wx = tf_x_ + tf_cos_ * x - tf_sin_ * y;
            const double wy = tf_y_ + tf_sin_ * x + tf_cos_ * y;
            placeFootprint(wx, wy, yaw + tf_yaw_);
-           return seen_.polygonSeen(view_polygon_, t_now, view_memory_s_);
+           return seen_.polygonSeen(view_polygon_, t_now, memory_s);
          };
 }
 
@@ -633,13 +651,17 @@ void FrenetPursuitController::beginRunOutCycle(const Pose2 & p, double v)
   const LaneBorrowParams & lb = params_.borrow;
   c.road_half_width = std::max(1.5 * lb.lane_width_m + lb.line_width_m,
       half + run_out_.params().width_m);
+  // Oncoming traffic (D20, design A): with lane borrowing on a path it may use, a track closing on
+  // the rover in the oncoming lane blocks a strip of it before the track.
+  c.oncoming = lb.enabled && core_.corridor().active() && lb.lane_width_m > 0.0;
+  c.oncoming_left = lb.oncoming_left;
   run_out_.beginCycle(c);
 }
 
 bool FrenetPursuitController::touchesRunOutLine(
   double x, double y, double yaw, const std::vector<geometry_msgs::msg::Point> & fp)
 {
-  if (run_out_.lines().empty()) {
+  if (run_out_.lines().empty() && run_out_.strips().empty()) {
     return false;
   }
   const double wx = tf_x_ + tf_cos_ * x - tf_sin_ * y;
@@ -1065,10 +1087,24 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
         "gone (set %.2f s ago, its object last coming in %.2f s ago)", plugin_name_.c_str(), l.s,
         t_call - l.t_set, t_call - l.t_qualified);
     }
+    for (const auto & st : ev.strips_set) {
+      RCLCPP_INFO_THROTTLE(logger_, *clock_, 500, "%s: oncoming traffic: an object %.2f m ahead "
+        "of base_link (%.2f m along the path), %.3f m beside the lane centre, comes towards the "
+        "rover at %.2f m/s: the oncoming lane before it is blocked", plugin_name_.c_str(),
+        st.ahead_m, st.s_to, st.d_inner, st.closing_mps);
+    }
+    for (const auto & st : ev.strips_gone) {
+      RCLCPP_INFO_THROTTLE(logger_, *clock_, 500, "%s: oncoming traffic: the strip before the "
+        "object at %.2f m along the path gone (set %.2f s ago)", plugin_name_.c_str(), st.s_to,
+        t_call - st.t_set);
+    }
   }
-  const ViewFn in_view_fn = viewCheck(t_call);
+  const ViewFn in_view_fn = viewCheck(t_call, view_memory_s_);
+  // D20: the sight for oncoming traffic beyond D17's stretch counts only what was seen recently.
+  const ViewFn in_view_recent_fn = params_.borrow.oncoming_speed_mps > 0.0 ?
+    viewCheck(t_call, params_.borrow.oncoming_view_recent_s) : ViewFn();
   const StepResult r = core_.step(p, velocity.linear.x, velocity.angular.z, collides_fn, t_call,
-      in_band_fn, in_view_fn);
+      in_band_fn, in_view_fn, in_view_recent_fn);
   costmap_lock.reset();
   if (r.status == StepStatus::kOk) {
     run_out_last_s_ = r.s;
@@ -1140,18 +1176,41 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
       std::snprintf(pending, sizeof(pending), "; the oncoming lane beside the obstacle has not "
         "been seen yet: moving out up to the lane edge only, at %.2f m", r.s_commit);
     }
+    char sight[200] = "";
+    if (!std::isnan(r.sight_to_s)) {
+      std::snprintf(sight, sizeof(sight), "; for oncoming traffic at %.2f m/s the oncoming lane "
+        "must be seen clear up to %.2f m along the path (back in the lane at about %.2f m)",
+        params_.borrow.oncoming_speed_mps, r.sight_to_s, r.sight_back_s);
+    }
     RCLCPP_INFO_THROTTLE(logger_, *clock_, 2000, "%s: lane blocked, passing through the oncoming "
-      "lane: end offset %+.2f m from the lane centre, at %.2f m along the path%s",
-      plugin_name_.c_str(), r.d_end, r.s, pending);
+      "lane: end offset %+.2f m from the lane centre, at %.2f m along the path%s%s",
+      plugin_name_.c_str(), r.d_end, r.s, pending, sight);
   }
   if (r.stopped_for_view) {
+    char sight[160] = "";
+    if (!std::isnan(r.sight_to_s)) {
+      std::snprintf(sight, sizeof(sight), ", for oncoming traffic up to %.2f m along the path",
+        r.sight_to_s);
+    }
     RCLCPP_INFO_THROTTLE(logger_, *clock_, 2000, "%s: lane blocked, waiting at the lane edge: the "
-      "oncoming lane beside the obstacle has not been seen yet (seen space: one scan marked in "
-      "%.0f us, at most %.0f us)", plugin_name_.c_str(), mark_us_last_, mark_us_max_);
+      "oncoming lane beside the obstacle has not been seen yet%s (seen space: one scan marked in "
+      "%.0f us, at most %.0f us)", plugin_name_.c_str(), sight, mark_us_last_, mark_us_max_);
   }
   if (r.view_cleared) {
     RCLCPP_INFO(logger_, "%s: the oncoming lane beside the obstacle has been seen: passing, at "
       "%.2f m along the path", plugin_name_.c_str(), r.s);
+  }
+  if (r.sight_not_seen && std::isinf(r.sight_to_s)) {
+    RCLCPP_INFO_THROTTLE(logger_, *clock_, 2000, "%s: lane blocked, no pass: the obstacle reaches "
+      "beyond the checked length (%.2f m), so how far the oncoming lane would have to be seen for "
+      "oncoming traffic at %.2f m/s is not known", plugin_name_.c_str(),
+      params_.planner.collision_check_length_m, params_.borrow.oncoming_speed_mps);
+  } else if (r.sight_not_seen) {
+    RCLCPP_INFO_THROTTLE(logger_, *clock_, 2000, "%s: lane blocked, no pass: for oncoming "
+      "traffic at %.2f m/s the oncoming lane would have to be seen clear up to %.2f m along the "
+      "path (back in the lane at about %.2f m), beyond the path's end at %.2f m",
+      plugin_name_.c_str(), params_.borrow.oncoming_speed_mps, r.sight_to_s, r.sight_back_s,
+      core_.reference().length());
   }
   if (r.wait_taken) {
     RCLCPP_INFO(logger_, "%s: lane blocked, no pass possible now: waiting %.2f m before it (at "
