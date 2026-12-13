@@ -76,7 +76,10 @@ SimConfig measuredPlant(unsigned seed, double period_s)
   return c;
 }
 
-/// Lane borrowing as the stack's overlay and launch file set it for the hall.
+/// Lane borrowing as the stack's overlay and launch file set it for the hall, with no oncoming
+/// traffic assumed (borrow_oncoming_speed_mps 0, the session's --no-oncoming-traffic): the passes
+/// these tests make are the passes of a course without oncoming traffic. withSight() turns D20's
+/// sight for oncoming traffic on.
 SimConfig withBorrow(
   SimConfig c, const std::vector<std::vector<Point2>> & zones = hall::noBorrowZones())
 {
@@ -85,6 +88,14 @@ SimConfig withBorrow(
   b.lane_width_m = 0.40;
   b.line_width_m = 0.02;
   b.no_borrow_zones = zones;
+  b.oncoming_speed_mps = 0.0;
+  return c;
+}
+
+/// D20: oncoming traffic possible, at the plugin's default speed (0.5 m/s).
+SimConfig withSight(SimConfig c)
+{
+  c.controller.borrow.oncoming_speed_mps = LaneBorrowParams{}.oncoming_speed_mps;
   return c;
 }
 
@@ -140,6 +151,13 @@ struct World
   camera::CameraParams camera_params;
   /// With the camera: the controller gets the view check of the camera's seen space (D17).
   bool view_rule{false};
+  /// Without the camera: a view check that says "seen" everywhere (the costmap knows every box),
+  /// so D17 and D20's sight act on what the plan knows alone.
+  bool view_all{false};
+  /// With the camera: the run-out watch runs as the plugin runs it in the simulator's profile, its
+  /// lines and, with lane borrowing, its strips of oncoming traffic (D20) in the collision and
+  /// band tests (also with RUN_OUT_WATCH set in the environment).
+  bool run_out{false};
   /// The view comes late: once the rover has stood at the commit point for this long (> 0), the
   /// camera becomes camera_late.
   double late_after_stood_s{-1.0};
@@ -168,6 +186,8 @@ struct World
   /// D19: or once this long (> 0) has passed since the first stop at the wait point (whatever the
   /// rover did meanwhile).
   double remove_after_first_stop_s{-1.0};
+  /// D20: or once the rover has stood at the commit point (waiting for the view) this long (> 0).
+  double remove_after_view_wait_s{-1.0};
   /// With the camera: a box taken away leaves the costmap at once (the model's default); false:
   /// only the camera's rays clear its cells (CameraParams::clear_by_rays).
   bool forget_instantly{true};
@@ -338,6 +358,15 @@ struct Pass
   double max_waiting_s{0.0};
   int wait_not_counted{0};
   double t_first_cap{kNaN};
+  // D20: the sight's stretch end and back-in-lane estimate of the first borrow that had one, the
+  // oncoming strips the run-out watch set (World::run_out), and the smallest distance of the body
+  // to the moving box (World::moving).
+  double sight_to{kNaN};
+  double sight_back{kNaN};
+  int strips_set{0};
+  double min_moving_clearance{1e9};
+  int sight_beyond{0};   // confirming plans whose pass had its sight not seen (no pass now)
+  double sight_at_start{kNaN};   // the sight's end at the first borrow start
 };
 
 /// add-crossing-object-stop: with RUN_OUT_WATCH set in the environment, the runs with the camera
@@ -348,11 +377,12 @@ struct RunOutTally
 {
   int runs{0};
   int lines{0};
+  int strips{0};
   ~RunOutTally()
   {
     if (runs > 0) {
-      std::printf("[run-out watch in the lane-borrow runs] %d camera runs, %d stop lines set\n",
-        runs, lines);
+      std::printf("[run-out watch in the lane-borrow runs] %d camera runs, %d stop lines set, %d "
+        "oncoming strips set\n", runs, lines, strips);
     }
   }
 };
@@ -428,6 +458,10 @@ Pass drive(Scenario sc, const SimConfig & cfg, World world, double s_box_far = 1
       sc.in_view = [cam, &cycle_t](double x, double y, double yaw) {
           return cam->inView(x, y, cycle_t, yaw);
         };
+      const double recent = lb.oncoming_view_recent_s;
+      sc.in_view_recent = [cam, &cycle_t, recent](double x, double y, double yaw) {
+          return cam->inView(x, y, cycle_t, yaw, recent);
+        };
     }
     sc.on_cycle = [cam, &cycle_t, &cycles, &present](double t, const Pose2 & truth) {
         cycle_t = t;
@@ -439,7 +473,7 @@ Pass drive(Scenario sc, const SimConfig & cfg, World world, double s_box_far = 1
           cam->updateCostmap();
         }
       };
-    if (std::getenv("RUN_OUT_WATCH") != nullptr) {
+    if (std::getenv("RUN_OUT_WATCH") != nullptr || world.run_out) {
       auto watch = std::make_shared<RunOutWatch>();
       auto ref = std::make_shared<ReferenceLine>();
       ref->build(sc.path.empty() ? hall::routePath(sc.route) : sc.path, cfg.controller.reference);
@@ -462,8 +496,12 @@ Pass drive(Scenario sc, const SimConfig & cfg, World world, double s_box_far = 1
       const auto on_camera = sc.on_cycle;
       const double v_min = cfg.controller.planner.speed.v_min;
       const std::string label = world.label;
-      sc.on_cycle = [cam, watch, ref, s_hint, last, on_camera, v_min, label, fp, &cycle_t,
-          &present](double t, const Pose2 & truth) {
+      const bool oncoming = lb.enabled && lb.lane_width_m > 0.0;
+      const bool oncoming_left = lb.oncoming_left;
+      const double road_half = std::max(1.5 * lb.lane_width_m + lb.line_width_m,
+          fp.half_width + watch->params().width_m);
+      sc.on_cycle = [cam, watch, ref, s_hint, last, on_camera, v_min, label, fp, oncoming,
+          oncoming_left, road_half, &cycle_t, &present, &out](double t, const Pose2 & truth) {
           cycle_t = t;
           if (cam->due(t)) {
             cam->scan(t, truth, present);
@@ -483,14 +521,25 @@ Pass drive(Scenario sc, const SimConfig & cfg, World world, double s_box_far = 1
           c.front = fp.front;
           c.rear = fp.rear;
           c.half_width = fp.half_width;
+          c.road_half_width = road_half;
+          c.oncoming = oncoming;
+          c.oncoming_left = oncoming_left;
           watch->beginCycle(c);
           for (const auto & q : cam->queued()) {
             watch->addScan(q.t, q.sensor.x, q.sensor.y, q.sensor.yaw, q.rays);
           }
-          for (const auto & l : watch->evaluate(t).set) {
+          const RunOutEvents ev = watch->evaluate(t);
+          for (const auto & l : ev.set) {
             ++runOutTally().lines;
             std::printf("[run-out line] %s t %.2f s: at s %.2f, %.2f m ahead, gap %.3f m, %.3f "
               "m/s\n", label.c_str(), t, l.s, l.ahead_m, l.gap_m, l.approach_mps);
+          }
+          for (const auto & st : ev.strips_set) {
+            ++runOutTally().strips;
+            ++out.strips_set;
+            std::printf("[oncoming strip] %s t %.2f s: front at s %.2f, %.2f m ahead, %.3f m "
+              "beside the lane centre, closing at %.3f m/s\n", label.c_str(), t, st.s_to,
+              st.ahead_m, st.d_inner, st.closing_mps);
           }
           on_camera(t, truth);
         };
@@ -605,6 +654,10 @@ Pass drive(Scenario sc, const SimConfig & cfg, World world, double s_box_far = 1
   double prev_cycle_t = -1.0;
   bool in_confirmed_pass = false;
   bool late_switched = false;
+  if (world.view_all && !world.camera) {
+    sc.in_view = [](double, double, double) {return true;};
+    sc.in_view_recent = sc.in_view;
+  }
   if (world.view_lost_after_borrow_start) {
     sc.in_view = [&borrow_seen](double, double, double) {return !borrow_seen;};
   }
@@ -764,7 +817,9 @@ Pass drive(Scenario sc, const SimConfig & cfg, World world, double s_box_far = 1
       if (!removed && ((world.remove_after_wait_s > 0.0 &&
         out.stood_at_wait_s >= world.remove_after_wait_s) ||
         (world.remove_after_first_stop_s > 0.0 && !std::isnan(out.t_first_wait_stop) &&
-        t - out.t_first_wait_stop >= world.remove_after_first_stop_s)))
+        t - out.t_first_wait_stop >= world.remove_after_first_stop_s) ||
+        (world.remove_after_view_wait_s > 0.0 &&
+        out.stood_for_view_s >= world.remove_after_view_wait_s)))
       {
         for (const auto & b : world.remove_on_wait) {
           for (auto it = present.begin(); it != present.end(); ++it) {
@@ -787,6 +842,14 @@ Pass drive(Scenario sc, const SimConfig & cfg, World world, double s_box_far = 1
       }
       if (r.view_pending && std::isnan(out.s_commit)) {
         out.s_commit = r.s_commit;
+      }
+      out.sight_beyond += r.sight_not_seen ? 1 : 0;
+      if (r.borrow_started && std::isnan(out.sight_at_start)) {
+        out.sight_at_start = r.sight_to_s;
+      }
+      if (!std::isnan(r.sight_to_s) && std::isnan(out.sight_to)) {
+        out.sight_to = r.sight_to_s;
+        out.sight_back = r.sight_back_s;
       }
       if (r.view_cleared) {
         if (out.view_cleared++ == 0) {
@@ -933,6 +996,8 @@ Pass drive(Scenario sc, const SimConfig & cfg, World world, double s_box_far = 1
           cur = m;
           rebuild();
         }
+        out.min_moving_clearance = std::min(out.min_moving_clearance,
+            obstacles::distance(obstacles::body(p), m));
         // Along the lane: base_link to the box's rear (the box's own heading).
         const double ahead = std::cos(m.yaw) * (m.cx - p.x) + std::sin(m.yaw) * (m.cy - p.y) -
           m.hl;
@@ -4266,6 +4331,123 @@ TEST_F(LaneBorrowSimSpeed, DISABLED_WhereTheStretchIsNotSeen)
   printViewRun("[where] " + c.name + " " + periodLabel(period, seed), p, c.s_near);
 }
 
+// Measurement (run by hand; gap 1 of the known gaps, 2026-12-13): how far along the oncoming lane
+// the camera model's seen space reaches, counting only cells seen within the last 0.5 s (traffic
+// moves, an old sight says nothing about it), from the borrow start until the body leaves the own
+// lane, for the seen space's ray range (borrow_view_max_range_m) 2.5 to 8 m. Per case and range:
+// base_link's station and the box's near face at the borrow start, then the reach in metres of
+// lane ahead of base_link at the borrow start and the largest while the body is still in the own
+// lane, on three lines of the oncoming lane (0.27, 0.40, 0.53 m left of the own lane's centre: the
+// footprint's inner edge, its centre and its outer edge at a 0.40 m end offset) and for the
+// footprint's area at 0.40 m (D17's test); and where the body is back in its lane (true station).
+// The routes go on past the box (top straight after the arc, 14 m straight) so the reach is not cut
+// by the path's end. Simulator profile, 0.025 and 0.1 s, seed 1.
+TEST_F(LaneBorrowSimSpeed, DISABLED_OncomingLaneViewReach)
+{
+  struct ReachCase
+  {
+    std::string name;
+    Scenario sc;
+    obstacles::Rect box;
+    double s_near;
+    double s_far;
+    std::vector<std::vector<Point2>> zones;
+  };
+  Scenario arc = halfCircle();
+  arc.route = hall::route({"loop/F1", "loop/F2", "loop/F3", "loop/F4"});
+  Scenario back = backwardHalfCircle();
+  back.route = hall::route({"loop/B2", "loop/B1"});
+  const std::vector<ReachCase> cases = {
+    {"straight", straight(14.0), obstacles::box(5.0, 0.0, 0.0, 0.2, 0.2), 4.9, 5.1, {}},
+    {"forward half circle", arc, obstacles::box(2.5 + 2.2, 0.0, M_PI / 2.0, 0.2, 0.2),
+      kArcBoxS - 0.1, kArcBoxS + 0.1, hall::noBorrowZones()},
+    {"backward half circle", back, obstacles::box(2.5 + 1.8, 0.0, M_PI / 2.0, 0.2, 0.2),
+      kBackArcBoxS - 0.1, kBackArcBoxS + 0.1, hall::noBorrowZones()},
+  };
+  const std::vector<double> lines = {0.27, 0.40, 0.53};
+  for (const auto & c : cases) {
+    for (const double range : {2.5, 3.0, 4.0, 5.0, 6.0, 8.0}) {
+      for (const double period : {0.025, 0.1}) {
+        camera::CameraParams cam;
+        cam.view_max_range_m = range;
+        World world = cameraWorld({c.box}, true, cam);
+        bool started = false, out_of_lane = false;
+        double s_start = kNaN, start_reach[4] = {kNaN, kNaN, kNaN, kNaN};
+        double max_reach[4] = {-1.0, -1.0, -1.0, -1.0};
+        world.inspect = [&](double t, const Pose2 & p, const FrenetPursuit & ctrl,
+            const camera::CameraModel * cm) {
+            if (out_of_lane || !cm || !ctrl.borrowing()) {
+              return;
+            }
+            const auto & ref = ctrl.reference();
+            const auto pr = ref.project(p.x, p.y, ref.sMin(), ref.sMax());
+            for (const auto & k : obstacles::body(p).corners()) {
+              const auto kp = ref.project(k.x, k.y, pr.s - 1.0, pr.s + 1.0);
+              if (kp.d > kCentreLineFace) {
+                out_of_lane = true;
+                return;
+              }
+            }
+            const auto reachOf = [&](const std::function<bool(double)> & seen_at) {
+                double reach = kNaN;
+                bool on = false;
+                for (double a = 0.0; a <= 9.0 + 1e-9 && pr.s + a <= ref.sMax(); a += 0.05) {
+                  const bool v = seen_at(pr.s + a);
+                  if (!on) {
+                    if (v) {
+                      on = true;
+                      reach = a;
+                    }
+                    continue;
+                  }
+                  if (!v) {
+                    break;
+                  }
+                  reach = a;
+                }
+                return reach;
+              };
+            double now[4];
+            for (std::size_t i = 0; i < lines.size(); ++i) {
+              now[i] = reachOf([&](double s) {
+                    const RefPoint q = ref.at(s);
+                    return cm->seenSpace().seen(q.x - lines[i] * std::sin(q.theta),
+                    q.y + lines[i] * std::cos(q.theta), t, 0.5);
+                  });
+            }
+            now[3] = reachOf([&](double s) {
+                  const RefPoint q = ref.at(s);
+                  return cm->seenSpace().polygonSeen(camera::footprintPolygon(
+                    q.x - 0.40 * std::sin(q.theta), q.y + 0.40 * std::cos(q.theta), q.theta), t,
+                  0.5);
+                });
+            if (!started) {
+              started = true;
+              s_start = pr.s;
+              std::copy(now, now + 4, start_reach);
+            }
+            for (int i = 0; i < 4; ++i) {
+              if (!std::isnan(now[i])) {
+                max_reach[i] = std::max(max_reach[i], now[i]);
+              }
+            }
+          };
+        Scenario sc = c.sc;
+        sc.t_max = 60.0;
+        const Pass p = drive(sc, withBorrow(simSpeed(1, period), c.zones), world, c.s_far);
+        std::printf("[view reach] %s range %.1f m %s: borrow start at s %s (box face %.2f, %s m "
+          "before it) | reach at the start, lines 0.27/0.40/0.53 %s/%s/%s, footprint %s | largest "
+          "in the lane %.2f/%.2f/%.2f, footprint %.2f | back in the lane %s m after the box | %s\n",
+          c.name.c_str(), range, periodLabel(period, 1).c_str(), num(s_start).c_str(), c.s_near,
+          num(c.s_near - s_start).c_str(), num(start_reach[0]).c_str(),
+          num(start_reach[1]).c_str(), num(start_reach[2]).c_str(), num(start_reach[3]).c_str(),
+          max_reach[0], max_reach[1], max_reach[2], max_reach[3], num(p.back_from_box).c_str(),
+          p.r.finished ? "goal" : "STOP");
+      }
+    }
+  }
+}
+
 
 // The late-box sweep of a pass given up at the simulator's profile (run by hand; GIVEUP_GAP_FROM,
 // GIVEUP_GAP_TO change the range): gaps 1.2 to 2.2 m, straight and both half circles.
@@ -5629,6 +5811,329 @@ TEST(LaneBorrowWaitHold, DISABLED_LatePassStartAfterTheOncomingBoxGoes)
 }
 
 #ifdef NAV2_CONFIG_DIR
+// ------------------------------------------------------------------------------------------------
+// Oncoming traffic (design D20; known gap 1, 2026-12-13): the sight for traffic not seen yet
+// (borrow_oncoming_speed_mps) and the strips of traffic the run-out watch sees closing (design A),
+// at the simulator's profile with the camera model.
+
+namespace
+{
+
+/// Camera whose costmap is cleared by its rays as Nav2's obstacle layer clears (a moving car leaves
+/// no trail once the camera sees through), with the view rule and the run-out watch.
+World oncomingWorld(const std::vector<obstacles::Rect> & boxes, double view_range = 2.5)
+{
+  camera::CameraParams cam;
+  cam.clear_by_rays = true;
+  cam.view_max_range_m = view_range;
+  World w = cameraWorld(boxes, true, cam);
+  w.run_out = true;
+  return w;
+}
+
+void printOncomingRun(const std::string & label, const Pass & p)
+{
+  std::printf("[oncoming] %s: %s | borrows %d/%d, given up %d, view cleared %d, sight not seen "
+    "%d (at the borrow start %s), stood at the wait point %.1f s, waited for the view %d cycles (stood %.1f s), wait point %d cycles, held stops %d, sight to %s (back in lane %s), strips %d "
+    "| corners up to %+.3f m (view missing %+.3f, waiting %+.3f, before a give-up %+.3f; base_link "
+    "%+.3f at s %.2f), body to the boxes %s, to the car %s | end s %.2f\n", label.c_str(),
+    endedBy(p), p.borrow_starts, p.backs, p.given_up, p.view_cleared, p.sight_beyond,
+    num(p.sight_at_start).c_str(), p.stood_at_wait_s,
+    p.view_pending_cycles, p.stood_for_view_s,
+    p.wait_cycles, p.held_stops, num(p.sight_to).c_str(), num(p.sight_back).c_str(),
+    p.strips_set, p.max_corner, p.max_corner_view_missing, p.max_corner_waiting,
+    p.max_corner_before_given_up, p.max_d, p.s_at_max_d,
+    clearanceText(p.min_body_clearance).c_str(),
+    clearanceText(p.min_moving_clearance).c_str(), p.end_s);
+}
+
+}  // namespace
+
+// The sight with the default 0.5 m/s on the hall's geometries (the 10 m straight and both half
+// circles, one box, the oncoming lane free): the camera's 2.5 m and 80 degrees never see far
+// enough, the rover waits in its lane, nothing touched: at the commit point where the sight ends on
+// the path (the straight; the stretch is never seen), and without moving out, at D18's wait point
+// where it can still stop there, where it would end beyond the path's end (the forward half
+// circle, its route ends 2.8 m after the box: 10.7-11.0 m against 9.91 m; the backward one is at
+// the boundary, 8.19-8.60 m against 8.65 m, some runs each way). With no oncoming traffic assumed
+// (0) the same runs pass, as SingleBoxPassesWithTheCamera.
+TEST_F(LaneBorrowSimSpeed, SightForOncomingTrafficWaitsOnTheHallGeometries)
+{
+  for (const auto & c : viewPassCases()) {
+    for (const double period : kPeriods) {
+      for (const unsigned seed : {1u, 2u}) {
+        Scenario sc = c.sc;
+        sc.t_max = 30.0;
+        const SimConfig cfg = withBorrow(simSpeed(seed, period), c.zones);
+        const Pass p = drive(sc, withSight(cfg), cameraWorld({c.box}, true), c.s_far);
+        const Pass none = drive(sc, cfg, cameraWorld({c.box}, true), c.s_far);
+        const std::string pl = c.name + " " + periodLabel(period, seed);
+        printOncomingRun("sight 0.5 m/s " + pl, p);
+        printOncomingRun("no oncoming traffic " + pl, none);
+        SCOPED_TRACE(pl);
+        EXPECT_FALSE(p.r.finished);
+        EXPECT_EQ(p.backs, 0);
+        EXPECT_EQ(p.view_cleared, 0);
+        if (p.sight_beyond > 0) {
+          EXPECT_EQ(p.borrow_starts, 0);
+        } else {
+          EXPECT_GT(p.stood_for_view_s, 5.0);
+        }
+        if (c.name == "straight") {
+          EXPECT_EQ(p.sight_beyond, 0);
+        }
+        if (c.name == "forward half circle") {
+          EXPECT_GT(p.sight_beyond, 0);
+        }
+        EXPECT_LE(p.max_corner, kCentreLineFace);
+        EXPECT_FALSE(std::isnan(p.sight_to));
+        EXPECT_FALSE(touches(p));
+        EXPECT_FALSE(offRoad(p));
+        expectSafeCommands(p);
+        EXPECT_TRUE(none.r.finished);
+        EXPECT_TRUE(std::isnan(none.sight_to));
+        EXPECT_FALSE(touches(none));
+      }
+    }
+  }
+}
+
+// Where the camera sees far enough the sight lets the pass go: the 14 m straight with the
+// camera's view reaching 6 m (a test camera; the stack's view stays 2.5 m): the rover passes.
+TEST_F(LaneBorrowSimSpeed, SightForOncomingTrafficPassesWhereItSeesFarEnough)
+{
+  for (const double period : kPeriods) {
+    Scenario sc = straight(14.0);
+    sc.t_max = 40.0;
+    camera::CameraParams cam;
+    cam.view_max_range_m = 6.0;
+    const Pass p = drive(sc, withSight(withBorrow(simSpeed(1, period), {})),
+        cameraWorld({obstacles::box(5.0, 0.0, 0.0, 0.2, 0.2)}, true, cam), 5.1);
+    printOncomingRun("sight 0.5 m/s, view 6 m, 14 m straight " + periodLabel(period, 1), p);
+    SCOPED_TRACE(period);
+    EXPECT_TRUE(p.r.finished);
+    EXPECT_FALSE(touches(p));
+    EXPECT_FALSE(offRoad(p));
+    // The stretch reaches beyond the box by the way back and the traffic's share.
+    EXPECT_GT(p.sight_to - 5.1, 2.5);
+  }
+}
+
+// A car (0.30 x 0.20 m) comes towards the rover in the oncoming lane at 0.5 m/s (its centre at x
+// 7.0 m at the start, ONC_X0 changes it) and is seen before the commit point: its strip blocks
+// the pass, the rover stays in its lane while the car goes by (body at least 0.05 m from it), then
+// passes (no oncoming traffic assumed beyond what is seen); with the sight at 0.5 m/s it waits on
+// after the car has gone. Nothing touched. Without the strips (the costmap alone) printed for
+// comparison. (From x 6.5 the car goes by beside the rover at the wait point and leaves marks there
+// the camera never sees again, so no pass follows: Findings 20 (a); measured 2026-12-13.)
+TEST_F(LaneBorrowSimSpeed, OncomingCarSeenBeforeThePassIsWaitedFor)
+{
+  for (const double period : kPeriods) {
+    for (const unsigned seed : {1u, 2u}) {
+      Scenario sc = straight(14.0);
+      sc.t_max = 40.0;
+      const double x0 = std::getenv("ONC_X0") ? std::atof(std::getenv("ONC_X0")) : 7.0;
+      const auto carAt = [x0](double t) {
+          return obstacles::box(x0 - 0.5 * t, 0.40, 0.0, 0.30, 0.20);
+        };
+      World w = oncomingWorld({obstacles::box(5.0, 0.0, 0.0, 0.2, 0.2), carAt(0.0)});
+      w.moving_index = 1;
+      w.moving = carAt;
+      const SimConfig cfg = withBorrow(simSpeed(seed, period), {});
+      const Pass p = drive(sc, cfg, w, 5.1);
+      const Pass sight = drive(sc, withSight(cfg), w, 5.1);
+      World costmap_only = w;
+      costmap_only.run_out = false;
+      const Pass off = drive(sc, cfg, costmap_only, 5.1);
+      const std::string pl = periodLabel(period, seed);
+      printOncomingRun("car seen, no oncoming traffic assumed " + pl, p);
+      printOncomingRun("car seen, sight 0.5 m/s " + pl, sight);
+      printOncomingRun("car seen, without the strips " + pl, off);
+      SCOPED_TRACE(pl);
+      EXPECT_GE(p.strips_set, 1);
+      EXPECT_TRUE(p.r.finished);
+      EXPECT_GE(p.min_moving_clearance, 0.05);
+      EXPECT_FALSE(touches(p));
+      EXPECT_FALSE(offRoad(p));
+      expectSafeCommands(p);
+      EXPECT_FALSE(sight.r.finished);
+      EXPECT_GE(sight.min_moving_clearance, 0.05);
+      EXPECT_LE(sight.max_corner, kCentreLineFace);
+      EXPECT_FALSE(touches(sight));
+    }
+  }
+}
+
+// The rover waits for the sight (0.5 m/s, nothing else there) and the box is taken away after 5 s
+// standing: on the forward half circle (the sight would end beyond the path's end: D18's wait in
+// the lane) it drives on in its lane to the goal, its body in its lane all along.
+TEST_F(LaneBorrowSimSpeed, SightWaitEndsWhenTheOwnLaneClears)
+{
+  {
+    const auto c = viewPassCases()[1];
+    for (const double period : kPeriods) {
+      Scenario sc = c.sc;
+      sc.t_max = 40.0;
+      camera::CameraParams cam;
+      cam.clear_by_rays = true;
+      World w = cameraWorld({c.box}, true, cam);
+      w.remove_on_wait = {c.box};
+      w.remove_after_wait_s = 5.0;
+      const Pass p = drive(sc, withSight(withBorrow(simSpeed(1, period), c.zones)), w, c.s_far);
+      const std::string pl = c.name + " " + periodLabel(period, 1);
+      printOncomingRun("sight 0.5 m/s, box taken away after 5 s at the wait point " + pl, p);
+      SCOPED_TRACE(pl);
+      EXPECT_FALSE(std::isnan(p.t_removed));
+      EXPECT_TRUE(p.r.finished);
+      EXPECT_EQ(p.borrow_starts, 0);
+      EXPECT_LE(p.max_corner, kCentreLineFace);
+      EXPECT_FALSE(offRoad(p));
+    }
+  }
+}
+
+// Measurement (by hand; a known limit, design D20): on the straight the sight ends on the path, so
+// the rover waits at D17's commit point, at the lane edge, turned; the box is taken away after 5 s
+// there. Measured 2026-12-13 (before the wait in the lane for a sight beyond the path's end, the
+// half circles too): a wait at the commit point does not reliably end when the own lane clears (on
+// the forward half circle 2 of 4 runs stood there for good: from the lane edge, turned and
+// standing, the re-plan found the own lane's ends infeasible and kept a move out), and the way back
+// in swings the body out first (a corner 0.200-0.235 m left of the lane centre). A rule that ended
+// the pass when the lane centre's own plan was free was built and taken out: with the box's
+// picture a few cells seen at an angle that plan straddled them and the rover passed without the
+// sight.
+TEST_F(LaneBorrowSimSpeed, DISABLED_SightWaitAtTheCommitPointWhenTheOwnLaneClears)
+{
+  const auto c = viewPassCases()[0];
+  for (const double period : kPeriods) {
+    Scenario sc = c.sc;
+    sc.t_max = 40.0;
+    camera::CameraParams cam;
+    cam.clear_by_rays = true;
+    World w = cameraWorld({c.box}, true, cam);
+    w.remove_on_wait = {c.box};
+    w.remove_after_view_wait_s = 5.0;
+    const Pass p = drive(sc, withSight(withBorrow(simSpeed(1, period), c.zones)), w, c.s_far);
+    printOncomingRun("sight 0.5 m/s, box taken away after 5 s at the lane edge " + c.name + " " +
+      periodLabel(period, 1), p);
+  }
+}
+
+// Review 2026-12-13: an obstacle longer than the checked length (a 3.0 m box, a parked car or a
+// row of boxes) on a 14 m straight, the costmap knowing all of it and everything counted as seen.
+// With the sight at 0.5 m/s the own lane's free point past the obstacle is not found within the
+// checked length, so the pass's reach is not known: no pass, the rover waits in its lane. With no
+// oncoming traffic assumed (0) the result is today's (printed; nothing touched, never off the road).
+TEST_F(LaneBorrowSimSpeed, LongObstacleWithTheSightWaits)
+{
+  for (const double period : kPeriods) {
+    Scenario sc = straight(14.0);
+    sc.t_max = 40.0;
+    World w;
+    w.boxes = {obstacles::box(6.5, 0.0, 0.0, 3.0, 0.2)};
+    w.view_all = true;
+    const SimConfig cfg = withBorrow(simSpeed(1, period), {});
+    const Pass sight = drive(sc, withSight(cfg), w, 8.0);
+    const Pass none = drive(sc, cfg, w, 8.0);
+    const std::string pl = periodLabel(period, 1);
+    printOncomingRun("3.0 m box, sight 0.5 m/s " + pl, sight);
+    printOncomingRun("3.0 m box, no oncoming traffic " + pl, none);
+    SCOPED_TRACE(pl);
+    EXPECT_FALSE(sight.r.finished);
+    EXPECT_EQ(sight.borrow_starts, 0);
+    EXPECT_GT(sight.sight_beyond, 0);
+    EXPECT_TRUE(std::isinf(sight.sight_to));
+    EXPECT_LE(sight.max_corner, kCentreLineFace);
+    EXPECT_FALSE(touches(sight));
+    EXPECT_FALSE(touches(none));
+    EXPECT_FALSE(offRoad(none));
+  }
+}
+
+// The scenario's case: a car (x 9.0 at the start) that is out of the camera's 2.5 m when the pass
+// starts. With no oncoming traffic assumed the rover passes and meets it (printed: why the sight
+// is needed); with the sight at 0.5 m/s the rover waits at the commit point, its body in its lane
+// while the car goes by at least 0.05 m away, and never passes. Nothing touched.
+TEST_F(LaneBorrowSimSpeed, OncomingCarUnseenAtThePassStartIsWaitedForWithTheSight)
+{
+  for (const double period : kPeriods) {
+    for (const unsigned seed : {1u, 2u}) {
+      Scenario sc = straight(14.0);
+      sc.t_max = 40.0;
+      const auto carAt = [](double t) {
+          return obstacles::box(9.0 - 0.5 * t, 0.40, 0.0, 0.30, 0.20);
+        };
+      World w = oncomingWorld({obstacles::box(5.0, 0.0, 0.0, 0.2, 0.2), carAt(0.0)});
+      w.moving_index = 1;
+      w.moving = carAt;
+      const SimConfig cfg = withBorrow(simSpeed(seed, period), {});
+      const Pass none = drive(sc, cfg, w, 5.1);
+      const Pass sight = drive(sc, withSight(cfg), w, 5.1);
+      const std::string pl = periodLabel(period, seed);
+      printOncomingRun("car unseen at the start, no oncoming traffic assumed " + pl, none);
+      printOncomingRun("car unseen at the start, sight 0.5 m/s " + pl, sight);
+      SCOPED_TRACE(pl);
+      EXPECT_FALSE(sight.r.finished);
+      EXPECT_EQ(sight.backs, 0);
+      EXPECT_LE(sight.max_corner, kCentreLineFace);
+      EXPECT_GE(sight.min_moving_clearance, 0.05);
+      EXPECT_FALSE(touches(sight));
+      EXPECT_FALSE(offRoad(sight));
+      expectSafeCommands(sight);
+    }
+  }
+}
+
+// A car that comes into view (2.6 m before the camera, towards the rover at 0.5 m/s) as the move
+// out starts, with no oncoming traffic assumed: the pass is given up with the body still in its
+// lane (D16 through the strip), nothing touched.
+TEST_F(LaneBorrowSimSpeed, OncomingCarAppearingDuringTheMoveOutGivesThePassUp)
+{
+  for (const double period : kPeriods) {
+    for (const unsigned seed : {1u, 2u}) {
+      Scenario sc = straight(14.0);
+      sc.t_max = 30.0;
+      auto t0 = std::make_shared<double>(kNaN);
+      auto x0 = std::make_shared<double>(kNaN);
+      const auto carAt = [t0, x0](double t) {
+          if (std::isnan(*t0)) {
+            return obstacles::box(40.0, 0.40, 0.0, 0.30, 0.20);   // out of the way until then
+          }
+          return obstacles::box(*x0 - 0.5 * (t - *t0), 0.40, 0.0, 0.30, 0.20);
+        };
+      World w = oncomingWorld({obstacles::box(5.0, 0.0, 0.0, 0.2, 0.2), carAt(0.0)});
+      w.moving_index = 1;
+      w.moving = carAt;
+      Pose2 last{0.0, 0.0, 0.0};
+      w.inspect = [&last](double, const Pose2 & q, const FrenetPursuit &,
+          const camera::CameraModel *) {last = q;};
+      w.on_result_extra = [t0, x0, &last](double t, const StepResult & r,
+          const camera::CameraModel *, const Pass &) {
+          if (r.borrow_started && std::isnan(*t0)) {
+            *t0 = t;
+            *x0 = last.x + 0.198 + 2.6 + 0.15;
+          }
+        };
+      const Pass p = drive(sc, withBorrow(simSpeed(seed, period), {}), w, 5.1);
+      const std::string pl = periodLabel(period, seed);
+      printOncomingRun("car appears at the move out " + pl, p);
+      // The same without the strips (the costmap alone), printed for comparison.
+      *t0 = kNaN;
+      World costmap_only = w;
+      costmap_only.run_out = false;
+      const Pass off = drive(sc, withBorrow(simSpeed(seed, period), {}), costmap_only, 5.1);
+      printOncomingRun("car appears at the move out, without the strips " + pl, off);
+      SCOPED_TRACE(pl);
+      EXPECT_GE(p.strips_set, 1);
+      EXPECT_GE(p.given_up, 1);
+      EXPECT_LE(p.max_corner, kCentreLineFace);
+      EXPECT_GE(p.min_moving_clearance, 0.05);
+      EXPECT_FALSE(touches(p));
+      EXPECT_FALSE(offRoad(p));
+    }
+  }
+}
+
 TEST_F(LaneBorrowSimSpeed, PassStartsFromTheWaitPoint)
 {
   waitRuns("sim", simSpeed, {1u, 2u, 3u}, WaitMode::kOncomingRemoved);

@@ -107,6 +107,7 @@ STACK_PARAMETERS = (
     'controller_server/FollowLane.obstacle_stop_margin_m',
     'controller_server/FollowLane.collision_check_length_m',
     'controller_server/FollowLane.lane_borrow',
+    'controller_server/FollowLane.borrow_oncoming_speed_mps',
     'controller_server/FollowLane.borrow_max_speed_mps',
     'controller_server/FollowLane.pass_clearance_m',
     'controller_server/FollowPath.vx_max',
@@ -173,6 +174,10 @@ def session_misfits(sc: Scenario, session: Dict[str, str], environ: Dict[str, st
     lb = session.get('LANE_BORROW', '')
     if sc.session.lane_borrow != 'any' and lb != sc.session.lane_borrow:
         out.append(f'lane borrow: the scenario needs {sc.session.lane_borrow}, the session runs {lb or "?"}')
+    # A session.env without ONCOMING_TRAFFIC was written before the option: oncoming traffic possible.
+    ot = session.get('ONCOMING_TRAFFIC', 'true')
+    if sc.session.oncoming_traffic != 'any' and ot != sc.session.oncoming_traffic:
+        out.append(f'oncoming traffic: the scenario assumes {sc.session.oncoming_traffic}, the session runs {ot}')
     for env_key, key, what in (('ROS_DOMAIN_ID', 'DOMAIN', 'ROS domain'),
                                ('GZ_PARTITION', 'GZ_PARTITION', 'Gazebo partition')):
         if environ.get(env_key, '') != session.get(key, ''):
@@ -189,10 +194,23 @@ def lane_borrow_misfit(sc: Scenario, params: Dict[str, Any]) -> Optional[str]:
         return None
     v = params.get('controller_server/FollowLane.lane_borrow')
     want = sc.session.lane_borrow == 'true'
-    if (v is True) == want:
-        return None
-    return (f'the lane controller does not do what the scenario needs: controller_server/FollowLane.lane_borrow '
-            f'is {"not read" if v is None else v}, the scenario needs lane_borrow {sc.session.lane_borrow}')
+    if (v is True) != want:
+        return (f'the lane controller does not do what the scenario needs: controller_server/FollowLane.lane_borrow '
+                f'is {"not read" if v is None else v}, the scenario needs lane_borrow {sc.session.lane_borrow}')
+    # No oncoming traffic stated: the sight for oncoming traffic must be off (0), and on otherwise.
+    # A controller without the parameter (built before D20) has no sight at all: it fits neither.
+    if want and sc.session.oncoming_traffic != 'any':
+        o = params.get('controller_server/FollowLane.borrow_oncoming_speed_mps')
+        if o is None:
+            return ('the lane controller does not do what the scenario assumes: controller_server/FollowLane.'
+                    'borrow_oncoming_speed_mps is not read (a controller without the sight for oncoming traffic), '
+                    f'the scenario assumes oncoming traffic {sc.session.oncoming_traffic}')
+        none = isinstance(o, (int, float)) and not isinstance(o, bool) and o == 0
+        if none != (sc.session.oncoming_traffic == 'false'):
+            return (f'the lane controller does not do what the scenario assumes: controller_server/FollowLane.'
+                    f'borrow_oncoming_speed_mps is {"not read" if o is None else o}, the scenario assumes '
+                    f'oncoming traffic {sc.session.oncoming_traffic}')
+    return None
 
 
 def _wrap(a: float) -> float:

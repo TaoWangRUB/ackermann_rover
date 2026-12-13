@@ -29,7 +29,9 @@
 #        [--rover-speed when the scenario's speed profile is rover; the
 #        simulator's profile, the start script's default, for sim and any]
 #        [--lane-borrow when the scenario's lane_borrow is true; the start
-#        script's default, no lane borrowing, for false and any],
+#        script's default, no lane borrowing, for false and any]
+#        [--no-oncoming-traffic when its oncoming_traffic is false (with lane
+#        borrowing); the default, oncoming traffic possible, for true and any],
 #        where P is the scenario's init place (the course's start place when
 #        the init names none);
 #      - one that does not fit the scenario's session: block: say what
@@ -123,7 +125,7 @@ session_pids() {
 # ── the scenario ───────────────────────────────────────────────────────
 SCENARIO_KEYS="SCENARIO_NAME SCENARIO_COURSE SCENARIO_INIT_PLACE SCENARIO_START_PLACE"
 SCENARIO_KEYS+=" SCENARIO_LANE_CONTROLLER SCENARIO_COURSE_MARKERS SCENARIO_SPEED_PROFILE"
-SCENARIO_KEYS+=" SCENARIO_LANE_BORROW"
+SCENARIO_KEYS+=" SCENARIO_LANE_BORROW SCENARIO_ONCOMING_TRAFFIC"
 # What the scenario needs from a session (the SCENARIO_* variables, from the
 # runner's --describe) and its name or file as the container sees it
 # (CT_TARGET).
@@ -156,7 +158,8 @@ describe_scenario() {
     fi
     log "scenario ${SCENARIO_NAME}: course ${SCENARIO_COURSE}, init place ${SCENARIO_INIT_PLACE:-none}," \
         "lane controller ${SCENARIO_LANE_CONTROLLER}, markers ${SCENARIO_COURSE_MARKERS}," \
-        "speed profile ${SCENARIO_SPEED_PROFILE:-any}, lane borrow ${SCENARIO_LANE_BORROW:-any}"
+        "speed profile ${SCENARIO_SPEED_PROFILE:-any}, lane borrow ${SCENARIO_LANE_BORROW:-any}," \
+        "oncoming traffic ${SCENARIO_ONCOMING_TRAFFIC:-any}"
 }
 
 # ── the session ────────────────────────────────────────────────────────
@@ -232,6 +235,13 @@ session_misfits() {
         echo "lane borrow: the scenario needs ${SCENARIO_LANE_BORROW}," \
              "the session runs ${SESS_LANE_BORROW:-?}"
     fi
+    # A session.env without ONCOMING_TRAFFIC (written before the option existed) ran with
+    # oncoming traffic possible (the plugin's default).
+    if [[ "${SCENARIO_ONCOMING_TRAFFIC:-any}" != "any" \
+            && "${SESS_ONCOMING_TRAFFIC:-true}" != "${SCENARIO_ONCOMING_TRAFFIC}" ]]; then
+        echo "oncoming traffic: the scenario assumes ${SCENARIO_ONCOMING_TRAFFIC}," \
+             "the session runs ${SESS_ONCOMING_TRAFFIC:-true}"
+    fi
 }
 START_FAILED=false
 start_session() {
@@ -263,6 +273,16 @@ start_session() {
         false|any) ;;
         *)
             log "cannot start a session for ${SCENARIO_NAME}: unknown lane borrow ${SCENARIO_LANE_BORROW}"
+            START_FAILED=true
+            return 1 ;;
+    esac
+    # Oncoming traffic: false = --no-oncoming-traffic (only with lane borrowing); true and any =
+    # the start script's default (oncoming traffic possible).
+    case "${SCENARIO_ONCOMING_TRAFFIC:-any}" in
+        false)     [[ "${SCENARIO_LANE_BORROW:-any}" != "true" ]] || args+=(--no-oncoming-traffic) ;;
+        true|any)  ;;
+        *)
+            log "cannot start a session for ${SCENARIO_NAME}: unknown oncoming traffic ${SCENARIO_ONCOMING_TRAFFIC}"
             START_FAILED=true
             return 1 ;;
     esac

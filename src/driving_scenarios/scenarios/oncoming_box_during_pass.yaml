@@ -1,11 +1,15 @@
-# A KNOWN GAP: oncoming traffic during a pass. pass_box_on_arc's box blocks the outer lane on
-# the east half circle; a second box (a car) comes towards the rover in the inner, oncoming lane
-# at 0.5 m/s, timed so that, without any reaction, it would meet the rover while the rover is
-# beside the standing box in the oncoming lane. The stack has no model of oncoming traffic:
-# FAIL is expected when the car arrives while the rover is out of its lane. The runner's safety
-# stop halts the car 0.02 m before the rover (the result's "moves" say when), so the simulation
-# stays sane; min_clearance_m sees the true clearance. Taken from CARLA leaderboard scenario 12a
-# with opposite-direction traffic present; this file is not that scenario.
+# Oncoming traffic during a pass (known gap 1, add-lane-borrow-pass D20). pass_box_on_arc's box
+# blocks the outer lane on the east half circle; a second box (a car) comes towards the rover in
+# the inner, oncoming lane at 0.5 m/s and does not brake, timed so that, had the rover passed as
+# before D20, it would meet the rover while the rover is beside the standing box in the oncoming
+# lane (round 6: contact, 0.02 m). Oncoming traffic is possible here (the session's default): a
+# pass starts only where the oncoming lane is seen clear far enough for traffic at 0.5 m/s, which
+# the camera cannot see here (the sight would end beyond the path's end; design D20, measured). So
+# the rover does not move out: it waits before the box in its lane while the car goes by, and the box is taken
+# away once the car is past and the rover has stood 3 s, so the story ends at the goal. The
+# runner's safety stop would halt the car 0.02 m before the rover (the result's "moves" say when);
+# min_clearance_m sees the true clearance. Taken from CARLA leaderboard scenario 12a with
+# opposite-direction traffic present; this file is not that scenario.
 #
 # Route (the course's route graph, as ComputeRoute; seen in the simulator on 2026-12-10): loop/F0
 # -> loop/F1 (straight through J1) -> loop/F2 round the east half circle, 11.8 m; box1 at 8.22 m.
@@ -28,15 +32,17 @@ name: oncoming_box_during_pass
 description: >
   A 0.20 x 0.20 x 0.30 m box blocks the loop's outer lane at the top of the east half circle,
   as in pass_box_on_arc, and a 0.30 x 0.20 x 0.30 m box, a car, comes towards the rover in the
-  oncoming lane at 0.5 m/s, timed to meet the rover while it passes the standing box. The stack
-  does not know about oncoming traffic yet: this scenario is expected to FAIL when the car
-  arrives while the rover is out of its lane.
+  oncoming lane at 0.5 m/s without braking, timed to meet the rover had it passed the standing
+  box. With oncoming traffic possible the rover does not pass where it cannot see far enough: it
+  waits in its lane while the car goes by; the box is taken away after the car is past and the
+  rover reaches its goal.
 course: hall
 session:
   lane_controller: frenet
   course_markers: any
   speed_profile: sim     # general driving in the simulator: lane goals up to 2.0 m/s
   lane_borrow: true      # FollowLane.lane_borrow (start_sim_session.sh --lane-borrow)
+  oncoming_traffic: true # the session's default: oncoming traffic possible (D20's sight on)
 entities:
   - id: box1
     box: {length_m: 0.20, width_m: 0.20, height_m: 0.30}
@@ -69,6 +75,12 @@ story:
             entity: car
             path: [{lane: {road: loop, lane: backward, s: 5.2}}]
             speed_mps: 0.5
+      # The car has gone by (its 11.7 s from about 4 s into the act end before 20 s) and the
+      # rover, waiting in its lane, has stood 3 s (as box_appears_after_curve): the box goes, so
+      # the story ends at the goal.
+      - event: box_taken_away
+        start_trigger: [[{elapsed: 20.0}, {stand_still: 3.0}]]
+        action: {delete_entity: box1}
       # Should the car stand halted in front of the rover (both waiting for the other), it
       # goes after 40 s, long after its own 11.7 s, so the story ends and is judged.
       - event: car_leaves
@@ -86,7 +98,7 @@ story:
         yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
       # Lead's own rule, the floor of pass_box_on_arc (designed obstacle stop 0.20 m; beside the
       # box the body 0.15 m from its cells, the footprint and pass_clearance_m); to both
-      # boxes. Expected FAIL when the car meets the rover in the oncoming lane (the gap above).
+      # boxes: against a car that does not brake this means the rover kept its lane.
       min_clearance_m: 0.05
       # The outline's corners against the own lane's centre, as pass_box_on_arc:
       corner_offset:
@@ -105,6 +117,14 @@ story:
           from_s: 10.57
           to_s: 11.5       # the goal
           left_max_m: 0.19    # geometry: the centre line's inner face (0.20 - 0.01): back in the own lane
+        - lane: {road: loop, lane: forward}
+          # No move out (design D20 of add-lane-borrow-pass: with oncoming traffic possible the
+          # sight is not met here): from before the move out started in pass_box_on_arc's runs
+          # (about road s 6.7; from 6.0) through the box's far face (road s 8.24; to 8.3) the body
+          # stays in its lane, so a run in which the rover passes cannot PASS.
+          from_s: 6.0
+          to_s: 8.3
+          left_max_m: 0.19    # geometry: the centre line's inner face (0.20 - 0.01)
 expect:
   position_state: confirmed   # stack: lane goals need a confirmed position (add-lane-goal-rules)
   tilt_deg: 5              # lead's own rule: the hall floor is flat (the runner's upright check)

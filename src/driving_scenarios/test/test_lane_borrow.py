@@ -270,6 +270,118 @@ def test_run_scenario_refuses_an_unknown_lane_borrow(tmp_path):
     assert 'START ' not in out
 
 
+# -- oncoming traffic (add-lane-borrow-pass D20) ---------------------------------------------------
+
+def test_oncoming_traffic_key(write_scenario):
+    assert load(write_scenario, BASE).session.oncoming_traffic == 'any'
+    for written, read in (('true', 'true'), ('false', 'false'), ('any', 'any')):
+        sc = load(write_scenario, BASE + f'session: {{lane_borrow: true, oncoming_traffic: {written}}}\n')
+        assert sc.session.oncoming_traffic == read
+    refused(write_scenario, BASE + 'session: {lane_borrow: true, oncoming_traffic: maybe}\n',
+            'session.oncoming_traffic')
+    # A setting of lane borrowing.
+    refused(write_scenario, BASE + 'session: {oncoming_traffic: false}\n', 'session.oncoming_traffic',
+            'lane_borrow true')
+    sc = load(write_scenario, BASE + 'session: {lane_borrow: true, oncoming_traffic: false}\n')
+    assert 'SCENARIO_ONCOMING_TRAFFIC=false' in cli.describe(sc)
+
+
+def oncoming_scenario(tmp_path, assumes):
+    d = {'format': 1, 'name': 'test_scenario', 'description': 'a test', 'course': 'hall',
+         'session': {'lane_controller': 'frenet', 'lane_borrow': 'true', 'oncoming_traffic': assumes},
+         'init': {'position': {'course': {'x': 0.0, 'y': 0.0, 'yaw_deg': 0.0}}},
+         'story': [{'act': 'pause', 'action': {'wait': 1.0}}]}
+    p = tmp_path / 'test_scenario.yaml'
+    p.write_text(yaml.safe_dump(d, sort_keys=False))
+    return load_scenario(str(p), course_dir=COURSE_DIR)
+
+
+@pytest.mark.parametrize('assumes, runs, fits', [
+    ('false', 'false', True),
+    ('false', 'true', False),
+    ('false', None, False),   # a session.env from before the option ran with oncoming traffic possible
+    ('true', None, True),
+    ('true', 'false', False),
+    ('any', 'false', True),
+])
+def test_session_misfits_oncoming_traffic(tmp_path, assumes, runs, fits):
+    sc = oncoming_scenario(tmp_path, assumes)
+    session = dict(SESSION, LANE_BORROW='true')
+    session.pop('ONCOMING_TRAFFIC', None)
+    if runs is not None:
+        session['ONCOMING_TRAFFIC'] = runs
+    out = session_misfits(sc, session, ENVIRON)
+    assert out == ([] if fits else [f'oncoming traffic: the scenario assumes {assumes}, '
+                                    f'the session runs {runs or "true"}'])
+
+
+@pytest.mark.parametrize('assumes, speed, fits', [
+    ('false', 0.0, True),
+    ('false', 0.5, False),
+    ('false', None, False),
+    ('true', 0.5, True),
+    ('true', None, False),    # not read: a controller without the sight fits neither assumption
+    ('true', 0.0, False),
+    ('any', 0.0, True),
+])
+def test_stack_oncoming_speed_parameter(tmp_path, assumes, speed, fits):
+    sc = oncoming_scenario(tmp_path, assumes)
+    params = {'controller_server/FollowLane.lane_borrow': True}
+    if speed is not None:
+        params['controller_server/FollowLane.borrow_oncoming_speed_mps'] = speed
+    out = lane_borrow_misfit(sc, params)
+    if fits:
+        assert out is None
+    else:
+        assert 'borrow_oncoming_speed_mps is' in out and f'oncoming traffic {assumes}' in out
+        if speed is None:
+            assert 'is not read' in out
+
+
+def test_start_option_no_oncoming_traffic():
+    block = between(start_text(), 'COURSE="hall"\n', 'NAME="sim_session_${DOMAIN}"', include_last=False)
+
+    def opts(*args):
+        script = ('set -euo pipefail\nset -- ' + ' '.join(args) + '\n' + block +
+                  'echo "ONCOMING_TRAFFIC=${ONCOMING_TRAFFIC}"\n')
+        return subprocess.run(['bash', '-c', script], capture_output=True, text=True)
+    r = opts('--lane-borrow')
+    assert r.returncode == 0 and 'ONCOMING_TRAFFIC=true' in r.stdout, r.stderr
+    r = opts('--lane-borrow', '--no-oncoming-traffic')
+    assert r.returncode == 0 and 'ONCOMING_TRAFFIC=false' in r.stdout, r.stderr
+    r = opts('--no-oncoming-traffic')
+    assert r.returncode == 2 and 'give --lane-borrow too' in r.stderr
+    launch = between(start_text(), 'SIM_CMD="ros2 launch robot_bringup',
+                     "SIM_CMD+=\" 'gazebo_args:=${GAZEBO_ARGS}'\"")
+    for ot in ('true', 'false'):
+        script = (f'LANE_BORROW=true ONCOMING_TRAFFIC={ot} LANE_CONTROLLER=frenet SPEED_PROFILE=sim '
+                  'COURSE_ARGS="course:=hall" CT_DIR=/tmp/x GAZEBO_ARGS="-s" ODOM_DRIFT= NAV2_SPEED_FILE=f\n'
+                  + launch + '\necho "$SIM_CMD"\n')
+        cmd = subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True).stdout
+        assert (' oncoming_traffic:=false' in cmd) == (ot == 'false')
+        assert 'oncoming_traffic:=true' not in cmd
+
+
+@pytest.mark.parametrize('lane_borrow, assumes, flag', [
+    ('true', 'false', True), ('true', 'true', False), ('true', 'any', False), ('false', 'any', False)])
+def test_run_scenario_starts_a_session_without_oncoming_traffic(tmp_path, lane_borrow, assumes, flag):
+    out = run_session_block(tmp_path, 'start_session\necho "FAILED=${START_FAILED}"\n',
+                            **dict(SCENARIO_ENV, SCENARIO_LANE_BORROW=lane_borrow,
+                                   SCENARIO_ONCOMING_TRAFFIC=assumes))
+    start = next(line for line in out.splitlines() if line.startswith('START '))
+    assert ('--no-oncoming-traffic' in start.split()) == flag
+    assert 'FAILED=false' in out
+
+
+def test_run_scenario_oncoming_traffic_misfit(tmp_path):
+    env = dict(SCENARIO_ENV, SCENARIO_LANE_BORROW='true', SESS_LANE_BORROW='true',
+               SCENARIO_ONCOMING_TRAFFIC='false')
+    out = run_session_block(tmp_path, 'session_misfits\n', **env)
+    assert out.strip() == 'oncoming traffic: the scenario assumes false, the session runs true'
+    out = run_session_block(tmp_path, 'session_misfits\n', **dict(env, SESS_ONCOMING_TRAFFIC='false'))
+    assert out.strip() == ''
+
+
 # -- corner_offset: parsing -------------------------------------------------------------------
 
 STRETCH = '{lane: {road: loop, lane: forward}, from_s: 0.5, to_s: 4.5, left_max_m: 0.19, right_max_m: 0.19}'

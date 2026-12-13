@@ -21,8 +21,10 @@ the session is ready). With no session it starts one that fits the scenario (`--
 unless the scenario asks for markers, the rover placed and the course start at the scenario's init
 place, the lane controller the scenario's `session:` block asks for, `--rover-speed` when its
 speed profile is `rover` (`sim` and `any` get the start script's default, the simulator's
-profile), and `--lane-borrow` when its `lane_borrow` is `true` (`false` and `any` get the
-default: the lane controller keeps to its lane)). A session that does not
+profile), `--lane-borrow` when its `lane_borrow` is `true` (`false` and `any` get the
+default: the lane controller keeps to its lane), and `--no-oncoming-traffic` when its
+`oncoming_traffic` is `false` (`true` and `any` get the default: oncoming traffic possible)). A
+session that does not
 fit, or one that is not ready (its start has not finished or failed, or its simulation has ended),
 is not changed: the script says what is wrong and stops; `--fresh` restarts it. A ready session
 that fits is used as it is. The session's PX4 drive mode (`start_sim_session.sh --drive-mode`,
@@ -143,6 +145,11 @@ session:                        # what the running session must have been starte
   lane_borrow: any              # any | true | false, default any: true = the frenet lane
                                 # controller may pass a blocked lane through the oncoming lane
                                 # (start_sim_session.sh --lane-borrow); not with mppi
+  oncoming_traffic: any         # any | true | false, default any; only with lane_borrow true:
+                                # false = the scenario assumes a course without oncoming
+                                # traffic (start_sim_session.sh --no-oncoming-traffic, FollowLane
+                                # borrow_oncoming_speed_mps 0); true = oncoming traffic possible
+                                # (the default: a pass needs the oncoming lane seen far enough)
 entities:                       # optional: boxes on the course
   - id: box1
     box: {length_m: 0.20, width_m: 0.20, height_m: 0.30}
@@ -334,6 +341,18 @@ parameters. They judge the pass with `corner_offset` against the own lane, not w
 and ended a borrow is in its own log (`sim.log` of the session: "lane blocked, passing through the
 oncoming lane", "back in the own lane"); the runner does not count those lines.
 
+Oncoming traffic (add-lane-borrow-pass D20): by default a session assumes oncoming traffic is
+possible, and FollowLane starts a pass only where the oncoming lane has been seen clear far enough
+that a car at 0.5 m/s, not seen yet, could not reach the rover before it is back in its lane. On
+the hall course no pass meets that (the camera sees 2.4-3.1 m of the oncoming lane, a pass needs
+4.9-5.2 m): the rover waits in its lane. The scenarios that pass a box (`pass_box_on_arc`,
+`pass_box_on_straight`, `pass_box_on_right_curve`, `pass_box_at_lane_edge`,
+`both_lanes_blocked_then_clear`, `box_appears_on_curve`) therefore state `oncoming_traffic:
+false`: they assume a course without oncoming traffic, and their session runs with
+`--no-oncoming-traffic`. `oncoming_box_during_pass` states `true`. The runner checks the session
+(`ONCOMING_TRAFFIC` in `session.env`; one written before the option counts as `true`) and the
+running controller's `borrow_oncoming_speed_mps` (0 for `false`), and records the parameter.
+
 ## Scenarios with other road users, low objects and parking
 
 Thirteen scenario files (twelve cases), all at the simulator's speed profile (`speed_profile:
@@ -345,15 +364,15 @@ has its geometry and designed numbers.
 
 | file | init | route (route graph, as ComputeRoute) | what happens | taken from | lane_borrow |
 |---|---|---|---|---|---|
-| `pass_box_on_straight` | start | J1 left, cross road, J2 left, top straight | pass a box on the top straight past J2 | CARLA 12a (obstacle in lane, through the opposite-direction lane; here without traffic) | true |
-| `pass_box_on_right_curve` | start | J1 left, cross road, J2 right, inner lane | pass a box in the right curve of the east half circle | CARLA 12a (as above, on a curve) | true |
-| `pass_box_at_lane_edge` | start | outer lane round the east half circle | pass a box half over the edge line, moving out only as far as needed | CARLA 14a (hazard at the lane edge; CARLA's moves, this one stands) | true |
+| `pass_box_on_straight` | start | J1 left, cross road, J2 left, top straight | pass a box on the top straight past J2 | CARLA 12a (obstacle in lane, through the opposite-direction lane; here without traffic) | true (no oncoming traffic) |
+| `pass_box_on_right_curve` | start | J1 left, cross road, J2 right, inner lane | pass a box in the right curve of the east half circle | CARLA 12a (as above, on a curve) | true (no oncoming traffic) |
+| `pass_box_at_lane_edge` | start | outer lane round the east half circle | pass a box half over the edge line, moving out only as far as needed | CARLA 14a (hazard at the lane edge; CARLA's moves, this one stands) | true (no oncoming traffic) |
 | `box_appears_after_curve` | check_one_b | outer lane | a box appears 1.8 m ahead just after the east half circle, inside J2; stop | CARLA 17 (obstacle avoidance without prior action) | any |
-| `box_appears_on_curve` | start | outer lane round the east half circle | a box appears 1.8 m ahead at the top of the curve, borrowing allowed; pass or stop | CARLA 17 (obstacle avoidance without prior action) | true |
+| `box_appears_on_curve` | start | outer lane round the east half circle | a box appears 1.8 m ahead at the top of the curve, borrowing allowed; pass or stop | CARLA 17 (obstacle avoidance without prior action) | true (no oncoming traffic) |
 | `low_object_in_lane` | start | outer lane | a light box 0.08 m high in the lane, below the depth scan (the simulator profile's low-object layer sees it); stop | the idea of ISO 3691-4's test piece lying on the floor (sizes not checked) | any |
 | `follow_slow_box` | check_one_b | outer lane, shared with the car | follow a box at 0.5 m/s that parks in bay P1 | Euro NCAP CCRm | false |
 | `box_ahead_brakes` | check_one_b | outer lane, shared with the car | a box ahead at 1.5 m/s brakes at 3.0 m/s^2 while the rover closes at 2.0 m/s | Euro NCAP CCRb, CARLA 16 (leading vehicle brakes) | false |
-| `oncoming_box_during_pass` | start | outer lane round the east half circle | `pass_box_on_arc` with a box coming in the oncoming lane | CARLA 12a with opposite-direction traffic | true |
+| `oncoming_box_during_pass` | start | outer lane round the east half circle | `pass_box_on_arc`'s box and a car coming in the oncoming lane at 0.5 m/s without braking; with oncoming traffic possible the rover waits in its lane while the car goes by, the box is taken away after it | CARLA 12a with opposite-direction traffic | true (oncoming traffic true) |
 | `crossing_box_nearside` | check_one_b | outer lane | a walker crosses from the bays' side | Euro NCAP CPNA | false |
 | `crossing_box_behind_parked` | check_one_b | outer lane | a walker steps out from behind a van in bay P1 | Euro NCAP CPNCO, CARLA 18 (pedestrian behind a parked vehicle) | false |
 | `park_nose_in`, `park_parallel` | start | J1 left, cross road, J2 left, top straight | a goal in bay A2 (nose in) and in bay P1 (parallel) | ISO 23374-1 (automated valet parking; not checked in detail) | any |

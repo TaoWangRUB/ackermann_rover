@@ -12,6 +12,7 @@
 #   ./scripts/start_sim_session.sh --rover-speed         # the real rover's speeds
 #   ./scripts/start_sim_session.sh --drive-mode manual   # RoverManual, the rover's open-loop mode
 #   ./scripts/start_sim_session.sh --lane-borrow         # pass a blocked lane through the oncoming one
+#   ./scripts/start_sim_session.sh --lane-borrow --no-oncoming-traffic   # the course has no oncoming traffic
 #   ./scripts/start_sim_session.sh --domain 79           # another ROS domain
 #   ./scripts/stop_sim_session.sh [--domain N]           # stops it again
 #
@@ -54,6 +55,13 @@
 #                       lane_borrow:=true; not in junction zones, not on a
 #                       path's last metre). Default off: it stops before the
 #                       box. Needs a course and --lane-controller frenet.
+#   --no-oncoming-traffic  with --lane-borrow: the operator states that the
+#                       course has no oncoming traffic (robot_bringup
+#                       oncoming_traffic:=false, FollowLane
+#                       borrow_oncoming_speed_mps 0). Default: oncoming traffic
+#                       possible, a pass starts only where the oncoming lane is
+#                       seen clear far enough for traffic at 0.5 m/s, which
+#                       the hall course never allows (the rover waits instead).
 #   --bay-parking      a goal in a bay of the course's lane map is parked in
 #                       that bay: the lanes to the bay's hand-over pose, then a
 #                       small geometric path into it with Regulated Pure Pursuit
@@ -116,7 +124,7 @@
 # The ROS waits of a stage run as one call of scripts/lib/session_wait.py in
 # the container: one ROS node for all of them, not a ros2 command line call
 # per check. Once ready, the start writes the options it was started with
-# (SPEED_PROFILE=sim or rover, LANE_BORROW and BAY_PARKING=true or false and DRIVE_MODE=speed_rate
+# (SPEED_PROFILE=sim or rover, LANE_BORROW, ONCOMING_TRAFFIC and BAY_PARKING=true or false and DRIVE_MODE=speed_rate
 # or manual among them) to
 # ${XDG_RUNTIME_DIR:-/tmp}/sim_session_<domain>/session.env on the host and
 # /tmp/sim_session_<domain>/session.env in the container (run_scenario.sh and
@@ -186,6 +194,9 @@ SPEED_PROFILE="sim"
 # Lane borrowing of the frenet lane controller (--lane-borrow): "false" (default) or "true".
 # Written to session.env so that a scenario can say whether it needs it.
 LANE_BORROW="false"
+# Oncoming traffic with lane borrowing (--no-oncoming-traffic: "false"): "true" (default) or
+# "false". Written to session.env so that a scenario can say which it assumes.
+ONCOMING_TRAFFIC="true"
 # Bay parking (--bay-parking): "false" (default) or "true". Written to session.env.
 BAY_PARKING="false"
 # PX4 drive mode (--drive-mode, see Drive mode in the header): "speed_rate" (default) or "manual".
@@ -230,6 +241,7 @@ while [[ $# -gt 0 ]]; do
         --gui)       GUI="true"; shift ;;
         --rover-speed) SPEED_PROFILE="rover"; shift ;;
         --lane-borrow) LANE_BORROW="true"; shift ;;
+        --no-oncoming-traffic) ONCOMING_TRAFFIC="false"; shift ;;
         --bay-parking) BAY_PARKING="true"; shift ;;
         --drive-mode)   need_value "$@"; DRIVE_MODE="$2"; shift 2 ;;
         --drive-mode=*) DRIVE_MODE="${1#--drive-mode=}"; shift ;;
@@ -265,6 +277,8 @@ if [[ "${LANE_BORROW}" == "true" ]]; then
     [[ "${LANE_CONTROLLER}" == "frenet" ]] \
         || { echo "ERROR: --lane-borrow is a mode of the frenet lane controller; not with --lane-controller ${LANE_CONTROLLER}" >&2; exit 2; }
 fi
+[[ "${ONCOMING_TRAFFIC}" == "true" || "${LANE_BORROW}" == "true" ]] \
+    || { echo "ERROR: --no-oncoming-traffic is a setting of lane borrowing; give --lane-borrow too" >&2; exit 2; }
 if [[ "${BAY_PARKING}" == "true" ]]; then
     [[ "${COURSE}" != "none" && -n "${COURSE}" ]] \
         || { echo "ERROR: --bay-parking needs a course with lanes; not with --course none" >&2; exit 2; }
@@ -665,6 +679,11 @@ elif [[ "${LANE_CONTROLLER}" == "frenet" ]]; then
     echo "  Lane goals:    frenet controller (FollowLane); free space MPPI"
     if [[ "${LANE_BORROW}" == "true" ]]; then
         echo "  Lane borrow:   on (--lane-borrow): passes a blocked lane through the oncoming lane where allowed"
+        if [[ "${ONCOMING_TRAFFIC}" == "false" ]]; then
+            echo "  Oncoming:      none (--no-oncoming-traffic): a pass needs no sight for traffic not seen yet"
+        else
+            echo "  Oncoming:      possible: a pass needs the oncoming lane seen clear far enough for 0.5 m/s"
+        fi
     else
         echo "  Lane borrow:   off: stops before a box in its lane"
     fi
@@ -735,6 +754,7 @@ SIM_CMD+=" nav2:=true nav2_controller:=mppi reversible_drive:=true rviz:=false"
 SIM_CMD+=" ${COURSE_ARGS}"
 SIM_CMD+=" lane_controller:=${LANE_CONTROLLER} drive_mode:=${DRIVE_MODE}"
 [[ "${LANE_BORROW}" != "true" ]] || SIM_CMD+=" lane_borrow:=true"
+[[ "${ONCOMING_TRAFFIC}" != "false" ]] || SIM_CMD+=" oncoming_traffic:=false"
 [[ "${BAY_PARKING}" != "true" ]] || SIM_CMD+=" bay_parking:=true"
 [[ "${SPEED_PROFILE}" != "sim" ]] || SIM_CMD+=" nav2_speed_params:=${NAV2_SPEED_FILE}"
 [[ -z "${ODOM_DRIFT}" ]] || SIM_CMD+=" sim_odom_drift:=${ODOM_DRIFT}"
@@ -928,6 +948,7 @@ SESSION_ENV_TEXT="$(
         "LANE_CONTROLLER=${LANE_CONTROLLER}" \
         "SPEED_PROFILE=${SPEED_PROFILE}" \
         "LANE_BORROW=${LANE_BORROW}" \
+        "ONCOMING_TRAFFIC=${ONCOMING_TRAFFIC}" \
         "BAY_PARKING=${BAY_PARKING}" \
         "DRIVE_MODE=${DRIVE_MODE}" \
         "LANE_MARKINGS=${LANE_MARKINGS}" \

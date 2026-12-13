@@ -31,6 +31,10 @@ SPEED_PROFILES = ('any', 'rover', 'sim')
 # true: FollowLane may pass a blocked lane through the oncoming lane (start_sim_session.sh
 # --lane-borrow); false: it keeps to its lane (the default of every session)
 LANE_BORROW = ('any', 'true', 'false')
+# With lane borrowing: false states that the course has no oncoming traffic (start_sim_session.sh
+# --no-oncoming-traffic, FollowLane borrow_oncoming_speed_mps 0); true: oncoming traffic possible
+# (the default of every session: a pass needs the oncoming lane seen clear far enough)
+ONCOMING_TRAFFIC = ('any', 'true', 'false')
 
 ACTIONS = ('acquire_position', 'wait', 'cancel_goal', 'set_position', 'add_entity', 'delete_entity', 'move_entity')
 # An act's action is what the rover does (move_entity moves a box, so it is an event's).
@@ -241,6 +245,7 @@ class SessionNeeds:
     course_markers: str = 'any'
     speed_profile: str = 'any'
     lane_borrow: str = 'any'
+    oncoming_traffic: str = 'any'
 
 
 @dataclass(frozen=True)
@@ -445,7 +450,8 @@ def load_scenario(path: str, course_dir: Optional[str] = None) -> Scenario:
     session = SessionNeeds()
     if 'session' in data:
         s = _mapping(ctx, 'session', data['session'],
-                     ('lane_controller', 'course_markers', 'speed_profile', 'lane_borrow'))
+                     ('lane_controller', 'course_markers', 'speed_profile', 'lane_borrow',
+                      'oncoming_traffic'))
         if 'lane_controller' in s:
             session.lane_controller = _text(ctx, 'session.lane_controller', s['lane_controller'],
                                             LANE_CONTROLLERS)
@@ -464,6 +470,13 @@ def load_scenario(path: str, course_dir: Optional[str] = None) -> Scenario:
             if session.lane_borrow == 'true' and session.lane_controller == 'mppi':
                 ctx.fail('session.lane_borrow', 'lane borrowing is a mode of the frenet lane controller '
                                                 '(lane_controller frenet or any)')
+        if 'oncoming_traffic' in s:
+            v = s['oncoming_traffic']
+            v = {True: 'true', False: 'false'}.get(v, v) if isinstance(v, bool) else v
+            session.oncoming_traffic = _text(ctx, 'session.oncoming_traffic', v, ONCOMING_TRAFFIC)
+            if session.oncoming_traffic != 'any' and session.lane_borrow != 'true':
+                ctx.fail('session.oncoming_traffic', 'oncoming traffic is a setting of lane borrowing '
+                                                     '(lane_borrow true)')
 
     resolver = _Resolver(ctx, course, layout)
     entities = _entities(ctx, data.get('entities', []), resolver)

@@ -193,15 +193,30 @@ controller_server:
                                     # wait of up to the limit must be able to end in a pass whose
                                     # move out beside the obstacle was seen on the approach;
                                     # shorter, the pass stops at the lane edge for good (design
-                                    # D19, Findings 21). 150 s = the wait limit 120 s + 30 s. The
-                                    # stack has no model of oncoming traffic yet; when it gets one
-                                    # this memory is revisited with it
+                                    # D19, Findings 21). 150 s = the wait limit 120 s + 30 s.
+                                    # Oncoming traffic is not covered by this memory: the sight
+                                    # below counts only what was seen within the last 0.5 s
       borrow_view_beyond_contact_m: 0.29  # the stretch that must have been seen ends this far
                                     # beyond the own lane's first contact (the costmap footprint's
                                     # front, 0.237 m + footprint_padding 0.05 m: base_link abreast
                                     # of the obstacle's near face)
       borrow_view_stop_margin_m: 0.0  # the commit point lies this far before the last station
                                     # with the stopped body inside the own lane
+      borrow_oncoming_speed_mps: 0.5  # sight for oncoming traffic (D20), with the view rule: the
+                                    # stretch that must have been seen goes on to where the body
+                                    # is back in its own lane (where the own lane is free again
+                                    # past the obstacle + the move out's length for the way back)
+                                    # + this speed x the pass time from where the body leaves the
+                                    # own lane to there (borrow_max_speed_mps); that part counts
+                                    # only where seen within the last 0.5 s; not met: the rover
+                                    # waits at the commit point, and where it would reach beyond
+                                    # the path's end it does not move out (D18's wait). An
+                                    # assumed speed of traffic not seen yet, reasonable, not
+                                    # derived (0.5 m/s: 18 km/h at the hall's 1:9 scale). With an
+                                    # 80 deg camera seeing 2.5 m no pass on the hall course meets
+                                    # it (measured: the oncoming lane is seen 2.4-3.1 m ahead, it
+                                    # needs 4.9-5.2 m). 0: the operator states there is no
+                                    # oncoming traffic (start_sim_session.sh --no-oncoming-traffic)
       borrow_wait_gap_m: 0.85       # with the own lane blocked where borrowing is allowed and
                                     # no pass possible now (both lanes blocked), the rover stops
                                     # this far before the blockage instead of

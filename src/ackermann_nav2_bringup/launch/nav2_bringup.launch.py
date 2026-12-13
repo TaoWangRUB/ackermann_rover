@@ -190,6 +190,16 @@ ARGUMENTS = [
         ),
     ),
     DeclareLaunchArgument(
+        'oncoming_traffic',
+        default_value='true',
+        choices=['true', 'false'],
+        description=(
+            'With lane_borrow: false states that the course has no oncoming traffic (FollowLane '
+            'borrow_oncoming_speed_mps 0: a pass needs no sight for traffic not seen yet); true '
+            '(default): the plugin default, 0.5 m/s'
+        ),
+    ),
+    DeclareLaunchArgument(
         'bay_parking',
         default_value='false',
         choices=['true', 'false'],
@@ -796,6 +806,13 @@ def launch_setup(context, *args, **kwargs):
             borrow_params, borrow_note = follow_lane_borrow_params(route_graph)
             controller_params.append({'FollowLane.lane_borrow': True, **borrow_params})
             follow_lane_info.append(LogInfo(msg=borrow_note))
+            # No oncoming traffic on this course (the operator's statement, design D20 of
+            # add-lane-borrow-pass): no file sets the parameter, so the dictionary carries it.
+            if LaunchConfiguration('oncoming_traffic').perform(context) == 'false':
+                controller_params.append({'FollowLane.borrow_oncoming_speed_mps': 0.0})
+                follow_lane_info.append(LogInfo(
+                    msg='FollowLane: oncoming_traffic:=false, a pass needs no sight for oncoming '
+                    'traffic (borrow_oncoming_speed_mps 0)'))
         else:
             follow_lane_info.append(LogInfo(
                 msg='FollowLane: lane_borrow:=false, it keeps to its lane and stops before a box '

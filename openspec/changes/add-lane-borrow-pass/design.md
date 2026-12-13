@@ -85,8 +85,8 @@ refuse in junction zones and near the goal; stop as before when both lanes
 are blocked; no change at all with borrowing off; with 143 candidates the
 longest control cycle fits its budget (100 ms of wall time).
 
-Non-goals: oncoming or moving traffic, reversing, two-lane roads, the real
-rover. (A rectangle footprint for the costmaps and the collision monitor was
+Non-goals: moving traffic beyond D20 (sight for oncoming traffic and a strip
+before a car seen closing), reversing, two-lane roads, the real rover. (A rectangle footprint for the costmaps and the collision monitor was
 a non-goal until 2026-12-11; the simulator's three cases of Findings 18 made
 it part of this change: D6 as built.)
 
@@ -983,6 +983,145 @@ Chosen: **a progress checker of our own and no change to the lane trees.**
 
 Where it holds: the rover runs the same files and plugins as the simulator; the wait's time is the
 node clock (sim time in the simulator, wall time on the rover).
+
+### D20. Oncoming traffic: sight before a pass, and a car seen closing blocks the oncoming lane (lead's decisions, 2026-12-13; known gap 1)
+
+The user's words: "make the judgement based on reality and not over engineering and do not
+compromise safety". Round 6's `oncoming_box_during_pass`: the rover passed on the east half
+circle and a car at 0.5 m/s, out of the camera's 2.5 m when the pass started, met it (0.020 m,
+`artifacts/ai/known-gaps/design.md` section 1). Roads forbid overtaking without sight; the lead's
+decisions (`artifacts/ai/known-gaps/decisions.tsv`, rows `decide` and the one after the
+measurement):
+
+1. **Sight for traffic not seen yet** (`LaneBorrowParams::oncoming_speed_mps`, plugin
+   `borrow_oncoming_speed_mps`, default 0.5 m/s). With the view check, D17's stretch is lengthened:
+   at the borrow start `FrenetPursuit::setSight` estimates where the body is back in its lane,
+   s_back = where the own lane is free again past the obstacle (the footprint on the lane centre,
+   every check step from the own lane's first contact, up to `collision_check_length_m` beyond it)
+   + the move out's own length `Trajectory::S` for the way back (the body is in its lane before
+   the way back ends: the long side); s_out = where the body leaves the own lane
+   (`ownLaneEnd`); T = (s_back - s_out) / the pass speed; the stretch now ends at s_back + v T
+   (`StepResult::sight_to_s`, `sight_back_s`). Why that end: an unseen car with its front at c0,
+   closing at v, meets the rover's front (base_link + 0.287 m) at the latest when the body is back
+   at s_back after T, so c0 must be at least s_back + 0.287 + v T; the footprint at the last pose
+   covers the 0.287 m. (The first idea, D17's stretch lengthened by v T, misses the stretch from
+   the obstacle's face to back-in-lane, 1.27 m on the top straight: the car would meet the rover on
+   its way back, as in round 6.) The part beyond D17's stretch is checked as D17's (every cell
+   under the footprint's area at each 0.05 m pose of the held move out, held at its end offset
+   beyond its end), but counts only where seen within `oncoming_view_recent_s` 0.5 s (about 15
+   scans; a sight of seconds ago says nothing about traffic: the plugin's second view check
+   `viewCheck(t, 0.5)`, the core's argument `in_view_recent`), and a stretch beyond the path's
+   end counts as not seen (the lane there is not known to the controller). Not met: D17's commit
+   point and wait, unchanged (D18, D19 as before), with one exception: a sight that would have to
+   reach beyond the path's end can never be met, so that pass does not start at all
+   (`StepResult::sight_not_seen`; also when the own lane is not free again within the checked
+   length past the first contact, an obstacle longer than that: its reach is not known, the sight
+   counts as +infinity (review 2026-12-13; `LongObstacleWithTheSightWaits`: a 3.0 m box, 4 of 4 wait
+   at 0.5 m/s, 4 of 4 pass at 0); before, the checked length's end was taken as the free point and
+   the sight underestimated); the confirming plan's pass is dropped, the own lane's stop stays
+   the plan and D18 waits in the lane, straight; kept while the block lasts, because the estimate
+   shrinks as the rover slows and a shorter move out alone must not start a pass). On the hall
+   course this is the common case (paths end 1.6-3.6 m after the box). 0 = the operator states there is no oncoming
+   traffic (`start_sim_session.sh --no-oncoming-traffic`, `robot_bringup`/`nav2_bringup`
+   `oncoming_traffic:=false`, scenario `session.oncoming_traffic: false`): nothing is added. What 0 does not switch off, on purpose: the two
+   commit-point fixes of item 3 ((a) a stop on a blocked held move out stays a commit-point stop
+   while the view is pending; (b) a pass given up on the way to or at the commit point stops there)
+   act whatever the speed, and so do the strips of item 2. Both fixes only stop the rover earlier or
+   keep it where it stands, in its lane, when a held move out turns out blocked at the lane edge;
+   every existing test, the D16/D17 gates included, passes unchanged with 0 (not compared number
+   by number); intended to be "D17 as before" for every case without a blocked move out at the
+   commit point.
+   `borrow_view_max_range_m` stays 2.5 m (measured below: a longer ray does not change the outcome
+   on this course).
+2. **A car seen closing blocks the oncoming lane before it** (design A; `run_out_watch.{hpp,cpp}`,
+   on with lane borrowing whatever the sight's setting, needs the run-out watch: the simulator's
+   profile). Each place of a track also keeps the group's hit with the smallest station (its
+   front towards the rover). A track whose place lies on the oncoming lane's side and whose front
+   closes along the lane (minus the least-squares slope of the front's station at least
+   `run_out_min_speed_mps`, the drop at least 0.02 m over the span, the watch's own counts) gets a
+   strip: the oncoming lane from base_link's station to the front, from the place's distance from
+   the lane centre (the car's inner side, about 0.30 m for a car in the middle of the oncoming
+   lane) out to the road's edge (1.5 lane widths + a line). It joins the collision and band tests
+   through `RunOutWatch::touches` (polygon against polygon, after a bounding-box test) and is held
+   `run_out_hold_s` after its track last qualified. Then the existing rules act: no valid move out
+   while the strip blocks it -> no confirmation, D18's wait; a strip on the held move out with the
+   body still in its lane -> D16 gives the pass up; body already out -> D13 (b) (stop on the held
+   trajectory: the physical limit the sight is there to avoid). The own lane is not touched: the
+   strip starts at the car's inner side, the body in its lane reaches 0.19 m.
+3. **Fixes the new cases showed** (closed loop, 2026-12-13, a car seen closing while the rover
+   stands at the commit point): (a) D13 (b)'s stop on a blocked held move out kept the commit
+   point only once: `view_stop` was cleared, so the next re-plan stopped before the car instead
+   and the rover drove past the commit point (body corner 0.200-0.204 m); now the stop stays a
+   commit point stop while the view is pending. (b) A pass given up on the way to or at the commit
+   point (D16) now stops no further than that commit point: from there the own lane's plan first
+   bends out further (driving on to the wait point put a corner at 0.193 m). With no car neither
+   case arises (the D17 and D16 gates unchanged). (c) Why the beyond-the-path rule of item 1: a
+   wait at the commit point does not reliably end when the own lane clears (the simulator's
+   `oncoming_box_during_pass` runs 1 and 2 stood there 100 s after the box had gone, until D19's
+   limit ended the goal; closed loop `DISABLED_SightWaitAtTheCommitPointWhenTheOwnLaneClears`: on
+   the forward half circle 2 of 4 stood there for good, the re-plan from the lane edge, turned and
+   standing, found the own lane's ends infeasible and kept a move out; the others drove on with the
+   way back swinging the body out first, a corner 0.200-0.235 m left of the lane centre). A rule
+   that ended such a pass once the lane centre's own plan was free was built and taken out again:
+   with the box's picture a few cells seen at an angle that plan straddled them, and the rover
+   passed without the sight (corners 0.41-0.46 m). With item 1 a pass whose sight lies beyond the
+   path's end never moves out; where it lies on the path the commit point and this limit stay
+   (Limits).
+
+**Simulator** (PX4 Rover Speed Rate, profile `sim`, 2026-12-13, after the review fixes;
+add-driving-scenarios design "Known gap: oncoming traffic"): `oncoming_box_during_pass` PASS, the
+controller's log of the run (`log/scenario_checks/oncoming/run_B2_oncoming_box_during_pass_1.followlane.log`):
+"lane blocked, no pass: for oncoming traffic at 0.50 m/s the oncoming lane would have to be seen
+clear up to 13.67 m along the path (back in the lane at about 10.29 m), beyond the path's end at
+11.89 m"; "waiting 0.85 m before it (at 7.00 m along the path, the obstacle at 7.82 m)"; "oncoming
+traffic: an object 1.99 m ahead of base_link (8.93 m along the path), 0.297 m beside the lane
+centre, comes towards the rover at 0.65 m/s"; the car past at 0.210 m (result), the box taken
+away, the goal. The other reruns: add-driving-scenarios design. The pass scenarios run with
+`--no-oncoming-traffic` and pass as before.
+
+**Measured before the value was chosen** (`log/scenario_checks/oncoming/NOTES.md`; simulator
+runs of `pass_box_on_straight` and `pass_box_on_arc`, PX4 Rover Speed Rate, profile sim, the raw
+scans replayed into a seen space like the plugin's; closed loop `DISABLED_OncomingLaneViewReach`):
+the oncoming lane is seen, at the moment the body leaves the own lane, 2.75 / 2.40 m ahead of
+base_link on the top straight (lane centre / footprint area, today's 2.5 m), 3.40 / 2.85 m with
+any longer ray (the west half circle beyond the 5 m straight takes the lane out of view), and
+2.95 / 2.55 m on the east half circle (3.50 / 3.05 m with a longer ray; the 80 degree field
+ends it). For 0.5 m/s a pass needs 2L + 0.29 m: 5.17 m (straight, L = 2.44 m from body out to
+back in lane) and 4.89 m (arc, L = 2.30 m). The largest speed the sensors would allow
+(v <= v_pass (R - L - 0.287) / L) is 0.14 m/s on the straight and 0.20 m/s on the arc (lane
+centre, longer ray); none with today's 2.5 m and the footprint area. The lead kept 0.5 m/s: on the
+hall course every pass becomes a wait with oncoming traffic possible, and the pass scenarios state
+that they assume none.
+
+**Closed loop** (`LaneBorrowSimSpeed`, simulator file, camera model, four periods, two seeds):
+`SightForOncomingTrafficWaitsOnTheHallGeometries` (one box: straight, forward and backward half
+circles): with 0.5 m/s 24 of 24 wait in their lane, corners at most 0.175 m, nothing touched: the
+straight at the commit point (sight 8.9-9.0 m on a 10 m path), the forward half circle at D18's
+wait point without moving out (sight 10.7-11.0 m beyond the path's 9.91 m), the backward half
+circle either way (8.19-8.60 m against 8.65 m); with 0 the same 24 pass as before.
+`SightWaitEndsWhenTheOwnLaneClears` (forward half circle, the box taken away after 5 s at the wait
+point): 4 of 4 drive on to the goal in their lane (corners at most 0.096 m). `SightForOncomingTrafficPassesWhereItSeesFarEnough`
+(a 14 m straight, a test camera seeing 6 m): 4 of 4 pass, the stretch 3.8-3.9 m beyond the box.
+`OncomingCarSeenBeforeThePassIsWaitedFor` (a car at 0.5 m/s, centre at x 7.0 at the start): with 0
+8 of 8 wait (strips set), let the car by at 0.178-0.210 m and pass; with 0.5 m/s 8 of 8 wait and
+never pass (corners at most 0.175 m, car at 0.188-0.211 m). Without the strips (the costmap
+alone, printed) the same 8 runs also waited and passed after the car (0.178-0.210 m): with the car
+in range before the move out its cells already block it, and the strip adds nothing there. From x 6.5 the car went by beside the waiting rover and left
+marks there the camera never sees again: no pass afterwards in 4 of 8 (Findings 20 (a)'s stale
+marks). `OncomingCarUnseenAtThePassStartIsWaitedForWithTheSight` (the scenario's case, car at x 9.0,
+out of range at the borrow start): with 0 the rover passes and meets the car in 8 of 8 (contact,
+printed: why the sight is needed); with 0.5 m/s 8 of 8 wait in their lane, corners at most
+0.190 m, the car 0.110-0.138 m away (before fix (a) the corners reached 0.204 m). `OncomingCarAppearingDuringTheMoveOutGivesThePassUp` (a car
+2.6 m before the camera as the move out starts, 0): 8 of 8 given up, corners at most 0.128 m, no
+contact; without the strips the same 8 give up the same way (the car's cells reach the held move
+out's checked 2.2 m as soon as the camera has them). So design A (the strips) never decided an
+outcome, in the closed loop or in the simulator: the costmap's picture of the car did it each time
+(in the simulator the rover never moved out, item 1). It is a backstop for a car seen beyond the
+checked length and closing (its cells do not yet block a move out that its path will cross), not
+tested on its own, and it exists only where `run_out_watch` is on (the simulator's profile; off on
+the rover). `RunOutWatchOncoming.*`: a closing car's strip in 0.78-0.80 s, closing 0.500 m/s, blocking
+the oncoming lane and not the own lane; no strip for a standing car, one driving away, one on the
+other side, or without the oncoming side.
 
 ## Control periods in the closed-loop tests
 
@@ -2053,11 +2192,27 @@ stack change. Evidence `log/scenario_checks/knowngaps/` (`NOTES.md`, `res_<tag>/
 
 ## Limits
 
-- Static obstacles only; there is no model of oncoming traffic. With D17
-  switched on the oncoming lane counts as free only where the scan has seen
-  it within the memory, up to just past the obstacle's near face; beyond
-  that stretch, and during the pass, it counts as free where the costmap
-  shows it free.
+- Moving traffic only as D20 has it: an oncoming car is assumed at up to
+  `borrow_oncoming_speed_mps` (0.5 m/s) where it has not been seen, and a car
+  the run-out watch sees closing in the oncoming lane blocks it (simulator
+  profile only: the watch is off on the rover). A faster car, a car that comes
+  out of a side road onto the oncoming lane inside the seen stretch, and
+  traffic behind the rover are not covered. A car seen only once the body is
+  out of the lane leaves D13 (b)'s stop facing it (no way back is planned
+  round it). With `--no-oncoming-traffic` (0) the oncoming lane counts as free
+  where the scan has seen it within the memory up to just past the
+  obstacle's near face, and beyond that where the costmap shows it free.
+- With oncoming traffic possible no pass on the hall course has the sight it
+  needs (80 degree camera, 2.5 m view, 5 m straights): every pass becomes a
+  wait at the commit point (D20, measured). A course with longer straights
+  and a camera that sees 5-6 m would allow it (closed loop).
+- A pass whose sight ends on the path but is not seen waits at D17's commit
+  point, at the lane edge and turned; that wait does not reliably end when
+  the own lane clears (D20 item 3 (c)): the goal may then end by D19's limit,
+  and a way back from there swings the body out first (corner up to 0.235 m).
+- A car that goes by beside a waiting rover can leave marks in the costmap
+  beside it that the forward camera never sees again: no pass afterwards
+  (closed loop, Findings 20 (a)); the goal then ends by D19's limit.
 - What "seen" (D17) does not cover: obstacles low enough to stay under the
   scan plane (one plane, about 0.22 m high) and anything the scan cannot
   return; traffic or anything that enters seen space from outside the

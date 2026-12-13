@@ -177,3 +177,11 @@ and the braking phase: 0 of 6 (contact or about 0 m). No line in 3 laps, `follow
 - The walker's speed in the scenarios (0.15 m/s) is the lead's scale of 5 km/h. The watch's
   lowest speed (0.06 m/s) is set below it with a margin; no rover measurement stands behind it.
 - A caution speed past parked objects (what hides a walker) is not part of this change.
+- `crossing_box_behind_parked` still touches the walker in some runs (open, not settled): on
+  2026-12-13 (lane borrowing off, PX4 Rover Speed Rate, profile `sim`, during known gap 1's
+  regression; `log/scenario_checks/oncoming/res_C_crossing_box_behind_parked_1`) the rover came
+  to -0.024 m and then backed 0.336 m (act RTF 0.41, story RTF 0.39); the next run passed (0.171 m,
+  `res_C_crossing_box_behind_parked_2`). Round 6 had it at valid real-time factors too (-0.0015 m
+  and -0.0219 m, `log/scenario_checks/suite6/res_b3_cbp`, `res_b3_cbp2`). Lane borrowing is off in
+  that scenario, so the oncoming-traffic rules (add-lane-borrow-pass D20) do not act in it; the
+  cause lies with this watch and the stop it sets, not analysed.

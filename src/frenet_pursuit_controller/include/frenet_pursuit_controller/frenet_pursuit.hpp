@@ -59,6 +59,14 @@
 // does not stop). Past that check the pass is not checked again. A rover at the commit point waits
 // there for as long as the lane stays blocked and the stretch unseen.
 //
+// Sight for oncoming traffic (D20, borrow.oncoming_speed_mps > 0, with the view check): the stretch
+// is lengthened from the obstacle to where the body is estimated back in its own lane, plus the
+// distance traffic at that speed covers while the pass runs from where the body leaves the own
+// lane to there at the pass speed; that part must have been seen within
+// borrow.oncoming_view_recent_s. Not met: the commit point and the wait as above; a sight that would
+// reach beyond the path's end can never be met, so such a pass does not start (D18's wait in the
+// lane; kept while the block lasts). 0: no oncoming traffic assumed, the stretch is D17's.
+//
 // A pass that is blocked before the body left the own lane is given up (D16): during a borrow,
 // when a re-plan finds no valid candidate, the held trajectory is checked first as above (on the
 // poses its plan was checked on); while it is free it stays the plan, also with the body still in
@@ -243,6 +251,14 @@ struct StepResult
   bool stopped_for_view{false};
   /// This cycle the pending stretch was seen: the pass goes on with its normal profile.
   bool view_cleared{false};
+  /// D20, with borrow.oncoming_speed_mps > 0: the held move out's stretch is lengthened for sight
+  /// of oncoming traffic up to this station (NaN otherwise), the body back in its lane estimated
+  /// at sight_back_s; the part beyond D17's stretch must be seen recently.
+  double sight_to_s{std::numeric_limits<double>::quiet_NaN()};
+  double sight_back_s{std::numeric_limits<double>::quiet_NaN()};
+  /// D20: this cycle's confirming plan found a pass, but its sight would have to reach beyond the
+  /// path's end (sight_to_s, now or earlier at this block): no pass now (D18 waits in the lane).
+  bool sight_not_seen{false};
   /// This cycle a borrow was given up: blocked before the body left the own lane (D16).
   bool pass_given_up{false};
   /// During a borrow, on a re-plan without a valid candidate whose held pass trajectory is
@@ -311,10 +327,13 @@ public:
   /// in_band: the footprint grown by borrow.pass_clearance_m touches an obstacle (used only
   /// with lane borrowing; empty: no band). in_view: the space under the footprint at a pose has
   /// been seen (D17; used with lane borrowing for the move out of a pass; empty: no view rule).
+  /// in_view_recent: the same, seen within borrow.oncoming_view_recent_s (D20, the sight for
+  /// oncoming traffic beyond D17's stretch; empty: in_view is used).
   StepResult step(
     const Pose2 & pose, double v, double yaw_rate, const CollisionFn & collides,
     double t_s = std::numeric_limits<double>::quiet_NaN(),
-    const CollisionFn & in_band = CollisionFn(), const ViewFn & in_view = ViewFn());
+    const CollisionFn & in_band = CollisionFn(), const ViewFn & in_view = ViewFn(),
+    const ViewFn & in_view_recent = ViewFn());
 
   /// Forget path, trajectory and stop state. The known block (D19) is kept: its place is in the
   /// path frame, not on the path.
@@ -344,6 +363,12 @@ private:
   /// D18: borrowing is allowed at every station of [s_from, s_to] (0.05 m apart).
   bool borrowAllowedOver(double s_from, double s_to) const;
   FrenetState measuredState(const Pose2 & pose, double v, double yaw_rate, double s) const;
+  /// D20: sets sight_to_ and sight_back_ for the held move out (borrow.oncoming_speed_mps > 0),
+  /// else NaN. first_contact: the own lane's first contact of the confirming plan.
+  void setSight(double first_contact, double v_pass, const CollisionFn & collides);
+  /// D17 and D20: the held move out's stretch is in view (D17's part within the memory, the
+  /// sight's part beyond it seen recently; a sight beyond the path's end is not in view).
+  bool stretchInView(const ViewFn & in_view, const ViewFn & in_view_recent) const;
 
   FrenetPursuitParams params_;
   FrenetPlanner planner_;
@@ -360,6 +385,11 @@ private:
   // D17: the move out of the borrow has not been seen yet; its stretch ends at view_to_s_.
   bool view_pending_{false};
   double view_to_s_{0.0};
+  // D20: the sight for oncoming traffic lengthens the stretch to sight_to_ (NaN: not).
+  double sight_to_{std::numeric_limits<double>::quiet_NaN()};
+  double sight_back_{std::numeric_limits<double>::quiet_NaN()};
+  // D20: the current block's pass needs a sight beyond the path's end: no pass while it lasts.
+  bool sight_impossible_{false};
   // D18: the rover has taken the wait point before the current blockage (it keeps waiting there
   // until a pass starts or the own lane is free, also when the wait point moves back).
   bool waiting_{false};

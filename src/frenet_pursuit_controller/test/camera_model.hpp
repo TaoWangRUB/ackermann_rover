@@ -314,11 +314,13 @@ public:
   const frenet_pursuit_controller::SeenSpace & seenSpace() const {return seen_;}
 
   /// The view rule's check at time now: every cell under the footprint's area at (x, y, yaw) was
-  /// seen (or, with the circle variant, under the circle at (x, y)).
-  bool inView(double x, double y, double now, double yaw = 0.0) const
+  /// seen (or, with the circle variant, under the circle at (x, y)), within memory_s (< 0: the
+  /// view memory; D20's sight asks for a recent one).
+  bool inView(double x, double y, double now, double yaw = 0.0, double memory_s = -1.0) const
   {
     if (p_.view_circle_radius_m <= 0.0) {
-      return seen_.polygonSeen(footprintPolygon(x, y, yaw), now, p_.view_memory_s);
+      return seen_.polygonSeen(footprintPolygon(x, y, yaw), now,
+               memory_s < 0.0 ? p_.view_memory_s : memory_s);
     }
     if (!p_.cells_centre_in) {
       return seen_.circleSeen(x, y, p_.view_circle_radius_m, now, p_.view_memory_s);

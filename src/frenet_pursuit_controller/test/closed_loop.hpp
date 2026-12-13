@@ -36,6 +36,7 @@ struct Scenario
   CollisionFn truth_collides;
   CollisionFn in_band;         ///< the footprint grown by the pass clearance (lane borrowing)
   ViewFn in_view;              ///< the footprint at a pose is in view of the sensor (D15); empty: none
+  ViewFn in_view_recent;       ///< the same, seen recently (D20's sight); empty: in_view
   /// Called at every control cycle before the controller, with the time and the true pose (lets
   /// a scenario change what the controller sees).
   std::function<void(double t, const Pose2 & truth)> on_cycle;
@@ -249,7 +250,7 @@ inline Result run(const Scenario & sc, const SimConfig & cfg, Pose2 * final_pose
       continue;
     }
     const StepResult r = ctrl.step(meas, v_meas, w_meas, sc.collides, t, sc.in_band,
-        sc.in_view);
+        sc.in_view, sc.in_view_recent);
     if (sc.on_result) {
       sc.on_result(t, r);
     }
