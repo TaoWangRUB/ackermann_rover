@@ -1,0 +1,108 @@
+# Race track "race_original": an original F1-style circuit at 1:20 (openspec change
+# add-race-track; design and lap model in artifacts/ai/race-track/design.md, section 2;
+# pieces from artifacts/ai/race-track/evidence/original.json, the two "solved" straights
+# close the loop). SIMULATOR ONLY. 257.8 m, counter-clockwise, one lane 0.65 m wide
+# (edge lines 0.325 m either side of the centre line, line centres; 13 m at full scale),
+# no centre line, barriers 0.30 m high 0.5 m beyond each edge line (sim.track).
+#
+# Course frame: origin at the start of the main straight, x along it. Stations s along
+# the centre line (= the lane): main straight 0 .. 60, T1 (r 3) .. 64.71, straight
+# .. 70.71, esses T2/T3 (r 12) .. 87.47, straight .. 91.04, T4 (r 5) .. 98.90, back
+# straight .. 138.90, chicane T5-T7 (r 1.5) .. 143.61, back straight .. 199.98, hairpin
+# T8 (r 1.0) .. 203.12, straight .. 209.12, T9 sweeper (r 25) .. 248.39, T10 (r 6)
+# .. 257.82 (= 0). Smallest radius 1.0 m (the minimum is 0.585 m).
+format: 2
+name: race_original
+frame_id: course
+
+style:
+  lane_width_m: 0.325     # centre line to edge line (line centres): a 0.65 m track
+  line_width_m: 0.03
+
+sim:
+  world_pose: {x: 2.0, y: -3.0, yaw_deg: 10.0}
+  start: start
+  track:
+    seed: 5
+    barrier_height_m: 0.30   # 6 m at scale: camera features and the 0.221 m depth-scan plane
+    barrier_gap_m: 0.5       # edge line centre to the barrier face
+
+markers:
+  dictionary: DICT_APRILTAG_36h11
+  size_m: 0.20
+  max_range_m: 2.0
+  # Pairs (0.5 m baseline at least): one marker each side of the track at station s,
+  # 0.3 m beyond the edge line, both facing the camera of a rover on the lane 1.2 m
+  # before s (log/scenario_checks/race/tools/race_markers.py; geometry.visible_markers
+  # sees both from there, test_course_lanes.py). Braking-zone pairs about 20 m before
+  # T1, the chicane and the hairpin (places view_t1, view_chicane, view_hairpin); the
+  # others every 25 m or so.
+  list:
+    # main straight, s 12
+    - {id: 1, x: 12.0, y: 0.625, z: 0.25, facing_deg: -148.8}
+    - {id: 2, x: 12.0, y: -0.625, z: 0.25, facing_deg: 147.3}
+    # braking zone T1, s 40
+    - {id: 3, x: 40.0, y: 0.625, z: 0.25, facing_deg: -148.8}
+    - {id: 4, x: 40.0, y: -0.625, z: 0.25, facing_deg: 147.3}
+    # after T1, s 68
+    - {id: 5, x: 62.375, y: 6.288, z: 0.25, facing_deg: -58.8}
+    - {id: 6, x: 63.625, y: 6.288, z: 0.25, facing_deg: -122.7}
+    # after the esses, s 89
+    - {id: 7, x: 67.99, y: 25.959, z: 0.25, facing_deg: -58.8}
+    - {id: 8, x: 69.24, y: 25.959, z: 0.25, facing_deg: -122.7}
+    # back straight, s 105
+    - {id: 9, x: 57.51, y: 32.375, z: 0.25, facing_deg: 31.2}
+    - {id: 10, x: 57.51, y: 33.625, z: 0.25, facing_deg: -32.7}
+    # braking zone chicane, s 119
+    - {id: 11, x: 43.51, y: 32.375, z: 0.25, facing_deg: 31.2}
+    - {id: 12, x: 43.51, y: 33.625, z: 0.25, facing_deg: -32.7}
+    # before the chicane, s 137
+    - {id: 13, x: 25.51, y: 32.375, z: 0.25, facing_deg: 31.2}
+    - {id: 14, x: 25.51, y: 33.625, z: 0.25, facing_deg: -32.7}
+    # back straight, s 155
+    - {id: 15, x: 7.979, y: 32.375, z: 0.25, facing_deg: 31.2}
+    - {id: 16, x: 7.979, y: 33.625, z: 0.25, facing_deg: -32.7}
+    # braking zone hairpin, s 180
+    - {id: 17, x: -17.021, y: 32.375, z: 0.25, facing_deg: 31.2}
+    - {id: 18, x: -17.021, y: 33.625, z: 0.25, facing_deg: -32.7}
+    # after the hairpin, s 206
+    - {id: 19, x: -34.121, y: 31.625, z: 0.25, facing_deg: -148.8}
+    - {id: 20, x: -34.121, y: 30.375, z: 0.25, facing_deg: 147.3}
+    # T9 sweeper, s 230 and 245
+    - {id: 21, x: -12.001, y: 23.196, z: 0.25, facing_deg: 164.2}
+    - {id: 22, x: -12.928, y: 22.357, z: 0.25, facing_deg: 100.3}
+    - {id: 23, x: -5.61, y: 9.465, z: 0.25, facing_deg: 129.8}
+    - {id: 24, x: -6.849, y: 9.296, z: 0.25, facing_deg: 65.9}
+
+roads:
+  - id: track
+    lanes: one
+    start: {x: 0.0, y: 0.0, yaw_deg: 0.0}
+    closed: true
+    pieces:
+      - {kind: straight, length_m: 60.0}                 # main straight, start/finish
+      - {kind: arc, radius_m: 3.0, angle_deg: 90.0}      # T1 medium left
+      - {kind: straight, length_m: 6.0}
+      - {kind: arc, radius_m: 12.0, angle_deg: -40.0}    # T2-T3 fast esses
+      - {kind: arc, radius_m: 12.0, angle_deg: 40.0}
+      - {kind: straight, length_m: 3.573259}             # solved for closure
+      - {kind: arc, radius_m: 5.0, angle_deg: 90.0}      # T4 left
+      - {kind: straight, length_m: 40.0}                 # back straight, part 1
+      - {kind: arc, radius_m: 1.5, angle_deg: -45.0}     # T5-T7 chicane
+      - {kind: arc, radius_m: 1.5, angle_deg: 90.0}
+      - {kind: arc, radius_m: 1.5, angle_deg: -45.0}
+      - {kind: straight, length_m: 56.372139}            # back straight, part 2 (solved)
+      - {kind: arc, radius_m: 1.0, angle_deg: 180.0}     # T8 hairpin
+      - {kind: straight, length_m: 6.0}
+      - {kind: arc, radius_m: 25.0, angle_deg: -90.0}    # T9 fast right sweeper
+      - {kind: arc, radius_m: 6.0, angle_deg: 90.0}      # T10 onto the main straight
+
+places:
+  # The start sees the first pair (markers 1 and 2, s 12) as the hall's start sees its gate.
+  - {name: start, road: track, lane: forward, s: 10.8}
+  # End of the back straight, 5 m before the hairpin (race_lap_original's turn point).
+  - {name: mid, road: track, lane: forward, s: 195.0}
+  # Viewpoints of the braking-zone marker pairs (course_sim_check.py marker_pairs).
+  - {name: view_t1, road: track, lane: forward, s: 38.8}
+  - {name: view_chicane, road: track, lane: forward, s: 117.8}
+  - {name: view_hairpin, road: track, lane: forward, s: 178.8}

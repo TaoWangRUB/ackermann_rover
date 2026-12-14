@@ -92,6 +92,15 @@
 #                       Control Center is the view).
 #   --rover-speed       the real rover's speeds instead of the simulator's
 #                       speed profile (see Speed below).
+#   --race-wheels       SIMULATOR ONLY (openspec change add-race-track): the
+#                       wheel range of start_px4_sitl.sh --race-wheels (12.5 m/s
+#                       at full throttle, PX4 RO_SPEED_LIM 10.5) and the
+#                       model's wheel joint limit raised to match. The lane
+#                       speed profile stays the one chosen. Not with
+#                       --rover-speed.
+#   --spawn X,Y,YAW_DEG with --course none: where the rover is put in the
+#                       warehouse (world frame; default 0,0,0). The warehouse
+#                       is 30 x 50 m inside; 5,-23.5,90 faces 47 m of floor.
 #   --drive-mode speed_rate|manual
 #                       PX4 drive mode (px4_bringup mode_type; see Drive mode
 #                       below). speed_rate (default): PX4's Rover Speed Rate,
@@ -209,6 +218,8 @@ COURSE_POSE_FILE=""
 START_POSE_ERROR=""
 LANE_FRAME_DUMP=""
 GUI="false"
+RACE_WHEELS="false"
+SPAWN=""
 DOMAIN="78"
 STAGE_TIMEOUT="300"
 
@@ -240,6 +251,9 @@ while [[ $# -gt 0 ]]; do
         --lane-frame-dump=*) LANE_FRAME_DUMP="${1#--lane-frame-dump=}"; shift ;;
         --gui)       GUI="true"; shift ;;
         --rover-speed) SPEED_PROFILE="rover"; shift ;;
+        --race-wheels) RACE_WHEELS="true"; shift ;;
+        --spawn)     need_value "$@"; SPAWN="$2"; shift 2 ;;
+        --spawn=*)   SPAWN="${1#--spawn=}"; shift ;;
         --lane-borrow) LANE_BORROW="true"; shift ;;
         --no-oncoming-traffic) ONCOMING_TRAFFIC="false"; shift ;;
         --bay-parking) BAY_PARKING="true"; shift ;;
@@ -289,6 +303,19 @@ if [[ "${BAY_PARKING}" == "true" ]]; then
 fi
 [[ -z "${START_POSE_ERROR}" || "${START_POSE_ERROR}" =~ ^${NUM},${NUM},${NUM}$ ]] \
     || { echo "ERROR: --start-pose-error must be ALONG,ACROSS,YAW_DEG, e.g. 0.10,0.08,8" >&2; exit 2; }
+[[ "${RACE_WHEELS}" != "true" || "${SPEED_PROFILE}" != "rover" ]] \
+    || { echo "ERROR: --race-wheels is a simulator speed setting; not with --rover-speed" >&2; exit 2; }
+# RoverManual scales throttle by sim_drive_calibration.yaml (3.85 m/s at full
+# throttle); under race wheels full throttle is 12.5 m/s, so manual would drive
+# about 3.25 times the asked speed.
+[[ "${RACE_WHEELS}" != "true" || "${DRIVE_MODE}" == "speed_rate" ]] \
+    || { echo "ERROR: --race-wheels needs --drive-mode speed_rate; not ${DRIVE_MODE}" >&2; exit 2; }
+if [[ -n "${SPAWN}" ]]; then
+    [[ "${SPAWN}" =~ ^${NUM},${NUM},${NUM}$ ]] \
+        || { echo "ERROR: --spawn must be X,Y,YAW_DEG, e.g. 5,-23.5,90" >&2; exit 2; }
+    [[ "${COURSE}" == "none" ]] \
+        || { echo "ERROR: --spawn is for --course none (a course has its own start places: --start)" >&2; exit 2; }
+fi
 
 NAME="sim_session_${DOMAIN}"
 STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/${NAME}"
@@ -556,9 +583,17 @@ GZ_WORLD_FILE="/workspace/install/description_robot/share/description_robot/worl
 NAV2_SPEED_FILE="/workspace/install/ackermann_nav2_bringup/share/ackermann_nav2_bringup/config/nav2_params_sim_speed.yaml"
 DRIVE_CALIBRATION_FILE="/workspace/install/px4_bringup/share/px4_bringup/config/sim_drive_calibration.yaml"
 PX4_SITL_SPEED_ARGS=()
+# Wheel joint limit of the model in rad/s (robot_bringup wheel_velocity_limit;
+# the model's default is 100 rad/s = 3.85 m/s).
+WHEEL_VELOCITY_LIMIT=""
 if [[ "${SPEED_PROFILE}" == "sim" ]]; then
     PX4_SITL_SPEED_ARGS=(--fast-wheels)
     SPEED_LABEL="simulator profile: lanes up to 2.0 m/s (0.30 m/s at least), 3.85 m/s at full throttle"
+    if [[ "${RACE_WHEELS}" == "true" ]]; then
+        PX4_SITL_SPEED_ARGS=(--race-wheels)
+        WHEEL_VELOCITY_LIMIT="400"
+        SPEED_LABEL="simulator profile: lanes up to 2.0 m/s (0.30 m/s at least); RACE WHEELS 12.5 m/s at full throttle, PX4 speed limit 10.5 m/s"
+    fi
 else
     SPEED_LABEL="rover profile (--rover-speed): lanes 0.30 m/s, 1.155 m/s at full throttle"
 fi
@@ -758,6 +793,11 @@ SIM_CMD+=" lane_controller:=${LANE_CONTROLLER} drive_mode:=${DRIVE_MODE}"
 [[ "${BAY_PARKING}" != "true" ]] || SIM_CMD+=" bay_parking:=true"
 [[ "${SPEED_PROFILE}" != "sim" ]] || SIM_CMD+=" nav2_speed_params:=${NAV2_SPEED_FILE}"
 [[ -z "${ODOM_DRIFT}" ]] || SIM_CMD+=" sim_odom_drift:=${ODOM_DRIFT}"
+[[ -z "${WHEEL_VELOCITY_LIMIT}" ]] || SIM_CMD+=" wheel_velocity_limit:=${WHEEL_VELOCITY_LIMIT}"
+if [[ -n "${SPAWN}" ]]; then
+    IFS=, read -r spawn_x spawn_y spawn_yaw <<< "${SPAWN}"
+    SIM_CMD+=" x:=${spawn_x} y:=${spawn_y} yaw:=$(awk -v d="${spawn_yaw}" 'BEGIN{printf "%.6f", d * atan2(0, -1) / 180}')"
+fi
 SIM_CMD+=" 'gazebo_args:=${GAZEBO_ARGS}'"
 new_window sim --ct "${SIM_CMD}"
 log "waiting for the rover's IMU in Gazebo (${IMU_TOPIC}) ..."
@@ -947,6 +987,8 @@ SESSION_ENV_TEXT="$(
         "LANE_MAP=${LANE_MAP}" \
         "LANE_CONTROLLER=${LANE_CONTROLLER}" \
         "SPEED_PROFILE=${SPEED_PROFILE}" \
+        "RACE_WHEELS=${RACE_WHEELS}" \
+        "SPAWN=${SPAWN}" \
         "LANE_BORROW=${LANE_BORROW}" \
         "ONCOMING_TRAFFIC=${ONCOMING_TRAFFIC}" \
         "BAY_PARKING=${BAY_PARKING}" \

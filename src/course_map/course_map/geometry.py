@@ -12,6 +12,9 @@ Conventions
 * Right-hand traffic: the "forward" lane (travel along +s) has its centre at
   d = -w/2, the "backward" lane at d = +w/2. Edge lines are centred at
   d = +-w, the centre line at d = 0 (w = lane width, between line centres).
+* A road with one lane (lanes: one, a race track): its only lane, "forward",
+  runs on the centre line (d = 0) and is 2w wide; edge lines at d = +-w, no
+  centre line. A track course (sim.track) has barriers beside its roads.
 * T-junction (local frame of the junction: origin where the side road's
   centre line meets the through road's, +y towards the side road, +x so
   that the through lane next to the side road travels along -x):
@@ -75,6 +78,13 @@ CLOSE_YAW_TOL = math.radians(0.01)
 LINK_POS_TOL_M = 0.002
 LINK_YAW_TOL = math.radians(0.15)
 MIN_DASH_M = 0.03              # shorter remnants of a dash pattern are not painted
+
+# Track barriers (sim.track): boxes along chords of the offset curve; an arc's
+# chord leaves it by at most BARRIER_SAG_M. A barrier whose curve would have a
+# radius below BARRIER_MIN_RADIUS_M (the inside of a hairpin) is left out.
+BARRIER_SAG_M = 0.02
+BARRIER_MIN_RADIUS_M = 0.30
+CHECK_SAMPLE_M = 0.05          # lane and line points of the barrier clearance check
 
 
 def wrap(a: float) -> float:
@@ -283,6 +293,24 @@ class JunctionGeo:
 
 
 @dataclass
+class Barrier:
+    """A straight barrier box of a track (course frame): centre, heading along it, size."""
+    id: str
+    x: float
+    y: float
+    yaw: float
+    length: float
+    thickness: float
+    height: float
+
+    def polygon(self) -> List[Tuple[float, float]]:
+        c, s = math.cos(self.yaw), math.sin(self.yaw)
+        hx, hy = self.length / 2.0, self.thickness / 2.0
+        return [(self.x + c * x - s * y, self.y + s * x + c * y) for x, y in ((hx, hy), (-hx, hy), (-hx, -hy),
+                                                                              (hx, -hy))]
+
+
+@dataclass
 class ResolvedPlace:
     name: str
     kind: str
@@ -304,6 +332,7 @@ class Layout:
     bays: List[Bay]
     places: List[ResolvedPlace]
     stats: Dict[str, float]
+    barriers: List[Barrier] = field(default_factory=list)
 
     def piece(self, pid: str) -> LanePiece:
         for p in self.pieces:
@@ -361,6 +390,9 @@ def build(course: Course) -> Layout:
     lay = Layout(course, refs, lane_ranges, junctions, pieces, paint, stops, bays, places, {})
     _check_bays(lay, w)
     lay.stats.update(_check_hall(lay, w))
+    if course.track is not None:
+        lay.barriers = track_barriers(course, refs, w)
+        lay.stats.update(_check_track(lay))
     _check_markers(lay, w, lw)
     return lay
 
@@ -369,7 +401,7 @@ def _check_road(r, ref: RefLine, w, lw):
     what = f'road {r.id}'
     for i, (p, seg) in enumerate(zip(r.pieces, ref.segs)):
         if p.kind == 'arc':
-            inner = p.radius - w / 2.0
+            inner = p.radius - (0.0 if r.one_lane else w / 2.0)
             if inner < MIN_RADIUS_M - 1e-9:
                 raise CourseError(f'{what}.pieces[{i}]: arc radius {p.radius} m gives an inner lane radius of '
                                   f'{inner:.3f} m, below the minimum {MIN_RADIUS_M:.3f} m')
@@ -488,6 +520,10 @@ def _lanes(road, ref: RefLine, rng, junctions, w) -> List[LanePiece]:
     cuts = sorted(c for c in cuts if a - 1e-9 <= c <= b + 1e-9)
     out = []
     for k, (s0, s1) in enumerate(zip(cuts[:-1], cuts[1:])):
+        if road.one_lane:   # one lane on the centre line, 2w wide, forward only (no junctions on it)
+            out.append(LanePiece(f'{road.id}/F{k}', 'lane', ref.sub(s0, s1, 0.0), 2.0 * w, road.id, 'forward',
+                                 s0, s1))
+            continue
         jn = next((j.id for j in junctions if j.through == road.id
                    and j.split[0] - 1e-9 <= s0 and s1 <= j.split[1] + 1e-9), None)
         fwd = LanePiece(f'{road.id}/F{k}', 'lane', ref.sub(s0, s1, -w / 2.0), w, road.id, 'forward', s0, s1, jn)
@@ -621,9 +657,9 @@ def _paint(course, refs, lane_ranges, junctions, pieces, w, lw):
     for r in course.roads:
         ref = refs[r.id]
         a, b = lane_ranges[r.id]
-        # Centre line, dashed.
+        # Centre line, dashed (none on a one-lane road).
         mode = 'closed' if r.closed else 'open'
-        for k, (u0, u1) in enumerate(_dashes(a, b, st.centre_dash_m, st.centre_gap_m, mode)):
+        for k, (u0, u1) in enumerate([] if r.one_lane else _dashes(a, b, st.centre_dash_m, st.centre_gap_m, mode)):
             paint.append(Paint(f'{r.id}/centre/{k}', 'centre', st.centre_colour, lw, ref.sub(u0, u1, 0.0), r.id))
         # Edge lines: open at junction mouths on that side, dashed along bays.
         for side, d in (('right', -w), ('left', w)):
@@ -708,14 +744,15 @@ def _place(p, course, refs, lane_ranges, pieces, bays, w) -> ResolvedPlace:
     if abs(p.offset) > w / 2.0:
         raise CourseError(f'{what}: offset {p.offset} m leaves the lane (at most {w / 2.0} m)')
     fwd = p.lane == 'forward'
-    x, y, h = refs[p.road].pose(p.s, -w / 2.0 + p.offset if fwd else w / 2.0 - p.offset)
+    d_lane = 0.0 if course.road(p.road).one_lane else (-w / 2.0 if fwd else w / 2.0)
+    x, y, h = refs[p.road].pose(p.s, d_lane + p.offset if fwd else d_lane - p.offset)
     yaw = h if fwd else h + math.pi
     piece = next(q for q in pieces if q.kind == 'lane' and q.road == p.road and q.direction == p.lane
                  and q.s_start - 1e-9 <= p.s <= q.s_end + 1e-9)
     # Station along the piece in its travel direction (the lane centre, so it differs from the
     # road station on arcs).
     rs = piece.s_start if fwd else piece.s_end
-    s_lane = chain_length(refs[p.road].sub(min(rs, p.s), max(rs, p.s), -w / 2.0 if fwd else w / 2.0))
+    s_lane = chain_length(refs[p.road].sub(min(rs, p.s), max(rs, p.s), d_lane))
     return ResolvedPlace(p.name, 'lane', (x, y, wrap(yaw)), lane=piece.id, s_lane=s_lane)
 
 
@@ -776,9 +813,9 @@ def _check_bays(lay: Layout, w):
     for p, x, y in _lane_samples(lay):
         for b in lay.bays:
             dist = _poly_signed_dist(x, y, b.polygon)
-            if dist < w / 2.0 - 1e-6:
+            if dist < p.width / 2.0 - 1e-6:
                 raise CourseError(f'bay {b.id} overlaps {p.kind} {p.id} (lane centre {dist:.3f} m from the bay, '
-                                  f'needs {w / 2.0} m)')
+                                  f'needs {p.width / 2.0} m)')
 
 
 def _check_hall(lay: Layout, w) -> Dict[str, float]:
@@ -792,7 +829,7 @@ def _check_hall(lay: Layout, w) -> Dict[str, float]:
                 raise CourseError(f'hall object {o} is not inside the hall')
     items = []   # (name, half width, points)
     for p in lay.pieces:
-        items.append((f'{p.kind} {p.id}', w / 2.0, [(x, y) for x, y, _ in sample(p.segs)]))
+        items.append((f'{p.kind} {p.id}', p.width / 2.0, [(x, y) for x, y, _ in sample(p.segs)]))
     for p in lay.paint:
         items.append((f'line {p.id}', p.width / 2.0, [(x, y) for x, y, _ in sample(p.segs)]))
     for b in lay.bays:
@@ -819,6 +856,69 @@ def _check_hall(lay: Layout, w) -> Dict[str, float]:
     return {'min_clearance_to_walls_m': wall_min, 'min_clearance_to_objects_m': obj_min}
 
 
+def track_barriers(course: Course, refs: Dict[str, RefLine], w: float) -> List[Barrier]:
+    """Barrier boxes of a track course: on both sides of every road, their face barrier_gap_m beyond
+    the edge line (centre), split into chords of at most barrier_segment_m (and BARRIER_SAG_M from
+    an arc). A side whose curve would turn tighter than BARRIER_MIN_RADIUS_M is left out."""
+    t = course.track
+    d_mid = w + t.barrier_gap_m + t.barrier_thickness_m / 2.0
+    out = []
+    for r in course.roads:
+        for side, d in (('left', d_mid), ('right', -d_mid)):
+            k_out = 0
+            for i, seg in enumerate(refs[r.id].segs):
+                f = 1.0 - seg.k * d
+                if f <= 0.0 or (abs(seg.k) > 1e-12 and f / abs(seg.k) < BARRIER_MIN_RADIUS_M):
+                    continue
+                off = seg.sub(0.0, seg.length, d)
+                longest = t.barrier_segment_m
+                if abs(off.k) > 1e-12:
+                    longest = min(longest, math.sqrt(8.0 * off.radius * BARRIER_SAG_M))
+                n = max(1, int(math.ceil(off.length / longest - 1e-9)))
+                pts = [off.at(off.length * j / n)[:2] for j in range(n + 1)]
+                for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+                    out.append(Barrier(f'{r.id}_{side}_{k_out}', (ax + bx) / 2.0, (ay + by) / 2.0,
+                                       math.atan2(by - ay, bx - ax), math.hypot(bx - ax, by - ay),
+                                       t.barrier_thickness_m, t.barrier_height_m))
+                    k_out += 1
+    return out
+
+
+def _near_barriers(barriers: List[Barrier], reach: float):
+    """A lookup: points -> the barriers whose box may lie within reach (grid of reach-sized cells)."""
+    cell = max(reach, 0.5)
+    grid: Dict[Tuple[int, int], List[int]] = {}
+    for i, b in enumerate(barriers):
+        xs = [x for x, _ in b.polygon()]
+        ys = [y for _, y in b.polygon()]
+        for gx in range(int(math.floor((min(xs) - reach) / cell)), int(math.floor((max(xs) + reach) / cell)) + 1):
+            for gy in range(int(math.floor((min(ys) - reach) / cell)), int(math.floor((max(ys) + reach) / cell)) + 1):
+                grid.setdefault((gx, gy), []).append(i)
+    polys = [b.polygon() for b in barriers]
+
+    def near(x, y):
+        return [(barriers[i], polys[i]) for i in grid.get((int(math.floor(x / cell)), int(math.floor(y / cell))), [])]
+    return near
+
+
+def _check_track(lay: Layout) -> Dict[str, float]:
+    """Every lane and painted line at least CLEARANCE_M from every barrier (as from a hall's walls)."""
+    reach = max([p.width / 2.0 for p in lay.pieces] + [0.0]) + CLEARANCE_M + 0.5
+    near = _near_barriers(lay.barriers, reach)
+    items = [(f'{p.kind} {p.id}', p.width / 2.0, p.segs) for p in lay.pieces]
+    items += [(f'line {p.id}', p.width / 2.0, p.segs) for p in lay.paint]
+    least = math.inf
+    for name, half, segs in items:
+        for x, y, _ in sample(segs, CHECK_SAMPLE_M):
+            for b, poly in near(x, y):
+                d = _poly_signed_dist(x, y, poly) - half
+                least = min(least, d)
+                if d < CLEARANCE_M - 1e-9:
+                    raise CourseError(f'{name}: {d:.3f} m from barrier {b.id} at ({x:.3f}, {y:.3f}), '
+                                      f'needs {CLEARANCE_M} m')
+    return {'barriers': len(lay.barriers), 'min_clearance_to_barriers_m': least}
+
+
 def _plate_points(m, half, n=10):
     """Top view of a marker's plate: points along it (it stands across its facing direction)."""
     tx, ty = -math.sin(m.facing), math.cos(m.facing)
@@ -827,12 +927,17 @@ def _plate_points(m, half, n=10):
 
 def _check_markers(lay: Layout, w, lw):
     c = lay.course
-    road_half = w / 2.0 + lw / 2.0   # from a lane centre to the outer edge of its edge line
     half = marker_plate_m(c) / 2.0
     lane_pts = list(_lane_samples(lay))
+    near = _near_barriers(lay.barriers, 1.0) if lay.barriers else (lambda x, y: [])
     for m in c.markers:
         what = f'marker {m.id}'
+        for b, poly in near(m.x, m.y):
+            if _poly_signed_dist(m.x, m.y, poly) < MARKER_GAP_M - 1e-9:
+                raise CourseError(f'{what}: in or next to barrier {b.id}')
         for p, x, y in lane_pts:
+            # from a lane centre to the outer edge of its edge line
+            road_half = p.width / 2.0 + lw / 2.0
             if math.hypot(m.x - x, m.y - y) < road_half + MARKER_GAP_M - 1e-9:
                 raise CourseError(f'{what}: at ({m.x}, {m.y}) it is on or next to {p.kind} {p.id}; keep it '
                                   f'{MARKER_GAP_M} m outside the road')
@@ -850,7 +955,12 @@ def _check_markers(lay: Layout, w, lw):
         # The whole plate (black square plus white margin) stays off the road
         # surface, the bays, the walls and the objects.
         for px_, py_ in _plate_points(m, half):
+            for b, poly in near(px_, py_):
+                if _poly_signed_dist(px_, py_, poly) < PLATE_GAP_M - 1e-9:
+                    raise CourseError(f'{what}: its plate reaches into barrier {b.id} or within {PLATE_GAP_M} m '
+                                      f'of it')
             for p, x, y in lane_pts:
+                road_half = p.width / 2.0 + lw / 2.0
                 if math.hypot(px_ - x, py_ - y) < road_half + PLATE_GAP_M - 1e-9:
                     raise CourseError(f'{what}: its plate ({2 * half:.3f} m wide) reaches over {p.kind} {p.id} '
                                       f'or within {PLATE_GAP_M} m of it')
@@ -976,7 +1086,7 @@ def lane_map(lay: Layout) -> dict:
         'style': {'lane_width': st.lane_width_m, 'line_width': st.line_width_m,
                   'centre_dash': st.centre_dash_m, 'centre_gap': st.centre_gap_m, 'stop_width': st.stop_width_m,
                   'bay_edge_dash': st.bay_edge_dash_m, 'bay_edge_gap': st.bay_edge_gap_m},
-        'roads': [{'id': r.id, 'closed': r.closed, 'length': r4(lay.refs[r.id].length),
+        'roads': [{'id': r.id, 'closed': r.closed, 'lanes': r.lanes, 'length': r4(lay.refs[r.id].length),
                    'lane_s': [r4(v) for v in lay.lane_ranges[r.id]],
                    'segments': [s.as_dict() for s in lay.refs[r.id].segs]} for r in c.roads],
         'junctions': [{'id': j.id, 'type': 'T', 'through': j.through, 'side_road': j.side_road,

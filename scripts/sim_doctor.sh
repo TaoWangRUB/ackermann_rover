@@ -287,12 +287,13 @@ check_owner() {
 }
 
 check_drive_mode() {
-    local mode speed course borrow extra
+    local mode speed course borrow race extra
     mode="$(env_get DRIVE_MODE "${SESSION_ENV_FILE}")"
     speed="$(env_get SPEED_PROFILE "${SESSION_ENV_FILE}")"
     course="$(env_get COURSE "${SESSION_ENV_FILE}")"
     borrow="$(env_get LANE_BORROW "${SESSION_ENV_FILE}")"
-    extra="SPEED_PROFILE=${speed:-?} COURSE=${course:-?} LANE_BORROW=${borrow:-?}"
+    race="$(env_get RACE_WHEELS "${SESSION_ENV_FILE}")"
+    extra="SPEED_PROFILE=${speed:-?} COURSE=${course:-?} LANE_BORROW=${borrow:-?} RACE_WHEELS=${race:-false}"
     case "${mode}" in
         speed_rate) report PASS drive_mode "DRIVE_MODE=speed_rate, ${extra} (speed_rate: PX4 Rover Speed Rate)" ;;
         manual)     report WARN drive_mode "DRIVE_MODE=manual, ${extra} (results in RoverManual do not count as validation of driving behaviour)" ;;

@@ -44,6 +44,11 @@ Session "lap" (spawned at start):
   loop_closure    after the lap, back at start: RTAB-Map closed a loop (or a
                   proximity link) and the localiser stayed initialised, the
                   landmarks are still in /labels, pose within budget.
+Session "pairs" (a race course with sim.track, spawned at its start):
+  marker_pairs    at each place named view_* (the viewpoints of the braking-zone
+                  marker pairs): the rover set there; within 20 s RTAB-Map's
+                  landmarks (/labels) hold every marker geometry.visible_markers
+                  expects from there (at least two, a pair).
 Session "off" (no course, default world, as before the course map):
   off_default     no course_localizer, marker detection off; node list and
                   RTAB-Map parameters compared with --reference when given.
@@ -58,6 +63,7 @@ a view of the whole hall from its south-west corner once RTAB-Map runs.
 
 Usage: course_sim_check.py [--cases a,b] [--out DIR] [--reference DIR] [--domain 77]
                            [--course hall] [--gui] [--rtabmap-param NAME=VALUE ...]
+       course_sim_check.py --course race_original --cases marker_pairs
 """
 
 import argparse
@@ -1236,6 +1242,40 @@ def session_off(out, ctx, reference):
 
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Session "pairs": marker_pairs (race tracks)
+# ---------------------------------------------------------------------------
+
+PAIR_WAIT_S = 20.0
+
+
+def session_pairs(out, ctx):
+    frames, places = ctx['frames'], ctx['places']
+    views = [n for n in places if n.startswith('view_')]
+    rows = []
+    with Sim(out, 'pairs', ctx['shell'], [f'course:={ctx["course_path"]}']):
+        probe = Probe(labels=True)
+        try:
+            wait_first_update(probe, frames=frames, hall=ctx['course'].hall)
+            for name in views:
+                want = ctx['expect'][name]
+                n0 = len(probe.labels_log)
+                set_course_pose(frames, *places[name])
+
+                def landmarks():
+                    return set(probe.labels_log[-1][3]) if len(probe.labels_log) > n0 else set()
+                t0 = time.time()
+                probe.spin_for(PAIR_WAIT_S, until=lambda: set(want) <= landmarks())
+                rows.append({'place': name, 'expected': want, 'landmarks': sorted(landmarks()),
+                             'seen_by_localizer': (probe.status or {}).get('seen'),
+                             'after_s': round(time.time() - t0, 1),
+                             'true_pose_course': [round(v, 3) for v in frames.to_course(*gz_true_pose())],
+                             'ok': len(want) >= 2 and set(want) <= landmarks()})
+        finally:
+            probe.destroy_node()
+    return {'marker_pairs': {'places': rows, 'ok': bool(rows) and all(r['ok'] for r in rows)}}
+
+
 def domain_is_free():
     rclpy.init()
     n = Node('course_sim_check_probe')
@@ -1255,13 +1295,14 @@ SESSIONS = (
     ('blind', ('no_marker', 'one_then_two')),
     ('lap', ('lap', 'loop_closure')),
     ('off', ('off_default',)),
+    ('pairs', ('marker_pairs',)),
 )
 ALL_CASES = [c for _, cases in SESSIONS for c in cases]
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--cases', default=','.join(ALL_CASES),
+    ap.add_argument('--cases', default=','.join(c for c in ALL_CASES if c != 'marker_pairs'),
                     help='cases to report; a session runs when one of its cases is asked for')
     ap.add_argument('--out', default='')
     ap.add_argument('--reference', default='', help='dir with nodes.txt and rtabmap_params.yaml of a '
@@ -1293,8 +1334,12 @@ def main():
     share = get_package_share_directory('course_map')
     course_path = a.course if os.path.isfile(a.course) else os.path.join(share, 'config', 'courses', a.course + '.yaml')
     course = load_course(course_path)
-    if course.hall is None or not course.sim_start:
-        print(f'course {course.name}: the check needs a course with sim.hall and sim.start', file=sys.stderr)
+    if (course.hall is None and course.track is None) or not course.sim_start:
+        print(f'course {course.name}: the check needs a course with sim.hall or sim.track and sim.start',
+              file=sys.stderr)
+        return 2
+    if course.track is not None and set(wanted) - {'marker_pairs'}:
+        print(f'course {course.name} is a track: only marker_pairs runs on it', file=sys.stderr)
         return 2
     default_world = os.path.join(get_package_share_directory('description_robot'), 'worlds', 'warehouse.sdf')
     files = generate(course_path, os.path.join(out, 'generated'), default_world, preview=False)
@@ -1311,7 +1356,8 @@ def main():
     db_sha_before = sha256(ROVER_DB) if os.path.exists(ROVER_DB) else None
 
     runners = {'start': lambda: session_start(out, ctx), 'blind': lambda: session_blind(out, ctx),
-               'lap': lambda: session_lap(out, ctx), 'off': lambda: session_off(out, ctx, a.reference)}
+               'lap': lambda: session_lap(out, ctx), 'off': lambda: session_off(out, ctx, a.reference),
+               'pairs': lambda: session_pairs(out, ctx)}
     results = {'rtabmap_overrides': dict(RTABMAP_OVERRIDES)} if RTABMAP_OVERRIDES else {}
     timing = {}
     t_all = time.time()

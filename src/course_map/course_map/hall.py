@@ -12,6 +12,12 @@ world or a preview is made, never on the rover.
 * Walls: a box collision and a plain box each, plus a textured quad on the
   inner face. Objects (pillars, crates): a box collision and a box mesh with
   its own texture atlas.
+* Track (sim.track, race courses): no walls. Floor tiles (tile_m square,
+  floor_px_per_m, JPEG) only where a road's edge line plus floor_band_m
+  reaches, each with its own concrete and the paint, the same pixel mapping
+  as the hall's floor; a plain grey floor elsewhere; the barriers
+  (geometry.track_barriers) as one textured mesh (atlas rows of
+  ATLAS_W_PX) with one box collision each.
 * World: the "shell" of a base world (everything that is not a model, an
   include or an actor: physics, plugins, scene, lights, coordinates) parsed
   with an XML parser, so the plugin set and the world name have one source.
@@ -22,6 +28,7 @@ import math
 import os
 import xml.etree.ElementTree as ET
 import zlib
+from types import SimpleNamespace
 from typing import Dict, List, Tuple
 
 import cv2
@@ -37,6 +44,9 @@ OBJECT_PX_PER_M = 200.0
 WALL_INSET_M = 0.002     # textured quad in front of the wall's inner face (no z-fighting)
 SKIP_TAGS = ('model', 'include', 'actor')
 SHORT = {'side_right': 'sR', 'side_left': 'sL', 'through_right': 'tR', 'through_left': 'tL'}
+ATLAS_W_PX = 4096        # track barrier texture: rows this wide (no texture wider than 8192 px)
+TILE_JPEG_QUALITY = 95
+PLAIN_FLOOR_MARGIN_M = 5.0   # plain floor and its collision reach this far beyond the track's barriers
 
 
 # ---------------------------------------------------------------------------
@@ -428,6 +438,195 @@ def write_world(course, lay, base_world_sdf: str, marker_models: List[str], out_
 
 
 # ---------------------------------------------------------------------------
+# Track (sim.track)
+# ---------------------------------------------------------------------------
+
+def track_tiles(lay) -> List[Tuple[int, int]]:
+    """Floor tiles (ix, iy) of a track: tile (ix, iy) covers x = ix..ix+1 and y = iy..iy+1 times tile_m;
+    those within the edge lines plus floor_band_m of a road's centre line."""
+    t = lay.course.track
+    reach = lay.course.style.lane_width_m + t.floor_band_m
+    T = t.tile_m
+    out = set()
+    for ref in lay.refs.values():
+        for x, y, _ in geo.sample(ref.segs, 0.25):
+            for ix in range(int(math.floor((x - reach) / T)), int(math.floor((x + reach) / T)) + 1):
+                for iy in range(int(math.floor((y - reach) / T)), int(math.floor((y + reach) / T)) + 1):
+                    out.add((ix, iy))
+    return sorted(out)
+
+
+def _paint_chunks(lay):
+    """Paint strokes as polygons in the course frame with their bounding boxes: (rgb, poly, x0, x1, y0, y1)."""
+    out = []
+    for p in lay.paint:
+        pts = geo.sample(p.segs)
+        for i in range(0, max(1, len(pts) - 1), CHUNK_POINTS):
+            chunk = pts[i:i + CHUNK_POINTS + 1]
+            if len(chunk) < 2:
+                continue
+            poly = _stroke(chunk, p.width / 2.0)
+            xs, ys = [q[0] for q in poly], [q[1] for q in poly]
+            out.append((tuple(p.rgb), poly, min(xs), max(xs), min(ys), max(ys)))
+    return out
+
+
+def tile_texture(lay, ix, iy, chunks) -> np.ndarray:
+    """One floor tile of a track: concrete plus the paint on it, RGB uint8 (hall floor's mapping)."""
+    t = lay.course.track
+    T = t.tile_m
+    box = SimpleNamespace(x_min=ix * T, x_max=(ix + 1) * T, y_min=iy * T, y_max=(iy + 1) * T,
+                          floor_px_per_m=t.floor_px_per_m)
+    grid = FloorGrid(box)
+    rng = np.random.default_rng([t.seed, 1, ix & 0xffffffff, iy & 0xffffffff])
+    v = concrete(rng, grid.h, grid.w, grid.ppm_x)
+    img = np.stack([v + 1.0, v, v - 2.0], -1)
+    S = SUPERSAMPLE
+    masks: Dict[Tuple[int, int, int], np.ndarray] = {}
+    for rgb, poly, x0, x1, y0, y1 in chunks:
+        if x1 < box.x_min or x0 > box.x_max or y1 < box.y_min or y0 > box.y_max:
+            continue
+        mask = masks.setdefault(rgb, np.zeros((grid.h * S, grid.w * S), np.uint8))
+        u, vv = grid.px([q[0] for q in poly], [q[1] for q in poly], S)
+        cv2.fillPoly(mask, [np.round(np.stack([u, vv], 1) * (1 << SHIFT)).astype(np.int32)], 255, cv2.LINE_8, SHIFT)
+    for rgb, mask in sorted(masks.items()):
+        a = cv2.resize(mask, (grid.w, grid.h), interpolation=cv2.INTER_AREA).astype(np.float32)[..., None] / 255.0
+        img = img * (1.0 - a) + np.array(rgb, np.float32) * a
+    return np.clip(np.round(img), 0, 255).astype(np.uint8)
+
+
+def barrier_atlas_layout(lay) -> Tuple[List[Tuple[int, int, int]], int, int]:
+    """Where each barrier's faces sit in the atlas: [(row, u0 px, u1 px)], atlas width and height (px)."""
+    t = lay.course.track
+    ppm = t.barrier_px_per_m
+    row_h = int(math.ceil(t.barrier_height_m * ppm))
+    place, row, u = [], 0, 0
+    for b in lay.barriers:
+        n = min(ATLAS_W_PX, int(math.ceil(b.length * ppm)))
+        if u + n > ATLAS_W_PX:
+            row, u = row + 1, 0
+        place.append((row, u, u + n))
+        u += n
+    return place, ATLAS_W_PX, (row + 1) * row_h
+
+
+def barrier_atlas(lay, height_px) -> np.ndarray:
+    t = lay.course.track
+    rng = np.random.default_rng([t.seed, 2])
+    return feature_texture(rng, ATLAS_W_PX, height_px, t.barrier_px_per_m, (185, 178, 165))
+
+
+def barriers_obj(lay, place, w_px, h_px) -> str:
+    """All barriers of a track in one mesh (course frame); both long faces and the top of a barrier
+    show its own part of the atlas, the ends a sliver of it."""
+    t = lay.course.track
+    row_h = int(math.ceil(t.barrier_height_m * t.barrier_px_per_m))
+    quads = []
+    for b, (row, u0, u1) in zip(lay.barriers, place):
+        c, s_ = math.cos(b.yaw), math.sin(b.yaw)
+        hx, hy, hz = b.length / 2.0, b.thickness / 2.0, b.height
+
+        def P(x, y, z):
+            return (b.x + c * x - s_ * y, b.y + s_ * x + c * y, z)
+        ua, ub = u0 / w_px, u1 / w_px
+        vt, vb = 1.0 - row * row_h / h_px, 1.0 - (row + 1) * row_h / h_px
+        uv = [(ua, vb), (ub, vb), (ub, vt), (ua, vt)]
+        sliver = [(ua, vb), (ua + 4.0 / w_px, vb), (ua + 4.0 / w_px, vt), (ua, vt)]
+        n_l, n_r = (-s_, c, 0.0), (s_, -c, 0.0)
+        quads.append(([P(hx, hy, 0), P(-hx, hy, 0), P(-hx, hy, hz), P(hx, hy, hz)], uv, n_l))      # +y face
+        quads.append(([P(-hx, -hy, 0), P(hx, -hy, 0), P(hx, -hy, hz), P(-hx, -hy, hz)], uv, n_r))   # -y face
+        quads.append(([P(hx, -hy, 0), P(hx, hy, 0), P(hx, hy, hz), P(hx, -hy, hz)], sliver, (c, s_, 0.0)))
+        quads.append(([P(-hx, hy, 0), P(-hx, -hy, 0), P(-hx, -hy, hz), P(-hx, hy, hz)], sliver, (-c, -s_, 0.0)))
+        quads.append(([P(-hx, -hy, hz), P(hx, -hy, hz), P(hx, hy, hz), P(-hx, hy, hz)], uv, (0.0, 0.0, 1.0)))
+    return _obj('barriers', quads)
+
+
+def track_bounds(lay) -> Tuple[float, float, float, float]:
+    """x_min, x_max, y_min, y_max of the track's roads, barriers and markers, plus PLAIN_FLOOR_MARGIN_M."""
+    xs = [x for r in lay.refs.values() for x, _, _ in geo.sample(r.segs, 0.5)]
+    ys = [y for r in lay.refs.values() for _, y, _ in geo.sample(r.segs, 0.5)]
+    for b in lay.barriers:
+        xs += [x for x, _ in b.polygon()]
+        ys += [y for _, y in b.polygon()]
+    m = PLAIN_FLOOR_MARGIN_M
+    return min(xs) - m, max(xs) + m, min(ys) - m, max(ys) + m
+
+
+def track_models(course, lay, tiles, atlas_name) -> List[str]:
+    """SDF model of a track (one static model at sim.world_pose): plain floor, tiles, barriers."""
+    t = course.track
+    wp = course.sim_world_pose
+    x0, x1, y0, y1 = track_bounds(lay)
+    plain = ('<material><ambient>0.44 0.44 0.43 1</ambient><diffuse>0.44 0.44 0.43 1</diffuse>'
+             '<specular>0.05 0.05 0.05 1</specular></material>')
+    parts = [
+        f'<model name="course_track"><static>true</static><pose>{_pose(wp.x, wp.y, 0.0, wp.yaw)}</pose>'
+        f'<link name="link">',
+        f'<collision name="floor_collision"><pose>{_pose((x0 + x1) / 2, (y0 + y1) / 2)}</pose><geometry><plane>'
+        f'<normal>0 0 1</normal><size>{_f(x1 - x0)} {_f(y1 - y0)}</size></plane></geometry></collision>',
+        f'<visual name="floor_plain"><pose>{_pose((x0 + x1) / 2, (y0 + y1) / 2, -0.002)}</pose>'
+        f'<cast_shadows>false</cast_shadows><geometry><plane><normal>0 0 1</normal><size>{_f(x1 - x0)} '
+        f'{_f(y1 - y0)}</size></plane></geometry>{plain}</visual>',
+    ]
+    for ix, iy in tiles:
+        name = f'tile_{ix}_{iy}'
+        parts.append(f'<visual name="{name}"><cast_shadows>false</cast_shadows><geometry><mesh>'
+                     f'<uri>{name}.obj</uri></mesh></geometry>{_material(name + ".jpg")}</visual>')
+    parts.append(f'<visual name="barriers"><geometry><mesh><uri>barriers.obj</uri></mesh></geometry>'
+                 f'{_material(atlas_name)}</visual>')
+    for i, b in enumerate(lay.barriers):
+        parts.append(f'<collision name="barrier_{i}"><pose>{_pose(b.x, b.y, b.height / 2, b.yaw)}</pose>'
+                     f'{_box((b.length, b.thickness, b.height))}</collision>')
+    parts.append('</link></model>')
+    return [''.join(parts)]
+
+
+def track_world(course, lay, tiles, base_world_sdf: str, marker_models: List[str]) -> str:
+    """World SDF: the base world's shell, the track and the markers."""
+    root = shell(base_world_sdf)
+    world = root.find('world')
+    for light in world.findall('light'):
+        cs = light.find('cast_shadows')
+        if cs is None:
+            cs = ET.SubElement(light, 'cast_shadows')
+        cs.text = 'true' if course.track.shadows else 'false'
+    world.append(ET.Comment(f' course {course.name}, generated by course_map: track, barriers, markers '))
+    for m in track_models(course, lay, tiles, 'barriers.png') + marker_models:
+        world.append(ET.fromstring(m.strip()))
+    ET.indent(root, space='  ')
+    return '<?xml version="1.0" ?>\n' + ET.tostring(root, encoding='unicode') + '\n'
+
+
+def write_track_world(course, lay, base_world_sdf: str, marker_models: List[str], out_dir: str) -> Dict[str, str]:
+    """Write a track world with its tiles, barrier mesh and atlas; returns {kind: path}."""
+    t = course.track
+    tiles = track_tiles(lay)
+    chunks = _paint_chunks(lay)
+
+    def text(name, s_):
+        path = os.path.join(out_dir, name)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(s_)
+        return path
+    for ix, iy in tiles:
+        name = f'tile_{ix}_{iy}'
+        img = tile_texture(lay, ix, iy, chunks)
+        path = os.path.join(out_dir, name + '.jpg')
+        if not cv2.imwrite(path, cv2.cvtColor(img, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, TILE_JPEG_QUALITY]):
+            raise OSError(f'could not write {path}')
+        T = t.tile_m
+        text(name + '.obj', floor_obj(SimpleNamespace(x_min=ix * T, x_max=(ix + 1) * T, y_min=iy * T,
+                                                      y_max=(iy + 1) * T)).replace('o floor', f'o {name}'))
+    place, w_px, h_px = barrier_atlas_layout(lay)
+    atlas = barrier_atlas(lay, h_px)
+    path = os.path.join(out_dir, 'barriers.png')
+    if not cv2.imwrite(path, cv2.cvtColor(atlas, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_PNG_COMPRESSION, 6]):
+        raise OSError(f'could not write {path}')
+    text('barriers.obj', barriers_obj(lay, place, w_px, h_px))
+    return {'world': text('course_world.sdf', track_world(course, lay, tiles, base_world_sdf, marker_models))}
+
+
+# ---------------------------------------------------------------------------
 # Preview
 # ---------------------------------------------------------------------------
 
@@ -472,6 +671,10 @@ def preview(lay, floor_rgb=None, width_px=1600) -> np.ndarray:
             cv2.fillPoly(img, [pts], (120, 85, 50) if o.kind == 'crate' else (110, 110, 120), cv2.LINE_AA)
             cv2.polylines(img, [pts], True, (30, 30, 30), 1, cv2.LINE_AA)
             _label(img, o.id, (P(o.x, o.y)[0] - 25, P(o.x, o.y)[1] - int(o.size[1] * k / 2) - 6), 0.38)
+
+    for b in lay.barriers:
+        pts = np.array([P(x, y) for x, y in b.polygon()], np.int32)
+        cv2.fillPoly(img, [pts], (150, 120, 90), cv2.LINE_AA)
 
     lane_col = {'forward': (30, 90, 200), 'backward': (150, 40, 170)}
     for p in lay.pieces:

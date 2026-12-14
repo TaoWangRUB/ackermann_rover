@@ -8,6 +8,7 @@
 #   ./scripts/start_px4_sitl.sh --official --vio  # official model + VIO-only EKF2
 #   ./scripts/start_px4_sitl.sh --reversible-drive  # bidirectional wheel ESC (see below)
 #   ./scripts/start_px4_sitl.sh --fast-wheels  # custom model: 3.85 m/s at full throttle (see below)
+#   ./scripts/start_px4_sitl.sh --reversible-drive --race-wheels  # simulator race speed: 12.5 m/s (see below)
 #   ./scripts/start_px4_sitl.sh build         # rebuild PX4 inside Docker first
 #
 # --- Wheel ESC model ---
@@ -31,6 +32,20 @@
 # drive_calibration:=config/sim_drive_calibration.yaml, which tells
 # rover_manual_mode the new full-throttle speed (start_sim_session.sh does
 # both unless --rover-speed).
+# --race-wheels (custom model with --reversible-drive; SIMULATOR ONLY, the
+# race tracks of openspec change add-race-track) widens the wheel range to
+# +-325 rad/s, 12.5 m/s at full throttle, and lifts PX4's speed limit
+# RO_SPEED_LIM from the airframe's 2.5 to 10.5 m/s; the speed and yaw-rate
+# loops are those of --fast-wheels. The gz bridge sends a wheel speed of
+# (output - 100) rad/s from unsigned outputs, so a symmetric range around
+# the stop cannot pass +-100 rad/s (SIM_GZ_WH_MIN1 would have to be
+# negative). The PX4 fork's SIM_GZ_WH_SCALE (local patch on branch
+# sim/gz-wheel-scale: wheel speed x scale, default 1 = PX4's mapping) is 3.25
+# here, so one output step is 3.25 rad/s (0.125 m/s) instead of 1. The
+# wheel motors' torque line (ackermann_rover.urdf) stays as it is: about
+# 5 m/s^2 left at 10 m/s on full throttle. SIM_GZ_WH_SCALE and RO_SPEED_LIM
+# are set every time (1 and 2.5 without this option), because SITL keeps
+# parameters across restarts.
 #
 # --- Default mode (custom model, standalone) ---
 # Prerequisites:
@@ -74,6 +89,7 @@ OFFICIAL_MODEL=0
 VIO_MODE=0
 REVERSIBLE_DRIVE=0
 FAST_WHEELS=0
+RACE_WHEELS=0
 POSITIONAL=()
 for arg in "$@"; do
   case "$arg" in
@@ -81,12 +97,20 @@ for arg in "$@"; do
     --vio)      VIO_MODE=1 ;;
     --reversible-drive) REVERSIBLE_DRIVE=1 ;;
     --fast-wheels) FAST_WHEELS=1 ;;
+    --race-wheels) RACE_WHEELS=1 ;;
     *) POSITIONAL+=("$arg") ;;
   esac
 done
 set -- "${POSITIONAL[@]+"${POSITIONAL[@]}"}"
+if [[ "${RACE_WHEELS}" == "1" ]]; then
+    if [[ "${REVERSIBLE_DRIVE}" != "1" ]]; then
+        echo "ERROR: --race-wheels needs --reversible-drive (PX4's speed modes, 0 = stop)." >&2
+        exit 2
+    fi
+    FAST_WHEELS=1    # the --fast-wheels loops; the range below
+fi
 if [[ "${FAST_WHEELS}" == "1" && "${OFFICIAL_MODEL}" == "1" ]]; then
-    echo "ERROR: --fast-wheels is for the custom model only, not with --official." >&2
+    echo "ERROR: --fast-wheels and --race-wheels are for the custom model only, not with --official." >&2
     exit 2
 fi
 
@@ -116,6 +140,14 @@ if [[ "${FAST_WHEELS}" == "1" ]]; then
         WHEEL_MIN1=0
     fi
     ESC_LABEL="${ESC_LABEL}, fast wheels (3.85 m/s at full throttle)"
+fi
+WHEEL_SCALE=1.0
+SPEED_LIM=2.5
+if [[ "${RACE_WHEELS}" == "1" ]]; then
+    WHEEL_SCALE=3.25
+    WHEEL_FULL_SPEED=12.51
+    SPEED_LIM=10.5
+    ESC_LABEL="${ESC_LABEL%, fast wheels*}, RACE wheels (simulator only: 12.5 m/s at full throttle, RO_SPEED_LIM 10.5)"
 fi
 # Throttle rate limits as on the rover (RO_ACCEL_LIM/RO_DECEL_LIM/RO_JERK_LIM
 # = -1, disabled; airframe 51000 sets 4/6/10). PX4 arms with the motor at 0
@@ -251,6 +283,8 @@ else
 fi
 SITL_PARAM_EXPORTS="export PX4_PARAM_SIM_GZ_WH_MIN1=${WHEEL_MIN1}
       export PX4_PARAM_SIM_GZ_WH_MAX1=${WHEEL_MAX1}
+      export PX4_PARAM_SIM_GZ_WH_SCALE=${WHEEL_SCALE}
+      export PX4_PARAM_RO_SPEED_LIM=${SPEED_LIM}
       export PX4_PARAM_RO_ACCEL_LIM=-1
       export PX4_PARAM_RO_DECEL_LIM=-1
       export PX4_PARAM_RO_JERK_LIM=-1

@@ -183,6 +183,9 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_lane_deviation test/test_lane_deviation.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}
     TIMEOUT 60)
+  ament_add_pytest_test(test_race_track test/test_race_track.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}
+    TIMEOUT 300)
 endif()
 
 ament_package()

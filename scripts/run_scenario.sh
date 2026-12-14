@@ -235,6 +235,13 @@ session_misfits() {
         echo "lane borrow: the scenario needs ${SCENARIO_LANE_BORROW}," \
              "the session runs ${SESS_LANE_BORROW:-?}"
     fi
+    # Race wheels (start_sim_session.sh --race-wheels: PX4 wheel range for 12.5 m/s,
+    # RO_SPEED_LIM 10.5) are a simulator setting of the race tracks only. No scenario
+    # uses them yet, so such a session fits none: a result from it would not be
+    # one of the hall's or race_lap_original's settings.
+    if [[ "${SESS_RACE_WHEELS:-false}" == "true" ]]; then
+        echo "race wheels: the session runs race wheels (PX4 range for 12.5 m/s), no scenario uses them"
+    fi
     # A session.env without ONCOMING_TRAFFIC (written before the option existed) ran with
     # oncoming traffic possible (the plugin's default).
     if [[ "${SCENARIO_ONCOMING_TRAFFIC:-any}" != "any" \

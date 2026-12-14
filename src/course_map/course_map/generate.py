@@ -5,7 +5,8 @@
   positions and the semantic map it publishes (course_map.semantic_map),
 * in simulation, a Gazebo world: a base world plus one model per marker,
   or, for a course with a hall (format 2, sim.hall), the base world's shell
-  plus the generated hall (course_map.hall) and the markers,
+  plus the generated hall (course_map.hall) and the markers, or for a race
+  course (sim.track) the shell plus the track (floor tiles, barriers),
 * for a course with roads (format 2), the lane map (course_map.geometry),
 * with the world, a preview image of the course from above.
 
@@ -287,6 +288,11 @@ def generate(course_path: str, out_dir: str, base_world: Optional[str] = None,
             files = hall.write_world(course, layout, base, marker_models(course), out_dir)
             floor = files.pop('_floor_image')
             out.update(files)
+        elif course.track is not None:
+            if course.sim_world_pose is None:
+                raise ValueError(f'course {course.name}: sim.world_pose is needed for a simulation world')
+            from . import hall
+            out.update(hall.write_track_world(course, layout, base, marker_models(course), out_dir))
         else:
             out['world'] = os.path.join(out_dir, 'course_world.sdf')
             with open(out['world'], 'w', encoding='utf-8') as f:
