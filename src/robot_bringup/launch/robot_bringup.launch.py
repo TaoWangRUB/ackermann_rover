@@ -447,6 +447,13 @@ ARGUMENTS = [
                     'TF odom -> base_link, /t265/odom_base and so PX4\'s vision odometry all get it.',
     ),
     DeclareLaunchArgument(
+        'wheel_velocity_limit',
+        default_value='100',
+        description='Simulation only: wheel joint speed limit of the model in rad/s (Gazebo enforces '
+                    'it; 100 = 3.85 m/s on 38.5 mm wheels). The race tracks\' simulator setting '
+                    '(start_sim_session.sh --race-wheels) passes 400.',
+    ),
+    DeclareLaunchArgument(
         'sim_odom_origin',
         default_value='auto',
         choices=['auto', 'start', 'world'],
@@ -813,6 +820,7 @@ def generate_launch_description() -> LaunchDescription:
             'enable_px4_sitl': enable_px4_sitl,
             'depth_camera': depth_camera,
             'enable_t265': enable_t265,
+            'wheel_velocity_limit': LaunchConfiguration('wheel_velocity_limit'),
         }.items()
     )
 

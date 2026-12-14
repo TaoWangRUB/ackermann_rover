@@ -79,6 +79,9 @@ def generate_launch_description() -> LaunchDescription:
     declare_enable_rplidar = DeclareLaunchArgument('enable_rplidar', default_value='true', description='Enable RPLiDAR.')
     declare_enable_cubepilot = DeclareLaunchArgument('enable_cubepilot', default_value='true', description='Enable CubePilot (IMU, baro, mag, GPS).')
     declare_enable_px4_sitl = DeclareLaunchArgument('enable_px4_sitl', default_value='false', description='Enable PX4 SITL joint plugins.')
+    declare_wheel_velocity_limit = DeclareLaunchArgument(
+        'wheel_velocity_limit', default_value='100',
+        description='Wheel joint speed limit in rad/s (Gazebo enforces it; 100 = 3.85 m/s).')
 
     set_model_path = SetEnvironmentVariable(name='GAZEBO_MODEL_PATH', value=combined_resource_path)
     set_ign_resource_path = SetEnvironmentVariable(
@@ -102,7 +105,8 @@ def generate_launch_description() -> LaunchDescription:
                 'enable_t265:=', enable_t265, ' ',
                 'enable_rplidar:=', enable_rplidar, ' ',
                 'enable_cubepilot:=', enable_cubepilot,
-                ' enable_px4_sitl:=', LaunchConfiguration('enable_px4_sitl')]),
+                ' enable_px4_sitl:=', LaunchConfiguration('enable_px4_sitl'),
+                ' wheel_velocity_limit:=', LaunchConfiguration('wheel_velocity_limit')]),
                 'use_sim_time': use_sim_time,
             }
         ],
@@ -229,6 +233,7 @@ def generate_launch_description() -> LaunchDescription:
             declare_enable_rplidar,
             declare_enable_cubepilot,
             declare_enable_px4_sitl,
+            declare_wheel_velocity_limit,
             set_model_path,
             set_ign_resource_path,
             set_gz_resource_path,

@@ -45,6 +45,11 @@
   <xacro:arg name="enable_rplidar"  default="true"/>
   <xacro:arg name="enable_cubepilot" default="true"/>
   <xacro:arg name="enable_px4_sitl" default="false"/>
+  <!-- Wheel joint speed limit in rad/s. Gazebo enforces it (measured 2026-12-13,
+       log/scenario_checks/race, session P0A: wheels held at 100.0 rad/s = 3.85 m/s
+       while PX4 commanded more). 100 matches the fast-wheels range; the race
+       tracks' simulator setting (start_sim_session.sh race wheels) passes 400. -->
+  <xacro:arg name="wheel_velocity_limit" default="100"/>
   
   <!-- Custom color (for Gz and RViz) -->
   <material name="gray">
@@ -111,7 +116,7 @@
     <parent link="$(arg ns)/front_left_wheel_steering_link"/>
     <child link="$(arg ns)/front_left_wheel_link"/>
     <axis xyz="0 1 0"/>
-    <limit lower="-1e16" upper="1e16" effort="100" velocity="100"/>
+    <limit lower="-1e16" upper="1e16" effort="100" velocity="$(arg wheel_velocity_limit)"/>
     <dynamics damping="0.0" friction="0.0"/>
   </joint>
   <!-- Steering joints with a hobby servo speed, 5 rad/s at the wheel (velocity
@@ -175,7 +180,7 @@
     <parent link="$(arg ns)/front_right_wheel_steering_link"/>
     <child link="$(arg ns)/front_right_wheel_link"/>
     <axis xyz="0 1 0"/>
-    <limit lower="-1e16" upper="1e16" effort="100" velocity="100"/>
+    <limit lower="-1e16" upper="1e16" effort="100" velocity="$(arg wheel_velocity_limit)"/>
     <dynamics damping="0.0" friction="0.0"/>
   </joint>
   <joint name="$(arg ns)/front_right_wheel_steering_joint" type="revolute">
@@ -232,7 +237,7 @@
     <parent link="$(arg ns)/base_link"/>
     <child link="$(arg ns)/rear_left_wheel_link"/>
     <axis xyz="0 1 0"/>
-    <limit lower="-1e16" upper="1e16" effort="100" velocity="100"/>
+    <limit lower="-1e16" upper="1e16" effort="100" velocity="$(arg wheel_velocity_limit)"/>
     <dynamics damping="0.0" friction="0.0"/>
   </joint>
 
@@ -272,7 +277,7 @@
     <parent link="$(arg ns)/base_link"/>
     <child link="$(arg ns)/rear_right_wheel_link"/>
     <axis xyz="0 1 0"/>
-    <limit lower="-1e16" upper="1e16" effort="100" velocity="100"/>
+    <limit lower="-1e16" upper="1e16" effort="100" velocity="$(arg wheel_velocity_limit)"/>
     <dynamics damping="0.0" friction="0.0"/>
   </joint>
 

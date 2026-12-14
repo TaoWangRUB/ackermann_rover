@@ -174,6 +174,10 @@ def session_misfits(sc: Scenario, session: Dict[str, str], environ: Dict[str, st
     lb = session.get('LANE_BORROW', '')
     if sc.session.lane_borrow != 'any' and lb != sc.session.lane_borrow:
         out.append(f'lane borrow: the scenario needs {sc.session.lane_borrow}, the session runs {lb or "?"}')
+    # Race wheels (start_sim_session.sh --race-wheels) are the race tracks' simulator setting;
+    # no scenario uses them yet, so such a session fits none.
+    if session.get('RACE_WHEELS', 'false') == 'true':
+        out.append('race wheels: the session runs race wheels (PX4 range for 12.5 m/s), no scenario uses them')
     # A session.env without ONCOMING_TRAFFIC was written before the option: oncoming traffic possible.
     ot = session.get('ONCOMING_TRAFFIC', 'true')
     if sc.session.oncoming_traffic != 'any' and ot != sc.session.oncoming_traffic:

@@ -57,6 +57,17 @@ line ("forward") lies on its right. Stations s are measured along the centre
 line, for both lanes (as OpenDRIVE's reference line). The geometry itself is
 built and checked in course_map.geometry.
 
+A road with ``lanes: one`` (default ``two``) is a race track: one lane on the
+centre line, travelled along +s only ("forward"), edge lines at +-lane_width_m
+and no centre line. No junction, parking or backward place on it.
+
+Instead of a hall, ``sim.track`` builds an open track world (no walls): floor
+tiles with the paint near the roads, a plain floor elsewhere and barriers
+beside the roads (course_map.hall, race tracks of openspec add-race-track):
+
+    sim:
+      track: {seed: 3, barrier_height_m: 0.30, barrier_gap_m: 0.5}   # all optional
+
 No ROS and no OpenCV here: this module also runs on the rover.
 """
 
@@ -181,12 +192,20 @@ class Piece:
     angle: float = 0.0   # arc only (rad), left positive
 
 
+ROAD_LANES = ('two', 'one')
+
+
 @dataclass
 class Road:
     id: str
     start: Pose2
     pieces: List[Piece]
     closed: bool = False
+    lanes: str = 'two'   # 'two' (one per direction) or 'one' (race track: one lane on the centre line)
+
+    @property
+    def one_lane(self) -> bool:
+        return self.lanes == 'one'
 
 
 @dataclass
@@ -248,6 +267,21 @@ class Hall:
 
 
 @dataclass
+class Track:
+    """Open track world of a race course (sim.track): no walls, barriers beside the roads."""
+    seed: int = 1
+    floor_px_per_m: float = 250.0      # floor tiles near the roads (the paint is in them)
+    tile_m: float = 2.0                # side of a floor tile
+    floor_band_m: float = 0.6          # tiles cover this far beyond the edge lines
+    barrier_height_m: float = 0.30
+    barrier_thickness_m: float = 0.10
+    barrier_gap_m: float = 0.5         # edge line centre to the barrier's face
+    barrier_segment_m: float = 5.0     # longest barrier box
+    barrier_px_per_m: float = 200.0
+    shadows: bool = False
+
+
+@dataclass
 class Course:
     name: str
     frame_id: str
@@ -264,6 +298,7 @@ class Course:
     parking: List[ParkingGroup] = field(default_factory=list)
     places: List[Place] = field(default_factory=list)
     hall: Optional[Hall] = None
+    track: Optional[Track] = None
     sim_start: Optional[str] = None   # place name (format 2)
 
     @property
@@ -320,10 +355,14 @@ def parse_course(data, path='') -> Course:
 
     sim_pose = None
     hall_data = None
+    track_data = None
     sim_start = None
     if 'sim' in data:
-        _only_keys(data['sim'], {'world_pose', 'start', 'hall'} if fmt == 2 else {'world_pose'}, 'sim')
+        _only_keys(data['sim'], {'world_pose', 'start', 'hall', 'track'} if fmt == 2 else {'world_pose'}, 'sim')
         hall_data = data['sim'].get('hall')
+        track_data = data['sim'].get('track')
+        if hall_data is not None and track_data is not None:
+            raise CourseError('sim: a hall or a track, not both')
         sim_start = data['sim'].get('start')
         if sim_start is not None and (not isinstance(sim_start, str) or not sim_start):
             raise CourseError(f'sim.start: expected a place name, got {sim_start!r}')
@@ -383,6 +422,8 @@ def parse_course(data, path='') -> Course:
         course.places = _parse_places(data.get('places', []), course)
         if hall_data is not None:
             course.hall = _parse_hall(hall_data)
+        if track_data is not None:
+            course.track = _parse_track(track_data)
         if sim_start is not None:
             if sim_start not in [p.name for p in course.places]:
                 raise CourseError(f'sim.start: {sim_start!r} is not one of the places')
@@ -454,7 +495,7 @@ def _parse_roads(items) -> List[Road]:
     roads, seen = [], set()
     for i, it in enumerate(_list(items, 'roads', allow_empty=False)):
         what = f'roads[{i}]'
-        _only_keys(it, {'id', 'start', 'closed', 'pieces'}, what)
+        _only_keys(it, {'id', 'start', 'closed', 'lanes', 'pieces'}, what)
         rid = _ident(it.get('id'), f'{what}.id')
         what = f'road {rid}'
         if rid in seen:
@@ -466,6 +507,9 @@ def _parse_roads(items) -> List[Road]:
         closed = it.get('closed', False)
         if not isinstance(closed, bool):
             raise CourseError(f'{what}.closed: expected true or false')
+        lanes = it.get('lanes', 'two')
+        if lanes not in ROAD_LANES:
+            raise CourseError(f'{what}.lanes: must be one of {list(ROAD_LANES)}, got {lanes!r}')
         pieces = []
         for j, p in enumerate(_list(it.get('pieces'), f'{what}.pieces', allow_empty=False)):
             pw = f'{what}.pieces[{j}]'
@@ -481,7 +525,7 @@ def _parse_roads(items) -> List[Road]:
                 if angle == 0.0 or abs(angle) > 2.0 * math.pi:
                     raise CourseError(f'{pw}.angle_deg: must be non-zero and within +-360')
                 pieces.append(Piece('arc', radius * abs(angle), radius, angle))
-        roads.append(Road(rid, start, pieces, closed))
+        roads.append(Road(rid, start, pieces, closed, lanes))
     return roads
 
 
@@ -501,6 +545,9 @@ def _parse_junctions(items, course) -> List[Junction]:
                 raise CourseError(f'{what}.{k}: no road {it.get(k)!r}')
         if it['through'] == it['side']:
             raise CourseError(f'{what}: through and side road are the same road')
+        for k in ('through', 'side'):
+            if course.road(it[k]).one_lane:
+                raise CourseError(f'{what}.{k}: road {it[k]} has one lane (lanes: one); a junction needs two')
         if it.get('side_end') not in ('start', 'end'):
             raise CourseError(f'{what}.side_end: must be start or end')
         r = _positive(it.get('corner_radius_m', course.style.corner_radius_m), f'{what}.corner_radius_m')
@@ -525,6 +572,8 @@ def _parse_parking(items, course) -> List[ParkingGroup]:
         seen.add(gid)
         if it.get('road') not in roads:
             raise CourseError(f'{what}.road: no road {it.get("road")!r}')
+        if course.road(it['road']).one_lane:
+            raise CourseError(f'{what}.road: road {it["road"]} has one lane (lanes: one); no parking on it')
         if it.get('side') not in ('right', 'left'):
             raise CourseError(f'{what}.side: must be right or left')
         if it.get('kind') not in ('perpendicular', 'parallel'):
@@ -561,6 +610,9 @@ def _parse_places(items, course) -> List[Place]:
                 raise CourseError(f'{what}.road: no road {it["road"]!r}')
             if it.get('lane') not in ('forward', 'backward'):
                 raise CourseError(f'{what}.lane: must be forward or backward')
+            if it['lane'] == 'backward' and course.road(it['road']).one_lane:
+                raise CourseError(f'{what}.lane: road {it["road"]} has one lane (lanes: one), travelled '
+                                  f'forward only')
             out.append(Place(name, 'lane', road=it['road'], lane=it['lane'], s=_number(it.get('s'), f'{what}.s'),
                              offset=_number(it.get('offset', 0.0), f'{what}.offset')))
         elif 'bay' in it:
@@ -615,6 +667,24 @@ def _parse_hall(d) -> Hall:
                                     _number(it.get('y'), f'{ow}.y'),
                                     math.radians(_number(it.get('yaw_deg', 0.0), f'{ow}.yaw_deg')), size))
     return h
+
+
+def _parse_track(d) -> Track:
+    what = 'sim.track'
+    t = Track()
+    _only_keys(d, set(t.__dataclass_fields__), what)
+    for k, v in d.items():
+        if k == 'seed':
+            if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+                raise CourseError(f'{what}.seed: expected an integer >= 0')
+            t.seed = v
+        elif k == 'shadows':
+            if not isinstance(v, bool):
+                raise CourseError(f'{what}.shadows: expected true or false')
+            t.shadows = v
+        else:
+            setattr(t, k, _positive(v, f'{what}.{k}'))
+    return t
 
 
 def load_course(path: str) -> Course:
