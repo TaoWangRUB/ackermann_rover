@@ -713,10 +713,11 @@ TEST(RaceLeastViolation, RoverThatCannotStayOnTheTrackGetsLessExcursionThanThePl
 
 // D11: a rover beyond the border takes, among the candidates within reach, the one of least
 // excursion. The rover starts 0.25 m off, beyond the border, so every candidate is refused for room
-// and logged with that reason (planRace evaluates them again for curvature and reach, but the log
-// entry is not updated). The comparison is therefore against all 128 candidates, a superset of
-// those within reach: stricter than D11 asks, and it holds here because on this straight at 3 m/s
-// the candidate of least excursion is within reach. The reach-first order itself is held by
+// and logged with that reason; planRace evaluates them again for curvature and reach and records
+// the reach in the log entry (reach_evaluated, within_reach; a curvature violator has none). The
+// comparison is against the candidates within reach only. The ranking quantises the room violation
+// (excursion / lane_limit_m - 1) to 1e-6, so "least excursion" holds up to lane_limit_m * 1e-6.
+// The reach-first order itself is held by
 // PastTheBorderTakesAReachableCandidateNotTheFastestWayBack.
 TEST(RaceLeastViolation, RoverAlreadyOutsideTheTrackGetsTheLeastExcursionWithinReach)
 {
@@ -742,12 +743,16 @@ TEST(RaceLeastViolation, RoverAlreadyOutsideTheTrackGetsTheLeastExcursionWithinR
   }
   ASSERT_NE(sel, nullptr);
   EXPECT_LE(s0.v, plan.profile.maxStartSpeed() + rp.speed_tolerance_mps);   // the selected is within reach
+  EXPECT_TRUE(sel->reach_evaluated);
+  EXPECT_TRUE(sel->within_reach);
+  const double quantum = rp.lane_limit_m * 1e-6;   // the ranking's quantum of the room violation
   int eligible = 0;
   for (const auto & c : info.log) {
+    if (!c.reach_evaluated || !c.within_reach) {continue;}   // beyond reach, or a curvature violator
     ++eligible;
-    EXPECT_LE(sel->lane_excursion, c.lane_excursion + 1e-9) << "candidate " << c.id;
+    EXPECT_LE(sel->lane_excursion, c.lane_excursion + quantum) << "candidate " << c.id;
   }
-  EXPECT_EQ(eligible, 128);
+  EXPECT_GE(eligible, 2);
   EXPECT_GE(sel->lane_excursion, 0.25 - 1e-6);
 }
 

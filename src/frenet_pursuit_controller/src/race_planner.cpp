@@ -364,7 +364,9 @@ bool FrenetPlanner::planRace(
       ci.cost = rp.w_time * t / t_ref +
         rp.w_line * line_sum / static_cast<double>(i_cost + 1) / (half * half) +
         rp.w_switch * sw * sw + rp.w_jerk * J;
-      if (start.v > ceiling + rp.speed_tolerance_mps) {
+      ci.reach_evaluated = true;
+      ci.within_reach = !(start.v > ceiling + rp.speed_tolerance_mps);
+      if (!ci.within_reach) {
         return "reach";
       }
       ci.valid = true;
@@ -475,6 +477,13 @@ bool FrenetPlanner::planRace(
       RaceCand c;
       const std::string why = evaluate(sc, false, &c);
       if (why != "curvature") {
+        // The reach was evaluated now: the log entry of the room refusal records it (nothing else).
+        for (auto & ci : rejected_log) {
+          if (ci.id == c.info.id) {
+            ci.reach_evaluated = c.info.reach_evaluated;
+            ci.within_reach = c.info.within_reach;
+          }
+        }
         lv.push_back(std::move(c));
       }
     }

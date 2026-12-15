@@ -1202,12 +1202,16 @@ struct RaceLapSetup
   std::vector<Point2> path;
   std::size_t i_start{0}, i_end{0};
   double station0{0.0};
+  std::string csv_path;
 };
 
 // Returns "" or the reason it failed.
 std::string loadRaceLap(RaceLapSetup * out)
 {
-  const std::string csv = kConfigDir + "/../../course_map/config/courses/race_original_race_line.csv";
+  const char * line_env = std::getenv("RACE_LAW_LINE");   // path of a race line CSV; unset: the course's file
+  const std::string csv = line_env ? std::string(line_env) :
+    kConfigDir + "/../../course_map/config/courses/race_original_race_line.csv";
+  out->csv_path = csv;
   out->line = std::make_shared<RaceLine>();
   const std::string err = out->line->load(csv);
   if (!err.empty()) {return err;}
@@ -1470,7 +1474,9 @@ TEST_F(SimSpeed, DISABLED_RaceStepTrace)
 // chicane window (CSV s_m 136 to 144) of "pp" and of the best other variant at 6 m/s, as
 // measured. Environment: RACE_LAW_SPEEDS (e.g. "5,6"), RACE_LAW_VARIANTS (e.g. "pp,ff"),
 // RACE_LAW_PLANTS ("measured", "slow"), RACE_LAW_OUT (the folder, which must exist),
-// RACE_STEP_PERIOD (control period, s).
+// RACE_STEP_PERIOD (control period, s), RACE_LAW_LINE (another race line CSV in place of the
+// course's; table.txt names the file used; DISABLED_RaceStepTrace follows it too and does not
+// name it).
 namespace
 {
 
@@ -1536,10 +1542,12 @@ TEST_F(SimSpeed, DISABLED_RaceSteeringLaw)
     "# lane offset: signed, left positive, of base_link from the lane centre built from the CSV "
     "(line point - d_m x left normal); limit 0.197 m. chicane = CSV s_m 136 to 144.\n"
     "# race cost weight w_time used: %s\n"
+    "# race line CSV used: %s\n"
     "# ff feedback lengths: race lookahead_time_s %.3f / 1.41 = %.4f s, lookahead_max_m %.2f / 1.41 "
     "= %.4f m, damping 0.71.\n"
     "%5s %-12s %-8s %-22s %7s %7s %7s %-16s %8s %8s %7s %-9s %7s\n",
-    period, (w_time_env ? w_time_env : "the race file's"), base.pursuit.lookahead_time_s,
+    period, (w_time_env ? w_time_env : "the race file's"), ls.csv_path.c_str(),
+    base.pursuit.lookahead_time_s,
     base.pursuit.lookahead_time_s / 1.41,
     base.pursuit.lookahead_max_m, base.pursuit.lookahead_max_m / 1.41, "v", "variant", "plant",
     "end", "t_lap", "trk_max", "trk_p95", "lane_max@stn", "chic_min", "chic_max", "chic_w", "plans",

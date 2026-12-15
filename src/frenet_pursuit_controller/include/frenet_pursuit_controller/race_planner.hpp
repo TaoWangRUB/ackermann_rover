@@ -124,6 +124,11 @@ struct RaceCandidateInfo
   double S{0.0};
   double d_end{0.0};
   double time_s{0.0};     ///< time to cover the cost distance
+  /// Whether the reach was evaluated for this candidate (not for those refused for room before the
+  /// least-violation block, nor for curvature violators) and, if so, whether the start speed is
+  /// within speed_tolerance_mps of the profile's ceiling (the notion of the ranking key).
+  bool reach_evaluated{false};
+  bool within_reach{false};
   std::vector<Point2> points;   ///< 60 points along it, path frame (when the log is asked for)
 };
 
