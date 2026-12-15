@@ -19,7 +19,18 @@
 # run_scenario.sh does not take a stopping session for a running one. The
 # container's copy stays until the next start; the scenario runner checks
 # that the session it names still runs.
+# Last, it runs `fastdds shm clean` in the container (which shares /dev/shm with
+# the host). The tool removes the shared-memory segments and ports of Fast DDS
+# whose lock file no process holds; files of running nodes, of this or any
+# other session, stay. Earlier sessions had left such files (2026-12-15: 66
+# segments with no session running; why was not looked for), and with the
+# session's profile a segment has 17.5 MB, about 0.5 GB for a whole session.
+# It does not remove port files that have no lock file (99 of 52 kB each were
+# left that way). The tool checks and deletes in two steps: a process starting
+# in that instant could lose its lock file. If the tool cannot run or does not
+# answer within 30 s, that is a warning and the stop goes on.
 set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 DOMAIN="78"
 DRY_RUN=false
@@ -42,6 +53,25 @@ remove_session_env() {
     if [[ -f "${SESSION_ENV_FILE}" ]]; then
         rm -f "${SESSION_ENV_FILE}"
         log "removed ${SESSION_ENV_FILE}"
+    fi
+}
+
+# Remove the Fast DDS shared-memory files whose lock no running process holds.
+clean_shm() {
+    local out
+    # Exec only, so dc.sh's Tailscale resolution is not needed (as in start_sim_session.sh).
+    # The mode is set after dc.sh is read: reading it loads the machine's own setting.
+    # In a bash of its own, so that `timeout` can end a docker that does not answer.
+    # shellcheck disable=SC2016
+    if out=$(timeout 30 bash -c '
+                source "$1/lib/dc.sh"
+                export ROS_DDS_MODE=local
+                dcomp exec -T ackermann_slam bash -c \
+                    "source /opt/ros/\${ROS_DISTRO}/setup.bash && fastdds shm clean"
+            ' _ "${SCRIPT_DIR}" 2>/dev/null); then
+        log "shared memory: $(printf '%s\n' "${out}" | grep -E 'in use|cleaned' | paste -sd, | sed 's/,/, /g')"
+    else
+        log "WARNING: unused shared-memory files not removed (fastdds shm clean did not run in the container)"
     fi
 }
 
@@ -89,7 +119,7 @@ stop_part() {
 }
 
 if [[ -z "$(session_pids)" ]] && ! tmux has-session -t "${NAME}" 2>/dev/null; then
-    ${DRY_RUN} || remove_session_env
+    ${DRY_RUN} || { remove_session_env; clean_shm; }
     log "No session ${NAME} is running."
     exit 0
 fi
@@ -108,6 +138,7 @@ if ${DRY_RUN}; then
     done
     tmux has-session -t "${NAME}" 2>/dev/null && echo "tmux session ${NAME}: would be closed"
     [[ -f "${SESSION_ENV_FILE}" ]] && echo "${SESSION_ENV_FILE}: would be removed"
+    echo "Fast DDS shared-memory files whose lock no running process holds: would be removed (fastdds shm clean)"
     exit 0
 fi
 
@@ -133,6 +164,7 @@ if tmux has-session -t "${NAME}" 2>/dev/null; then
     log "tmux session ${NAME} closed"
 fi
 
+clean_shm
 left=$(session_pids)
 if [[ -n "${left}" ]]; then
     log "WARNING: still running: ${left//$'\n'/ }"

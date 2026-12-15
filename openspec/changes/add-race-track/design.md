@@ -185,8 +185,25 @@ Measured in the laps of 2026-12-14 or read from the code; tasks section 6.
   run without a profile) is smaller than one image. With a 16 MB segment (a test value) the
   lane node receives 30.3 frames per simulated second and processes 15.2 (its rate limit)
   against 19 to 21 and 12 before; one variable between the two sessions. An explicit profile
-  with the default segment was worse (22 %): not explained; the real rover's profile is of
-  that kind and was not measured.
+  with the default segment was worse (22 %): not explained. It does not carry over to the
+  rover: in a session rmw_fastrtps (8.4.3, read by a reviewer) appends its own default
+  shared-memory and UDP transports after the profile's because of
+  ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST, so a session participant has four transports and
+  the profile's segment is the one used only because it comes first; the rover sets no
+  discovery range. The rover's own profile has a default-size segment too; whether it loses
+  frames was not measured.
   Effect at race speed: the position check's "4.0 m without a lane pose" is 0.4 s at 10 m/s,
-  and random frame gaps of that length end laps (S10, N2, C3). No setting is changed yet: the
-  fix is the user's decision.
+  and random frame gaps of that length end laps (S10, N2, C3).
+  Fix (user, 2026-12-15; task 6.8): simulator sessions load `config/fastdds_sim_session.xml`
+  (shared-memory segment 16 MB, the measured value) through the session environment. The
+  rover's profiles are unchanged. With it the lane node gets every frame (15.1 processed per
+  second at 10 m/s, no gap above 0.066 s), the hall scenarios give their earlier verdicts and
+  two 10 m/s laps passed without a position event (log/scenario_checks/transport_profile/).
+  Known with it (review of 2026-12-15, read from the Fast DDS 2.14.6 source): a session holds
+  about 18 MB of shared memory per participant while it runs (about 0.5 GB), a clean stop
+  frees it (measured: nothing left). Processes that do not end cleanly leave files: 66
+  default-size segments of earlier sessions lay in /dev/shm with no session running. The
+  session stop now runs `fastdds shm clean` (removes only files whose lock no process holds),
+  and the session start refuses without the profile file, because Fast DDS goes on with its
+  defaults when it cannot read it (log/scenario_checks/profile_hardening/).
+  Open: the same count on the real rover (its profile uses the default segment).

@@ -388,6 +388,17 @@ export ROS_DDS_MODE=local
 # Environment of every process of the session (dc.sh passes it to each
 # `dcomp exec`, including those of the start_*.sh scripts).
 SESSION_ENV="SIM_SESSION=${NAME} ROS_DOMAIN_ID=${DOMAIN} ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS= GZ_PARTITION=${NAME} GZ_IP=127.0.0.1"
+# Fast DDS profile of simulator sessions: a shared-memory segment that holds a camera image
+# (config/fastdds_sim_session.xml says why; the rover does not use it). Fast DDS only logs an
+# error for a profile file it cannot read and goes on with its defaults, so check here that the
+# file is there (not that its content is valid).
+# The nodes read it at /workspace, which is the main checkout also when this runs in a worktree.
+SESSION_PROFILE="config/fastdds_sim_session.xml"
+SESSION_PROFILE_ROOT="$(dc_worktree_main)"
+SESSION_PROFILE_ROOT="${SESSION_PROFILE_ROOT:-${PROJECT_DIR}}"
+[[ -r "${SESSION_PROFILE_ROOT}/${SESSION_PROFILE}" && -s "${SESSION_PROFILE_ROOT}/${SESSION_PROFILE}" ]] \
+    || { echo "ERROR: ${SESSION_PROFILE_ROOT}/${SESSION_PROFILE} is missing or empty: without it the session's nodes lose camera images" >&2; exit 1; }
+SESSION_ENV+=" FASTRTPS_DEFAULT_PROFILES_FILE=/workspace/${SESSION_PROFILE} FASTDDS_DEFAULT_PROFILES_FILE=/workspace/${SESSION_PROFILE}"
 if [[ "${GUI}" == "true" ]]; then
     SESSION_ENV+=" DISPLAY=${DISPLAY:-:0}"
 fi
