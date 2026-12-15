@@ -12,7 +12,8 @@ Full design with numbers and sources: `artifacts/ai/race-track/design.md` (2026-
 - D2b Race sampling (`FollowLane.race_sampling`, off by default; `FrenetPlanner::planRace`):
   128 sideways candidates round the race line, each with its own speed profile, within
   +-0.147 m of the lane centre; cost = time + distance from the line + switch + jerk (weights
-  1.0 / 0.3 / 0.1 / 0.01: first values, not tuned).
+  1.0 / 0.3 / 0.1 / 0.01: first values, not tuned; the race file sets the time weight to 0
+  since D13).
   The sample numbers are measured, not taken over (log/scenario_checks/race_sampling/final.md,
   results_B1.md, results_B2.md): one sideways horizon of 0.75 s (the time a quintic across the
   whole room needs at 3 m/s^2; calculated laps get no faster with a longer one; the 4 s of a
@@ -24,12 +25,13 @@ Full design with numbers and sources: `artifacts/ai/race-track/design.md` (2026-
   curvature costs 3.6 s a lap at 5 m/s and 7.7 s at 10 m/s by calculation
   (artifacts/ai/race-track/evidence/curvature/result.txt).
   If no candidate is within the limits and free, the one of least violation that is free of
-  collisions is taken (TUM arXiv 2403.18643 II-E): room before reach, so one that stays in the
-  room wins. A rover inside the lane limit (0.197 m, `race_lane_limit_m`) takes none that passes
+  collisions is taken (TUM arXiv 2403.18643 II-E): reach before room since D11 (room before
+  reach until 2026-12-15). A rover inside the lane limit (0.197 m, `race_lane_limit_m`) takes none that passes
   it while one that stays inside exists: if those are all blocked the plain plan stops for what
-  blocks them. If none can stay inside (close to the edge and heading out) the least excursion
-  is taken, as for a rover already beyond it; the plain plan is not bound to the limit and
-  comes back more slowly. The plain plan only if none is left, or in the last metre before the
+  blocks them. If none can stay inside (close to the edge and heading out), or the rover is
+  already beyond it, the same order applies without that bound: among the candidates within
+  reach the least excursion (D11); the plain plan is not bound to the limit and comes back
+  more slowly. The plain plan only if none is left, or in the last metre before the
   goal.
   `race_combined_accel` (3.0 m/s^2 shared between sideways and along, TUM arXiv 2403.18643
   eq. 9) exists and is off: at 7 m/s, one run each, the lap with it aborted and the lap without
@@ -86,6 +88,58 @@ Full design with numbers and sources: `artifacts/ai/race-track/design.md` (2026-
   Simulator, one lap each, Rover Speed Rate, real-time factor 0.28 to 0.35, so indicative
   (steer_ff/): 6 m/s pure pursuit 0.222 m FAIL; this setting 0.162 m at 6 m/s, 0.149 m at
   7 m/s, 0.163 m at 8 m/s, all PASS.
+- D11 The plan of least violation ranks reach before room (2026-12-15). The room (0.147 m) is a
+  margin for the tracking error inside the lane limit (0.197 m); the grip limit is physical
+  (user, 2026-12-15: physical limits, not the lane centre). Order: a candidate whose start
+  speed is above its profile's ceiling by more than `speed_tolerance_mps` ranks by its reach
+  violation, all others equal; then the room violation, then the cost. The lane limit stays
+  as it was: a rover inside it takes no candidate that passes it while one that stays inside
+  exists. Race planner only (planRace).
+  Why (measured, race_ladder/lap10_lane/): in a 10 m/s lap the rover was 3 mm past the room on
+  a bend exit at 6.36 m/s; all 128 candidates were refused for room and the old order took the
+  fastest way back into the room: curvature 0.279 1/m (11 m/s^2 sideways) with the speed
+  profile starting at 4.47 m/s. The rover braked in the bend and spun.
+  With the new order (race_ladder/marker_along/, one 10 m/s lap, PASS, real-time factor 0.27):
+  two plans of least violation at station 65 and 78 m with 0 of 128 candidates valid took
+  curvatures of 0.09 and 0.19 1/m and profiles starting within 0.05 m/s of the rover's speed.
+  A unit test holds the event (fails with the old order).
+  Accepted with it: a rover inside the room but too fast for every candidate that stays in the
+  room now takes the candidate within reach that leaves the room least, up to the lane limit,
+  where the old order took the in-room candidate with the least overspeed. The plan then has
+  less or no margin for the tracking error; the barriers stand 0.5 m beyond the lines (D3).
+- D12 The lane border is the hard limit of a race plan, not the band round the lane centre
+  (user, 2026-12-15: "as long as the rover is not touching the lane border it is allowed").
+  A candidate is refused for room only when its path passes `race_lane_limit_m` (0.197 m from
+  the lane centre: the body just inside the painted line). `race_half_room_m` (0.147 m) stays
+  as the band in which every candidate ends (the border less 0.05 m for the tracking error)
+  and as the scale of the cost terms: a plan aims inside the band, the rover may be anywhere
+  inside the border. Race planner only (planRace).
+  Why (measured, race_ladder/lap10_lane/): the band was checked from a plan's first point, so
+  a rover at 0.150 m, 47 mm inside the border, had all 128 candidates refused and fell to the
+  plan of least violation (D11 repaired the choice there, not the cause).
+  First part of P0 (task 6.0); the offline line's own width and the cost (6.2) are separate.
+  Alone it made the laps worse (race_ladder/lane_border/, 10 m/s, one lap each): B1 FAIL with a
+  lane offset of 0.205 m, B2 ABORTED at 0.307 m; offline model 0.165 to 0.209 m. With the cost
+  still putting time first (P1) a plan may now run to the border, and the planner spends the
+  margin that was held back for the tracking error. D12 stands only together with D13.
+- D13 The race cost has no time term (2026-12-15, task 6.2): `race_w_time: 0.0` in the race
+  file. The cost is the distance from the race line, the switch and the jerk term (0.3 / 0.1 /
+  0.01 as before; only their ratios count now). The default in the code stays 1.0; race file
+  only.
+  Why: the references' costs pull to the race line and its speed and have no time term (TUM
+  arXiv 2403.18643 section II-F). Here every candidate takes its speed from its own profile at
+  the limits, so there is no speed term to add.
+  Measured in the offline model, not the simulator (race_ladder/cost_line/compare.txt: the
+  race file's steering, 5, 6, 8 and 10 m/s, two plants): largest lane offset at 10 m/s 0.130 m
+  with no time term, under the border rule and the band rule alike, against 0.209 m (border)
+  and 0.165 m (band) with time first; largest distance from the race line 0.085 m in every
+  row; the 10 m/s lap takes 44.88 s against 44.00 s. The variant was chosen by a rule fixed
+  before the runs (every lap finished inside 0.197 m, 10 m/s not worse than 0.165 m; the
+  border rule first).
+  Simulator (race_ladder/cost_line/, one 10 m/s lap, real-time factor 0.44): PASS, lane max
+  0.133 m, 3 % of the plans end off the race line (31 to 35 % with time first), the rover
+  within 0.037 m of the race line above 3 m/s. A second lap ended on the start straight by
+  P7, not by the planner.
 
 ## Open problems (review of 2026-12-15)
 
@@ -123,3 +177,16 @@ Measured in the laps of 2026-12-14 or read from the code; tasks section 6.
 - P6 6 m/s with the zone off: 2 of 3 laps passed, all three past station 80 m (lane max 0.168,
   0.2015 and 0.189 m against 0.197 m; all below a real-time factor of 0.40). The margin is
   lost at the chicane near station 141 m at about 2.2 m/s. Cause and change: D10.
+- P7 Camera frames are lost on the way to the lane node (found 2026-12-15, simulator, rover
+  standing; log/scenario_checks/frame_loss/). Gazebo publishes all 30 frames per simulated
+  second and a small message of the same tick arrives complete, but the 921 kB image reaches a
+  loss-tolerant reader (the lane node, RTAB-Map's image sync) at 67 %; a reliable reader gets
+  96 %. Cause: Fast DDS's shared-memory segment (549408 bytes by default; the session's nodes
+  run without a profile) is smaller than one image. With a 16 MB segment (a test value) the
+  lane node receives 30.3 frames per simulated second and processes 15.2 (its rate limit)
+  against 19 to 21 and 12 before; one variable between the two sessions. An explicit profile
+  with the default segment was worse (22 %): not explained; the real rover's profile is of
+  that kind and was not measured.
+  Effect at race speed: the position check's "4.0 m without a lane pose" is 0.4 s at 10 m/s,
+  and random frame gaps of that length end laps (S10, N2, C3). No setting is changed yet: the
+  fix is the user's decision.

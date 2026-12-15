@@ -253,6 +253,7 @@ TEST_F(SimSpeed, FilesGiveTheAskedLimits)
 
   // The rover's files alone keep the rover's values.
   const FrenetPursuitParams rover = pluginParams(kRoverFiles, "rover");
+  EXPECT_DOUBLE_EQ(rover.race.w_time, 1.0);   // the race file alone sets the race cost
   EXPECT_DOUBLE_EQ(rover.planner.speed.v_max, 0.30);
   EXPECT_DOUBLE_EQ(rover.planner.speed.v_min, 0.30);
   EXPECT_DOUBLE_EQ(rover.planner.speed.accel_max, 0.5);
@@ -416,6 +417,8 @@ TEST_F(SimSpeed, RaceFileGivesTheAskedLimits)
   EXPECT_DOUBLE_EQ(race.fffb.length_time_s, 0.284);
   EXPECT_DOUBLE_EQ(race.fffb.length_max_m, 2.13);
   EXPECT_DOUBLE_EQ(race.fffb.damping, 0.71);
+  // No time term in the race cost: it pulls to the race line (design add-race-track, 6.2).
+  EXPECT_DOUBLE_EQ(race.race.w_time, 0.0);
 }
 
 // Every step of the race speed keeps the rover inside the track's lines in the model
@@ -1523,6 +1526,7 @@ TEST_F(SimSpeed, DISABLED_RaceSteeringLaw)
   const std::vector<std::string> want_plants = splitList(std::getenv("RACE_LAW_PLANTS"),
       {"measured", "slow"});
 
+  const char * w_time_env = std::getenv("RACE_LAW_W_TIME");   // unset: the race file's value
   std::ofstream table(out_dir + "/table.txt");
   ASSERT_TRUE(table.is_open()) << "cannot write " << out_dir << " (does the folder exist?)";
   char row[2560];
@@ -1531,10 +1535,12 @@ TEST_F(SimSpeed, DISABLED_RaceSteeringLaw)
     "race files, race sampling on.\n"
     "# lane offset: signed, left positive, of base_link from the lane centre built from the CSV "
     "(line point - d_m x left normal); limit 0.197 m. chicane = CSV s_m 136 to 144.\n"
+    "# race cost weight w_time used: %s\n"
     "# ff feedback lengths: race lookahead_time_s %.3f / 1.41 = %.4f s, lookahead_max_m %.2f / 1.41 "
     "= %.4f m, damping 0.71.\n"
     "%5s %-12s %-8s %-22s %7s %7s %7s %-16s %8s %8s %7s %-9s %7s\n",
-    period, base.pursuit.lookahead_time_s, base.pursuit.lookahead_time_s / 1.41,
+    period, (w_time_env ? w_time_env : "the race file's"), base.pursuit.lookahead_time_s,
+    base.pursuit.lookahead_time_s / 1.41,
     base.pursuit.lookahead_max_m, base.pursuit.lookahead_max_m / 1.41, "v", "variant", "plant",
     "end", "t_lap", "trk_max", "trk_p95", "lane_max@stn", "chic_min", "chic_max", "chic_w", "plans",
     "max_fall");
@@ -1555,6 +1561,7 @@ TEST_F(SimSpeed, DISABLED_RaceSteeringLaw)
         p.planner.speed.v_max = v;
         p.planner.speed.max_length_m = std::max(2.0, v * p.planner.horizon_max_s + 1.0);
         p.race.enabled = true;
+        if (w_time_env) {p.race.w_time = std::stod(w_time_env);}
         if (!var.file) {
           // the race files may set the law and the yaw-rate speed: each variant sets both itself
           p.steering_law = var.ff ? SteeringLaw::kFeedforwardFeedback : SteeringLaw::kPurePursuit;

@@ -192,8 +192,8 @@ public:
   /// enables it; plan() is untouched): candidates to end offsets over the room that path (the
   /// offsets of the reference samples from the lane centre) leaves, each with its own speed
   /// profile. True with the cheapest valid candidate in out. If none is valid and free, the
-  /// free one of least violation (room, then reach, then cost; never one that curves too much,
-  /// and while the rover is within RaceParams::lane_limit_m none that leaves it). False only if
+  /// free one of least violation (reach, then the excess over the lane limit, then cost; never one that curves too much,
+  /// and while the rover is within RaceParams::lane_limit_m none that leaves it while one that stays within it exists). False only if
   /// none is left or less than a metre of path is left (the caller plans with plan()). prev_d_end: the end offset of the previous plan. info: counts, and with
   /// want_log every candidate with its reason and cost.
   bool planRace(

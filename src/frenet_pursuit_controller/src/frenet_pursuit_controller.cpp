@@ -124,8 +124,8 @@ void FrenetPursuitController::loadParameters(const rclcpp_lifecycle::LifecycleNo
         throw std::runtime_error("FrenetPursuitController: " + p + "race_sampling: " + err);
       }
       race_line_ = line;
-      RCLCPP_INFO(logger_, "%s: race sampling on the race line %s (%zu samples), room +-%.3f m%s",
-        plugin_name_.c_str(), file.c_str(), line->x.size(), rc.half_room_m,
+      RCLCPP_INFO(logger_, "%s: race sampling on the race line %s (%zu samples), plans end within +-%.3f m, refused beyond +-%.3f m%s",
+        plugin_name_.c_str(), file.c_str(), line->x.size(), rc.half_room_m, rc.lane_limit_m,
         rc.samples_file.empty() ? "" : (", candidates to " + rc.samples_file).c_str());
     }
   }

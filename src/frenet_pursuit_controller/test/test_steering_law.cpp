@@ -440,6 +440,7 @@ TEST_F(SteeringLawModel, SelectionParameterAndDefault)
     frenet_pursuit_controller::SteeringLaw::kPurePursuit);
   EXPECT_EQ(FrenetPursuitParams().yaw_rate_speed, YawRateSpeed::kCommand);
   const FrenetPursuitParams sim = pluginParams(kSimFiles, "law_default_sim");
+  EXPECT_DOUBLE_EQ(sim.race.w_time, 1.0);   // the hall file keeps the race cost default
   EXPECT_EQ(sim.steering_law, frenet_pursuit_controller::SteeringLaw::kPurePursuit);
   EXPECT_EQ(sim.yaw_rate_speed, YawRateSpeed::kCommand);
   const FrenetPursuitParams rover = pluginParams(kRoverFiles, "law_default_rover");
