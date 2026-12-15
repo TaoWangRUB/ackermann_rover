@@ -195,8 +195,36 @@
      starts the command falls no more than at the cycles between plans (0.01 m/s for the grid).
   5. Simulator, PX4 Rover Speed Rate: guard tests, hall lane keep as before, one 10 m/s lap
      PASS; the speed loss over 1.0 s and 0.3 s reported against the numbers above.
+  WITHDRAWN 2026-12-15 before any code change (steps 2 to 5 not done): braking from the
+  rover's own speed at only `decel_max` is worse than the drop, by calculation. Under the same
+  braking an excess in v^2 stays: 0.1 m/s too fast at 8.44 m/s is 1.7 m^2/s^2, which at a bend
+  of radius r taken at 3.0 m/s^2 gives 3.0 + 1.7 / r sideways (4.7 m/s^2 in the hairpin of
+  1.0 m, 3.6 at 3 m). The drop is what brings the rover back onto the braking curve; it costs
+  0.03 to 0.17 m/s^2 in the strongest second of braking (step 1). The existing test
+  `LeastViolationWhenTheRoverIsOffCentreOrTooFast` states this property (the plan of least
+  violation asks less sideways acceleration than the plain plan: 3.03 against 3.20 m/s^2
+  today) and would fail with the change (expected about 5 m/s^2; not run).
+  What stays open is the large drop inside a bend (L10: 1.9 m/s, braking at 3 to 7 m/s^2,
+  spin): how hard the rover may brake there is the grip left beside the sideways load, which
+  is not measured. So 6.4 (grip) comes first; then this task: shed the excess at the measured
+  grip limit, less on a curved stretch.
 - [ ] 6.4 P3: grip (skid pad, straight braking) and sideways tracking at 5, 7 and 10 m/s
   measured before any 10 m/s lap; the `feedforward_feedback` steering law tried at race speed.
+  State 2026-12-15: the steering law is D10 (done); the sideways tracking per speed comes with
+  the laps of section 7. Open: the grip. Read from the model (ackermann_rover.urdf, all four
+  wheels): ODE friction `mu` 0.5, `mu2` 1.0, `fdir1` along the wheel's axis; if the simulator
+  applies `mu` along the axis, the sideways limit is 0.5 g = 4.9 m/s^2 (hypothesis, to be
+  measured). Needed by 6.3.
+  Finish condition, fixed before the measurement (simulator, PX4 Rover Speed Rate, speed and
+  yaw-rate commands given directly, positions and speeds from the simulator's own pose):
+  1. Skid pad: circles of two radii, both directions once, the speed raised in steps so that
+     v^2 / R goes from 2 m/s^2 to past the limit; per step the sideways acceleration reached
+     (speed x yaw rate), the radius driven and the slip angle. The limit is where the reached
+     value stops following the commanded one.
+  2. Straight braking from two speeds to a standstill: peak and mean deceleration.
+  3. Each number twice; a result counts if the two agree within 10 % and the rover stays
+     upright; otherwise it is reported as inconclusive. No limit or setting is changed by
+     this task.
 - [ ] 6.5 P4: the reference line on gently curving paths. A fix at the source touches hall
   code: the user decides.
 - [ ] 6.6 Plans over 10 ms: cause (R7c: max 26.3 ms, planRace alone 7.1 ms).
@@ -246,8 +274,22 @@ Finish condition of a step V (5, 6, 7, 8, 9, 10 m/s): race_lap_original passes i
 `--race-speed V` in Rover Speed Rate, at a real-time factor of at least 0.40, in two laps; the
 guard tests of 4.5 pass and the hall scenarios of 4.2 are unchanged before each commit. A lap
 below 0.40 is indicative only. Changes are tried in the offline model (6.1) before a lap.
+Laps of 2026-12-15 evening on c457262 (log/scenario_checks/race_ladder/final_steps/table.txt,
+three per speed, Rover Speed Rate): 14 of 14 completed laps PASS, lane max 0.116 to 0.156 m
+(limit 0.197 m), position confirmed in every sample, lane node 15.1 frames per simulated
+second (longest gap 0.07 to 0.13 s), no tilt, braking over 1.0 s 3.1 to 3.4 m/s^2. Only one
+lap reached a real-time factor of 0.40 (V5b, 0.427): the laptop gave 0.34 to 0.43, falling
+through the 80 minutes of the run (65 W charger, swap full). So no step met its finish
+condition: steps 7.1 to 7.5 stay open, the laps are indicative. One session start of 15
+failed (V6c: Nav2's bt_navigator stayed unconfigured after the reply to
+/controller_server/change_state was lost; the same failure is in session logs of 2026-12-13
+and of 2026-12-15 12:55, before the Fast DDS profile of 6.8). In V8a and V9b the planner's
+closing summary is of the kind "reset", not "end of the path" (6.7).
 - [ ] 7.1 5 m/s: R5b PASS (RTF 0.46), R5c PASS (RTF 0.35, indicative). One valid lap on the
   final code is missing.
+  On c457262: V5b PASS, 0.122 m, real-time factor 0.427 (valid); V5a PASS 0.124 m (0.37) and
+  V5c PASS 0.116 m (0.395), indicative. Open: a second lap at 0.40 or more on this code (R5b
+  was driven before D9 to D13 and the model change).
 - [ ] 7.2 6 m/s. R6a (2026-12-15, one run): ABORTED at s 80, 0.32 m from the lane centre,
   the same place as R7. Measured in the PX4 log (log/scenario_checks/race_ladder/event_R6a.txt):
   steady cornering at 2.6 to 3.0 m/s^2 with 0.1 deg of slip, then the speed setpoint steps
@@ -265,14 +307,21 @@ below 0.40 is indicative only. Changes are tried in the offline model (6.1) befo
   pursuit 0.222 m FAIL, the new steering 0.162 m PASS.
   With the depth camera moved down (model of 2026-12-15, model_parts/layout_proof/ S6): one lap
   PASS, 0.152 m, real-time factor 0.31.
+  On c457262: V6a PASS 0.118 m (real-time factor 0.39), V6b PASS 0.124 m (0.37), indicative;
+  V6c no run (session start failed).
   Open: two laps at a real-time factor of 0.40 or more.
 - [ ] 7.3 7 m/s (0 of 3 on 2026-12-14, task 5.3). With D9 and D10: one lap PASS, lane max
-  0.149 m, real-time factor 0.28 (indicative, steer_ff/ S2). Open: two laps at 0.40 or more.
+  0.149 m, real-time factor 0.28 (indicative, steer_ff/ S2). On c457262: V7a PASS 0.122 m
+  (0.38), V7b PASS 0.125 m (0.35), V7c PASS 0.127 m (0.38), indicative. Open: two laps at
+  0.40 or more.
 - [ ] 7.4 8 m/s. With D9 and D10: one lap PASS, lane max 0.163 m, real-time factor 0.35
-  (indicative, steer_ff/ S3). Open: two laps at 0.40 or more.
+  (indicative, steer_ff/ S3). On c457262: V8a PASS 0.118 m (0.36), V8b PASS 0.123 m (0.36),
+  V8c PASS 0.125 m (0.37), indicative. Open: two laps at 0.40 or more.
 - [ ] 7.5 9 m/s. With D9 and D10, camera moved down: one lap PASS, lane max 0.158 m (at the
-  chicane), lap 46.3 s, real-time factor 0.30 (indicative, model_parts/layout_proof/ S9). Open:
-  two laps at 0.40 or more.
+  chicane), lap 46.3 s, real-time factor 0.30 (indicative, model_parts/layout_proof/ S9).
+  On c457262: V9a PASS 0.125 m (0.36), V9b PASS 0.156 m (0.34; 3 of 941 samples above
+  0.147 m, at x -6.2 y 8.1, 7 s before the lap's end), V9c PASS 0.122 m (0.36), indicative. Open: two laps at 0.40
+  or more.
 - [x] 7.6 10 m/s. Two laps on 2026-12-15, both ABORTED, by two different causes; neither is the
   steering law (lane offset inside 0.155 m until each event).
   Lap S10 (model_parts/layout_proof/, real-time factor about 0.30): at 8.4 m/s the
