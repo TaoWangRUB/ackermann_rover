@@ -380,6 +380,14 @@ ARGUMENTS = [
                     'measured with a tape on a real floor.',
     ),
     DeclareLaunchArgument(
+        'course_race_line',
+        default_value='false',
+        choices=['true', 'false'],
+        description='SIMULATOR ONLY, race profile: the course\'s route graph runs along its offline race line '
+                    '(<course>_race_line.csv beside the course yaml) instead of the lane centre; the lane '
+                    'map stays the true lane centre. Set by start_sim_session.sh --race-speed.',
+    ),
+    DeclareLaunchArgument(
         'course_markers_first_only',
         default_value='false',
         choices=['true', 'false'],
@@ -420,6 +428,13 @@ ARGUMENTS = [
         default_value='',
         description='TEST SETTING, empty = off. "<along_m>,<across_m>,<yaw_deg>" added to the start '
                     'position (a rover put down carelessly; course_localizer test_start_error).',
+    ),
+    DeclareLaunchArgument(
+        'lane_fit_rate_hz',
+        default_value='',
+        description='Empty (default) = the lane_marking_localizer\'s own rate (max_rate_hz, 5 Hz by image '
+                    'stamp). Only the simulator\'s race speed profile sets it (15, start_sim_session.sh '
+                    '--race-speed: 0.67 m between fits at 10 m/s instead of 2.0 m).',
     ),
     DeclareLaunchArgument(
         'lane_frame_dump',
@@ -599,7 +614,13 @@ def _course_setup(context):
     out_dir = _course_dir()
     actions.append(RegisterEventHandler(OnShutdown(on_shutdown=[OpaqueFunction(
         function=lambda _ctx: shutil.rmtree(out_dir, ignore_errors=True))])))
-    files = generate(course_path, out_dir, base_world, preview=False)
+    race_line = None
+    if LaunchConfiguration('course_race_line').perform(context) == 'true':
+        race_line = os.path.splitext(course_path)[0] + '_race_line.csv'
+        if not os.path.isfile(race_line):
+            raise RuntimeError(f'course_race_line:=true, but there is no race line file {race_line}')
+        actions.append(LogInfo(msg=f'course: the route runs along the race line {race_line}'))
+    files = generate(course_path, out_dir, base_world, preview=False, race_line=race_line)
     if use_gazebo:
         actions.append(SetLaunchConfiguration('gazebo_args', replace_world_arg(gz_args, files['world'])))
         start = _start_pose(course_path, files, LaunchConfiguration('start').perform(context).strip())
@@ -663,6 +684,11 @@ def _course_setup(context):
                                        'marker fit only odometry and lines'))
         actions.append(LogInfo(msg=f'course: {lines} painted lines; the lines seen on {image_topic} '
                                    'correct the course position (lane_markings:=false = markers only)'))
+        # The fit rate only when the launch names one (the race profile); else the node's own.
+        rate = LaunchConfiguration('lane_fit_rate_hz').perform(context).strip()
+        lane_rate = {'max_rate_hz': float(rate)} if rate else {}
+        if rate:
+            actions.append(LogInfo(msg=f'course: lane fits at most {float(rate):g} Hz (lane_fit_rate_hz)'))
         actions.append(Node(
             package='course_map',
             executable='lane_marking_localizer',
@@ -676,7 +702,8 @@ def _course_setup(context):
                          # and 4 mm of floor error without this).
                          'pixel_offset_px': -0.5 if use_gazebo else 0.0,
                          'course_pose_topic': '/course_localizer/pose' if marker_free else '',
-                         'frame_dump_file': LaunchConfiguration('lane_frame_dump').perform(context).strip()}],
+                         'frame_dump_file': LaunchConfiguration('lane_frame_dump').perform(context).strip(),
+                         **lane_rate}],
         ))
     elif lines > 0 and not marker_free:
         actions.append(LogInfo(msg='course: lane_markings:=false, the course position from the markers alone'))

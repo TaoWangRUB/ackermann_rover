@@ -114,7 +114,9 @@
 #ifndef FRENET_PURSUIT_CONTROLLER__FRENET_PURSUIT_HPP_
 #define FRENET_PURSUIT_CONTROLLER__FRENET_PURSUIT_HPP_
 
+#include <fstream>
 #include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -157,6 +159,8 @@ struct FrenetPursuitParams
   YawRateSpeed yaw_rate_speed{YawRateSpeed::kCommand};
   /// Passing a blocked lane through the oncoming lane; off by default.
   LaneBorrowParams borrow;
+  /// Race sampling round an offline race line (race_planner.hpp; SIMULATOR ONLY, off by default).
+  RaceParams race;
   /// Control period: 1 / controller_frequency until the plugin has measured it.
   double control_period_s{0.1};
   int replan_every_n_cycles{5};
@@ -298,6 +302,31 @@ struct StepResult
   bool wait_counts_as_progress{false};
   bool wait_limit_reached{false};
   double blocked_total_s{std::numeric_limits<double>::quiet_NaN()};
+  /// Race sampling (params.race.enabled): this cycle's plan came from planRace (race_plan), or
+  /// planRace found no valid candidate and plan() was used (race_fallback); the candidates tried
+  /// and valid ones, and the chosen end offset (race_d_end, from the race line).
+  bool race_plan{false};
+  bool race_fallback{false};
+  int race_candidates{0};
+  int race_valid{0};
+  double race_d_end{0.0};
+  double race_T{0.0};   ///< horizon of the chosen candidate (s)
+  /// planRace took the candidate of least violation (none was within the limits and free): the
+  /// larger part of its violation was the room (race_least_room) or the reach, and its value.
+  bool race_least{false};
+  bool race_least_room{false};
+  double race_least_value{0.0};
+  double race_lane_offset{0.0};   ///< base_link's offset from the lane centre at the plan's start (m)
+  double race_v{0.0};             ///< the start speed of the plan (m/s)
+  double race_us{0.0};  ///< wall time of planRace alone (plan_time_us also holds the samples file and a fallback plan)
+  int race_checks{0};   ///< collision pose checks of planRace
+  int race_rej_room{0};
+  int race_rej_curvature{0};
+  int race_rej_reach{0};
+  int race_rej_collision{0};
+  /// Set on the first cycle on a path that is not the race line (more than race.max_off_line_m
+  /// from it): the reason; that path is driven without race sampling.
+  std::string race_error;
 };
 
 class FrenetPursuit
@@ -314,6 +343,8 @@ public:
   /// used on this path (the no-borrow zones are not known in its frame).
   std::string setPath(const std::vector<Point2> & points, bool borrow_on_path = true);
   bool hasPath() const {return ref_.valid();}
+  /// The race line for race sampling (params.race.enabled); null: none, no sampling.
+  void setRaceLine(std::shared_ptr<const RaceLine> line);
 
   /// Absolute speed limit in m/s; 0 or less: none.
   void setSpeedLimit(double v);
@@ -370,8 +401,22 @@ private:
   /// sight's part beyond it seen recently; a sight beyond the path's end is not in view).
   bool stretchInView(const ViewFn & in_view, const ViewFn & in_view_recent) const;
 
+  /// Race sampling: matches the new reference line to the race line (sets race_path_ok_ and
+  /// race_error_).
+  void matchRace();
+  /// Appends the candidates of this plan to the samples file.
+  void writeRaceSamples(const Pose2 & pose, double v, double now, const RacePlanInfo & info);
+
   FrenetPursuitParams params_;
   FrenetPlanner planner_;
+  std::shared_ptr<const RaceLine> race_line_;
+  RacePath race_path_;
+  bool race_path_ok_{false};
+  std::string race_error_;
+  bool race_error_pending_{false};
+  double race_prev_d_end_{0.0};
+  long race_plans_{0};
+  std::ofstream race_samples_;
   ReferenceLine ref_;
   std::vector<Point2> path_points_;
   LaneCorridor corridor_;

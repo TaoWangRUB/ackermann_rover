@@ -102,6 +102,34 @@ void FrenetPursuitController::loadParameters(const rclcpp_lifecycle::LifecycleNo
   sp.max_length_m = std::max(2.0, sp.v_max * fp.planner.horizon_max_s + 1.0);
   collision_check_ = declareAndGet(node, p + "collision_check", true);
 
+  // Race sampling round an offline race line (SIMULATOR ONLY; off by default).
+  {
+    RaceParams & rc = fp.race;
+    rc.enabled = declareAndGet(node, p + "race_sampling", false);
+    const std::string file = declareAndGet(node, p + "race_line_file", std::string());
+    rc.half_room_m = declareAndGet(node, p + "race_half_room_m", rc.half_room_m);
+    rc.lane_limit_m = declareAndGet(node, p + "race_lane_limit_m", rc.lane_limit_m);
+    rc.samples_file = declareAndGet(node, p + "race_samples_file", std::string());
+    rc.w_time = declareAndGet(node, p + "race_w_time", rc.w_time);
+    rc.w_line = declareAndGet(node, p + "race_w_line", rc.w_line);
+    rc.w_switch = declareAndGet(node, p + "race_w_switch", rc.w_switch);
+    rc.w_jerk = declareAndGet(node, p + "race_w_jerk", rc.w_jerk);
+    // Friction circle in the race speed profiles: the lateral and the longitudinal acceleration
+    // share the limit (TUM arXiv 2403.18643, eq. 9a-c). Race profiles only.
+    sp.combined_accel = declareAndGet(node, p + "race_combined_accel", false);
+    if (rc.enabled) {
+      auto line = std::make_shared<RaceLine>();
+      const std::string err = file.empty() ? std::string("race_line_file is empty") : line->load(file);
+      if (!err.empty()) {
+        throw std::runtime_error("FrenetPursuitController: " + p + "race_sampling: " + err);
+      }
+      race_line_ = line;
+      RCLCPP_INFO(logger_, "%s: race sampling on the race line %s (%zu samples), room +-%.3f m%s",
+        plugin_name_.c_str(), file.c_str(), line->x.size(), rc.half_room_m,
+        rc.samples_file.empty() ? "" : (", candidates to " + rc.samples_file).c_str());
+    }
+  }
+
   // Hold and re-plan.
   fp.replan_every_n_cycles = declareAndGet(node, p + "replan_every_n_cycles", 5);
   fp.replan_max_lateral_error_m =
@@ -351,6 +379,7 @@ void FrenetPursuitController::configure(
     }
   }
   core_.setParams(params_);
+  core_.setRaceLine(race_line_);
   core_.reset();
   collision_checker_.setCostmap(costmap_ros_->getCostmap());
   param_cb_ = node->add_on_set_parameters_callback(
@@ -879,6 +908,9 @@ void FrenetPursuitController::activate()
 
 void FrenetPursuitController::deactivate()
 {
+  if (race_plans_ > 0 && !race_end_reported_) {   // an aborted run reports as well
+    reportRaceStatsAndReset("deactivated");
+  }
   clearLaneWaitReport(board_key_);
   trajectory_pub_->on_deactivate();
   lookahead_pub_->on_deactivate();
@@ -890,6 +922,9 @@ void FrenetPursuitController::reset()
   // known blockage (D19) stays: its place is in the path frame, and the next path over it takes it
   // over (setPlan drops it when the frame changes).
   std::lock_guard<std::mutex> lock(mutex_);
+  if (race_plans_ > 0 && !race_end_reported_) {
+    reportRaceStatsAndReset("reset");
+  }
   clearLaneWaitReport(board_key_);
   core_.reset();
   path_frame_.clear();
@@ -934,6 +969,55 @@ void FrenetPursuitController::setPlan(const nav_msgs::msg::Path & path)
   }
   path_frame_ = frame;
   run_out_last_s_ = std::numeric_limits<double>::quiet_NaN();
+}
+
+void FrenetPursuitController::logRaceStats(const char * when)
+{
+  const double n = std::max(1, race_plans_);
+  RCLCPP_INFO(logger_, "%s: race sampling (%s), %d plans: %d chose another end offset than the race "
+    "line, %d fell back to the plain plan (path end %d; main reason else: room %d, reach %d, "
+    "curvature %d, collision %d); plan time mean %.0f us, max %.0f us, %d above 10 ms; planRace alone mean %.0f us, max "
+    "%.0f us, %d above 10 ms; most collision checks of a plan %d", plugin_name_.c_str(), when,
+    race_plans_, race_off_line_, race_fallbacks_, race_fb_path_end_, race_fb_room_, race_fb_reach_,
+    race_fb_curvature_, race_fb_collision_, race_time_sum_us_ / n, race_time_max_us_, race_slow_, race_us_sum_ / n,
+    race_us_max_, race_slow_race_, race_max_checks_);
+  std::string lengths;
+  for (const auto & kv : race_T_count_) {
+    lengths += " T" + std::to_string(kv.first) + "ms:" + std::to_string(kv.second);
+  }
+  RCLCPP_INFO(logger_, "%s: race sampling (%s), %d plans took the candidate of least violation "
+    "because none was within the limits and free (larger part: room %d, reach %d)",
+    plugin_name_.c_str(), when, race_least_room_ + race_least_reach_, race_least_room_,
+    race_least_reach_);
+  RCLCPP_INFO(logger_, "%s: race sampling chosen horizons%s; end offset left %d, line %d, right %d",
+    plugin_name_.c_str(), lengths.c_str(), race_left_,
+    race_plans_ - race_fallbacks_ - race_left_ - race_right_, race_right_);
+}
+
+void FrenetPursuitController::reportRaceStatsAndReset(const char * when)
+{
+  logRaceStats(when);
+  race_plans_ = 0;
+  race_fallbacks_ = 0;
+  race_off_line_ = 0;
+  race_left_ = 0;
+  race_right_ = 0;
+  race_T_count_.clear();
+  race_time_sum_us_ = 0.0;
+  race_time_max_us_ = 0.0;
+  race_us_sum_ = 0.0;
+  race_us_max_ = 0.0;
+  race_slow_ = 0;
+  race_slow_race_ = 0;
+  race_max_checks_ = 0;
+  race_fb_path_end_ = 0;
+  race_fb_room_ = 0;
+  race_fb_curvature_ = 0;
+  race_fb_reach_ = 0;
+  race_fb_collision_ = 0;
+  race_least_room_ = 0;
+  race_least_reach_ = 0;
+  race_end_reported_ = false;
 }
 
 void FrenetPursuitController::setSpeedLimit(const double & speed_limit, const bool & percentage)
@@ -1106,6 +1190,66 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
   const StepResult r = core_.step(p, velocity.linear.x, velocity.angular.z, collides_fn, t_call,
       in_band_fn, in_view_fn, in_view_recent_fn);
   costmap_lock.reset();
+  if (!r.race_error.empty()) {
+    RCLCPP_ERROR(logger_, "%s: race sampling: %s", plugin_name_.c_str(), r.race_error.c_str());
+  }
+  if (r.replan != ReplanReason::kNone && (r.race_plan || r.race_fallback)) {
+    // Race sampling statistics: every 100th plan one line.
+    ++race_plans_;
+    race_fallbacks_ += r.race_fallback ? 1 : 0;
+    race_off_line_ += (r.race_plan && std::fabs(r.race_d_end) > 1e-6) ? 1 : 0;
+    if (r.race_plan) {
+      ++race_T_count_[static_cast<int>(std::lround(r.race_T * 1000.0))];
+      race_left_ += r.race_d_end > 1e-6 ? 1 : 0;
+      race_right_ += r.race_d_end < -1e-6 ? 1 : 0;
+    }
+    race_time_sum_us_ += r.plan_time_us;
+    race_time_max_us_ = std::max(race_time_max_us_, r.plan_time_us);
+    race_us_sum_ += r.race_us;
+    race_us_max_ = std::max(race_us_max_, r.race_us);
+    race_max_checks_ = std::max(race_max_checks_, r.race_checks);
+    race_end_reported_ = false;
+    if (r.race_least) {
+      (r.race_least_room ? race_least_room_ : race_least_reach_) += 1;
+      RCLCPP_INFO(logger_, "%s: race sampling: least violation plan (larger part: %s, value %.2f) "
+        "at s %.1f m, v %.2f m/s, lane offset %+.3f m", plugin_name_.c_str(),
+        r.race_least_room ? "room" : "reach", r.race_least_value, r.s, r.race_v, r.race_lane_offset);
+    }
+    if (r.race_fallback) {
+      RCLCPP_INFO(logger_, "%s: race sampling: fell back to the plain plan (%s) at s %.1f m, "
+        "v %.2f m/s, lane offset %+.3f m", plugin_name_.c_str(),
+        r.race_candidates == 0 ? "path end" : "no candidate free", r.s, r.race_v,
+        r.race_lane_offset);
+      const int m = std::max(std::max(r.race_rej_room, r.race_rej_curvature),
+          std::max(r.race_rej_reach, r.race_rej_collision));
+      if (r.race_candidates == 0) {
+        ++race_fb_path_end_;
+      } else if (m == r.race_rej_collision) {
+        ++race_fb_collision_;
+      } else if (m == r.race_rej_room) {
+        ++race_fb_room_;
+      } else if (m == r.race_rej_reach) {
+        ++race_fb_reach_;
+      } else {
+        ++race_fb_curvature_;
+      }
+    }
+    const bool slow = r.plan_time_us > 10000.0;
+    race_slow_ += slow ? 1 : 0;
+    race_slow_race_ += r.race_us > 10000.0 ? 1 : 0;
+    if (slow && race_slow_ <= 20) {
+      RCLCPP_INFO(logger_, "%s: race sampling: slow plan %.1f ms (planRace %.1f ms, %d collision "
+        "checks, %d of %d candidates within the limits%s)", plugin_name_.c_str(), r.plan_time_us / 1000.0,
+        r.race_us / 1000.0, r.race_checks, r.race_valid, r.race_candidates,
+        r.race_fallback ? ", fell back to the plain plan" : "");
+    }
+    if (race_plans_ % 100 == 0) {
+      logRaceStats("so far");
+    }
+  }
+  if (r.stopped_at_end && !race_end_reported_ && race_plans_ > 0) {
+    reportRaceStatsAndReset("end of the path");
+  }
   if (r.status == StepStatus::kOk) {
     run_out_last_s_ = r.s;
   }

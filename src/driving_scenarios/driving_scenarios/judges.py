@@ -590,6 +590,41 @@ def _v_corner_offset(stretches, inp: JudgeInput):
     return out
 
 
+def top_speed(samples: Sequence[Sample], window: Optional[LaneStretch] = None) -> Dict[str, Any]:
+    """The largest true speed over the samples, or over those whose base_link is on the window
+    (as corner_offset counts a sample: its nearest point on the stretch's centre line lies between
+    from_s and to_s, within STRETCH_REACH_M), with its time and, with a window, road station."""
+    best: Dict[str, Any] = {'n': 0, 'value_mps': None}
+    for s in samples:
+        rs = None
+        if window is not None:
+            p = _project(window.points, s.x, s.y)
+            if p[3] or p[0] > STRETCH_REACH_M:
+                continue
+            rs = p[2]
+        best['n'] += 1
+        if best['value_mps'] is None or s.speed > best['value_mps']:
+            best.update(value_mps=s.speed, t=s.t, s=rs)
+    return best
+
+
+def _v_top_speed(spec, inp: JudgeInput):
+    """Top speed reached (Gazebo ground truth) against min_share x the session's top speed."""
+    share, window = spec['min_share'], spec.get('window')
+    where = '' if window is None else f' on {window.label}'
+    key = 'top_speed' + where
+    of, otext = resolve_limit(spec['of'], inp.params)
+    if of is None:
+        return [Verdict(key, None, f'>= {share:g} x top speed', False, otext)]
+    limit = share * of
+    t = top_speed(inp.samples, window)
+    if t['value_mps'] is None:
+        return [Verdict(key, None, f'>= {limit:.3f}', False, f'no sample{where}')]
+    note = f'{share:g} x {otext}; at sim {t["t"]:.1f} s' + ('' if t['s'] is None else f', road s {t["s"]:.2f}')
+    return [Verdict(key, t['value_mps'], f'>= {limit:.3f}', t['value_mps'] >= limit - 1e-12, note,
+                    {'top_mps': of, 'min_share': share, 'n': t['n']})]
+
+
 VERDICTS: Dict[str, Callable[[Any, JudgeInput], List[Verdict]]] = {
     'goal': _v_goal,
     'error_code': _v_error_code,
@@ -607,6 +642,7 @@ VERDICTS: Dict[str, Callable[[Any, JudgeInput], List[Verdict]]] = {
     'clearance_at': _v_clearance_at,
     'forward_after_stop': _v_forward_after_stop,
     'corner_offset': _v_corner_offset,
+    'top_speed': _v_top_speed,
 }
 
 

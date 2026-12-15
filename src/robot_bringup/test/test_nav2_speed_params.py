@@ -14,7 +14,9 @@ from launch.utilities import normalize_to_list_of_substitutions, perform_substit
 TEST_DIR = os.path.dirname(os.path.abspath(__file__))
 LAUNCH_FILE = os.path.join(TEST_DIR, '..', 'launch', 'robot_bringup.launch.py')
 UNIT_DIR = os.path.join(TEST_DIR, '..', '..', '..', 'scripts', 'systemd')
-SIM_ONLY_ARGUMENTS = ('nav2_speed_params', 'speed_params', 'drive_calibration', '--fast-wheels')
+SIM_ONLY_ARGUMENTS = (
+    'nav2_speed_params', 'speed_params', 'drive_calibration', '--fast-wheels', 'speed_rate_params',
+    'course_race_line', 'lane_fit_rate_hz', '--race-wheels')
 
 
 def describe():

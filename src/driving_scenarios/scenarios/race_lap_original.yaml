@@ -1,7 +1,8 @@
 # One lap of the race track race_original (openspec change add-race-track; SIMULATOR ONLY):
-# from the start on the main straight to the end of the back straight, then on round the
-# hairpin, the T9 sweeper and T10 back to the start. At the simulator's speed profile
-# (lane goals up to 2.0 m/s) for now: the 10 m/s race profile comes with tasks 3.x.
+# from the start on the main straight once round the track (one goal, the place finish just
+# before the start). At the simulator's race profile, whose
+# top speed the session sets (start_sim_session.sh --race-speed 3, 5, 7 or 10; run_scenario.sh
+# --fresh starts 10): every limit but top_speed is the same at every top speed.
 # Limits: where each comes from is said beside it (geometry, a parameter of the stack, or
 # the lead's own rule); none is "what a run showed plus a bit". The geometry is
 # lane_keep_lap's, with the track's numbers: lane centre to line centre 0.325 m (the
@@ -9,21 +10,25 @@
 format: 1
 name: race_lap_original
 description: >
-  One lap of the race track race_original at up to 2.0 m/s: from the start to the end of the
-  back straight, then on round the hairpin back to the start, judged on how closely base_link
-  keeps to the lane centre.
+  One lap of the race track race_original at the session's race speed: from the start once round
+  the track to the place finish (one goal), judged on how closely base_link keeps to the lane
+  centre and on reaching the top speed on the main straight. With a race line beside the course
+  (race_original_race_line.csv) the session drives along it and the controller samples sideways
+  round it (start_sim_session.sh --race-speed).
 course: race_original
 session:
   lane_controller: frenet
   course_markers: any
-  speed_profile: sim     # lane goals up to 2.0 m/s (nav2_params_sim_speed.yaml)
+  speed_profile: race    # lane goals up to the session's --race-speed (nav2_params_sim_race.yaml)
 init:
   position: {place: start}     # tolerance and otherwise: the defaults (README)
 story:
-  - act: to_the_back_straight
-    action: {acquire_position: {place: mid}}
-    # Sim seconds; a safety stop, not a verdict: 184 m of lane at the controller's lowest
-    # driving speed (FollowLane min_speed_mps 0.30 m/s) is 614 s; 900 s leave room.
+  # One goal for the whole lap: from the start round the track to the place finish (s 7.0, on the
+  # race line, 0.095 m right of the lane centre), so the rover drives the loop without stopping.
+  - act: the_lap
+    action: {acquire_position: {place: finish}}
+    # Sim seconds; a safety stop, not a verdict: 251 m of lane at the controller's lowest
+    # driving speed (FollowLane min_speed_mps 0.30 m/s) is 837 s; 900 s leave room.
     timeout_s: 900
     expect:
       goal: succeeded
@@ -31,22 +36,22 @@ story:
         along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
         across_m: 0.223    # geometry: body between the lines on a straight, 0.325 - 0.015 - 0.087
         yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
-  - act: back_to_the_start
-    action: {acquire_position: {place: start}}
-    timeout_s: 400         # safety stop: 74 m at the lowest driving speed is 245 s
-    expect:
-      goal: succeeded
-      stop_error:
-        along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
-        across_m: 0.223    # geometry: body between the lines on a straight, 0.325 - 0.015 - 0.087
-        yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
+      top_speed:
+        # PX4's steady speed error is within 2 % (2026-12-11 tuning). Physically possible at
+        # 3 m/s^2: from standing at s 10.8 with T1 (r 3 m, 3.0 m/s) at s 60 the straight allows
+        # 12.3 m/s.
+        min_share: 0.98
+        lane: {road: track, lane: forward}
+        from_s: 10.8       # geometry: the start
+        to_s: 60.0         # geometry: the end of the main straight
 expect:
   lane_deviation:
     # Geometry: lane centre to line centre 0.325 m, line half width 0.015 m, rover half
     # width 0.087 m, the front swings out 0.026 m in the 1.0 m hairpin
     # (sqrt(1.087^2 + 0.237^2) - 1.087): 0.197 m.
     max_m: 0.197
-    p95_m: 0.10            # lead's own rule: half the room
+    # No p95 limit: the user decided on 2026-12-14 that a race need not keep the lane centre (the
+    # race line is up to 0.10 m beside it); the room is the track's edge, max_m.
   backward_m: 0.02         # lead's own rule: a forward drive does not reverse
   position_state: confirmed   # stack: lane goals need a confirmed position (add-lane-goal-rules)
   tilt_deg: 5              # lead's own rule: the track's floor is flat (the runner's upright check)

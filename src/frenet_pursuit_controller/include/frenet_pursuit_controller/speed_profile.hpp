@@ -30,6 +30,12 @@ struct SpeedProfileParams
   /// The last metres before a stop are driven at v_min, so the stop is commanded from v_min
   /// whatever the speed before (0: the profile reaches v_min at the stop point itself).
   double stop_approach_m{0.0};
+  /// SIMULATOR race planner only, and only in the build from curvatures per station: the along
+  /// acceleration and braking limits shrink with the sideways load, a_long = a_max sqrt(1 -
+  /// (v^2 |k| / lateral_accel_max)^2) (TUM, arXiv 2403.18643 eq. 9), evaluated at the known
+  /// neighbour. Default false: accel_max and decel_max apply as they are; the build from the
+  /// reference line never uses it.
+  bool combined_accel{false};
   double step_m{0.05};          ///< grid step
   double max_length_m{8.0};     ///< grid length when no stop lies closer
 
@@ -51,6 +57,19 @@ public:
   void build(
     const ReferenceLine & ref, double s_start, double v_start, double v_target,
     double s_stop, const SpeedProfileParams & params);
+
+  /// Builds v(s) from the curvature of a path of its own (SIMULATOR race planner; the reference
+  /// line's curvature is not used). Stations s_start + i step for i = 0 .. kappa.size() - 1, the
+  /// grid end being the stop if that lies on it; kappa[i]: curvature of the path there,
+  /// length_factor[i]: path length per reference length there ((1 - kappa_ref d) and the slope
+  /// of d(s)), which the acceleration and braking limits and the times follow.
+  void build(
+    const std::vector<double> & kappa, const std::vector<double> & length_factor, double s_start,
+    double step, double v_start, double v_target, double s_stop, const SpeedProfileParams & params);
+
+  /// The highest start speed from which the profile is reachable by braking at decel_max (set by
+  /// the build from curvatures; +infinity after the other build).
+  double maxStartSpeed() const {return v_reach_;}
 
   /// Lowers the profile to at most v_cap (at least v_min), reached by braking at decel_max
   /// from the speed at the start; it never raises a speed, so the stop stays where it is.
@@ -76,6 +95,8 @@ private:
 
   std::vector<double> v_;
   std::vector<double> t_;
+  std::vector<double> lf_;   ///< path length per reference length at the stations (empty: 1)
+  double v_reach_{1e9};
   double s_start_{0.0};
   double step_{0.05};
   double s_stop_{0.0};

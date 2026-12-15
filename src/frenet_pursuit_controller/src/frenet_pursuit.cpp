@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <iomanip>
 #include <limits>
 
 namespace frenet_pursuit_controller
@@ -85,6 +87,7 @@ std::string FrenetPursuit::setPath(const std::vector<Point2> & points, bool borr
   path_points_ = points;
   borrow_on_path_ = borrow_on_path;
   corridor_.build(ref_, params_.borrow, borrow_on_path_);
+  matchRace();
   blocked_ = false;  // its station was on the old path; the known block is taken over below
   sight_impossible_ = false;
   view_pending_ = false;
@@ -101,6 +104,65 @@ std::string FrenetPursuit::setPath(const std::vector<Point2> & points, bool borr
   obstacle_hold_ = false;
   cycles_since_plan_ = 0;
   return "";
+}
+
+void FrenetPursuit::setRaceLine(std::shared_ptr<const RaceLine> line)
+{
+  race_line_ = std::move(line);
+  if (ref_.valid()) {
+    matchRace();
+  }
+}
+
+void FrenetPursuit::matchRace()
+{
+  race_path_ok_ = false;
+  race_error_.clear();
+  race_prev_d_end_ = 0.0;
+  if (!params_.race.enabled || !race_line_ || !race_line_->valid()) {
+    return;
+  }
+  double dev = 0.0;
+  if (!matchRaceLine(ref_, *race_line_, &race_path_, &dev)) {
+    return;
+  }
+  if (dev > params_.race.max_off_line_m) {
+    char buf[160];
+    std::snprintf(buf, sizeof(buf),
+      "the path is up to %.3f m from the race line (more than %.3f m): driven without race sampling",
+      dev, params_.race.max_off_line_m);
+    race_error_ = buf;
+    race_error_pending_ = true;
+    return;
+  }
+  race_path_ok_ = true;
+}
+
+void FrenetPursuit::writeRaceSamples(
+  const Pose2 & pose, double v, double now, const RacePlanInfo & info)
+{
+  if (params_.race.samples_file.empty()) {
+    return;
+  }
+  if (!race_samples_.is_open()) {
+    race_samples_.open(params_.race.samples_file, std::ios::app);
+    if (race_samples_.tellp() == 0) {
+      race_samples_ << "plan,stamp,x,y,yaw,v,cand,valid,reason,cost,selected,T,S,d_end,points\n";
+    }
+  }
+  race_samples_ << std::fixed;
+  for (const auto & c : info.log) {
+    race_samples_ << race_plans_ << ',' << std::setprecision(3) << now << ',' << pose.x << ','
+                  << pose.y << ',' << pose.yaw << ',' << v << ',' << c.id << ',' << (c.valid ? 1 : 0)
+                  << ',' << c.reason << ',' << std::setprecision(5) << c.cost << ','
+                  << (c.selected ? 1 : 0) << ',' << std::setprecision(2) << c.T << ',' << c.S << ','
+                  << std::setprecision(4) << c.d_end << ',';
+    for (std::size_t k = 0; k < c.points.size(); ++k) {
+      race_samples_ << (k ? ";" : "") << std::setprecision(3) << c.points[k].x << ':' << c.points[k].y;
+    }
+    race_samples_ << '\n';
+  }
+  race_samples_.flush();
 }
 
 void FrenetPursuit::setSpeedLimit(double v)
@@ -272,6 +334,10 @@ StepResult FrenetPursuit::step(
 {
   const auto t0 = Clock::now();
   StepResult r;
+  if (race_error_pending_) {
+    r.race_error = race_error_;
+    race_error_pending_ = false;
+  }
   if (!ref_.valid()) {
     r.status = StepStatus::kNoPath;
     return r;
@@ -404,8 +470,46 @@ StepResult FrenetPursuit::step(
     PlanStats stats;
     const LaneCorridor * corridor = corridor_.active() ? &corridor_ : nullptr;
     // A borrow in progress goes on as long as it is needed; a new one needs the confirmation.
-    Trajectory planned = planner_.plan(ref_, start, targetSpeed(), ref_.length(), collides,
-        &stats, corridor, borrowing_, in_band);
+    Trajectory planned;
+    bool race_planned = false;
+    if (params_.race.enabled && race_path_ok_) {
+      RacePlanInfo rinfo;
+      const bool log_now = !params_.race.samples_file.empty() &&
+        race_plans_ % std::max(1, params_.race.log_every_n_plans) == 0;
+      const auto t_race = Clock::now();
+      race_planned = planner_.planRace(params_.race, race_path_, ref_, start, targetSpeed(),
+          ref_.length(), race_prev_d_end_, collides, &planned, &rinfo, log_now);
+      r.race_us = std::chrono::duration<double, std::micro>(Clock::now() - t_race).count();
+      r.race_checks = rinfo.collision_checks;
+      r.race_rej_room = rinfo.rejected_room;
+      r.race_rej_curvature = rinfo.rejected_curvature;
+      r.race_rej_reach = rinfo.rejected_reach;
+      r.race_rej_collision = rinfo.rejected_collision;
+      r.race_candidates = rinfo.candidates;
+      r.race_valid = rinfo.within_limits;
+      r.race_least = rinfo.least_violation;
+      r.race_least_room = rinfo.least_violation_room;
+      r.race_least_value = rinfo.least_violation_value;
+      r.race_lane_offset = start.d + race_path_.at(start.s);
+      r.race_v = start.v;
+      r.race_plan = race_planned;
+      r.race_fallback = !race_planned;
+      if (race_planned) {
+        r.race_d_end = planned.d_end;
+        r.race_T = planned.T;
+        race_prev_d_end_ = planned.d_end;
+      }
+      if (log_now) {
+        writeRaceSamples(pose, v, now, rinfo);
+      }
+      ++race_plans_;
+    }
+    if (!race_planned) {
+      planned = planner_.plan(ref_, start, targetSpeed(), ref_.length(), collides,
+          &stats, corridor, borrowing_, in_band);
+      // The next race plan's switch term compares with the end offset this plan really took.
+      race_prev_d_end_ = planned.d_end;
+    }
     // No valid candidate during a borrow: the held trajectory stays the plan while it is free
     // and inside the corridor (D13 (b)), whatever the re-plan found, also with the body still in
     // the own lane. Only a held pass that is blocked ends the pass: given up while the body is

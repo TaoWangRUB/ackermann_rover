@@ -20,8 +20,8 @@ It reads the running session's options (`session.env`, written by `start_sim_ses
 the session is ready). With no session it starts one that fits the scenario (`--course-markers off`
 unless the scenario asks for markers, the rover placed and the course start at the scenario's init
 place, the lane controller the scenario's `session:` block asks for, `--rover-speed` when its
-speed profile is `rover` (`sim` and `any` get the start script's default, the simulator's
-profile), `--lane-borrow` when its `lane_borrow` is `true` (`false` and `any` get the
+speed profile is `rover`, `--race-speed 10` when it is `race` (`sim` and `any` get the start
+script's default, the simulator's profile), `--lane-borrow` when its `lane_borrow` is `true` (`false` and `any` get the
 default: the lane controller keeps to its lane), and `--no-oncoming-traffic` when its
 `oncoming_traffic` is `false` (`true` and `any` get the default: oncoming traffic possible)). A
 session that does not
@@ -139,9 +139,11 @@ course: hall
 session:                        # what the running session must have been started with; checked,
   lane_controller: frenet       # never changed (any | frenet | mppi, default any)
   course_markers: any           # any | on | off, default any
-  speed_profile: rover          # any | rover | sim, default any: the lane goals' speed the
+  speed_profile: rover          # any | rover | sim | race, default any: the lane goals' speed the
                                 # limits are set for (rover: the real rover's 0.30 m/s; sim:
-                                # the simulator's profile, up to 2.0 m/s)
+                                # the simulator's profile, up to 2.0 m/s; race: the simulator's
+                                # race profile, up to the session's --race-speed V). A race
+                                # session fits only race scenarios ("Race profile" below)
   lane_borrow: any              # any | true | false, default any: true = the frenet lane
                                 # controller may pass a blocked lane through the oncoming lane
                                 # (start_sim_session.sh --lane-borrow); not with mppi
@@ -307,6 +309,7 @@ the limit and PASS or FAIL. The first four belong to an act whose action is `acq
 | `min_clearance_m: M` | smallest distance between the rover's outline (rectangle from base_link: front 0.237 m, rear 0.066 m, half width 0.087 m) and any box; at most 0 is contact; the report names the box and where, and the smallest clearance per Nav2 recovery count |
 | `forward_after_stop: {stop: TRIGGER, max_m: M}` | (act only) how far base_link got ahead of the place of its first stop while a box was in the world, along the heading it stood with: the first stop is the first sample at which `stop` holds (conditions counted as for the act's events), later samples count while a box is there; backing up is allowed, 0 when the rover never got past that place |
 | `corner_offset: {lane: {road, lane}, from_s, to_s, left_max_m, right_max_m}` | the corners of the rover's outline across the named lane's centre line (left of the lane's direction positive): the largest offset to the left and to the right, each against its limit (give one or both), over the samples whose base_link lies on that lane between road stations `from_s` and `to_s` and within 1.0 m of it; a list of such stretches judges each on its own. The report adds the path driven with a corner beyond the inner face of the line on the lane's left (on a two-lane road the centre line) and the road stations where. On the hall 0.19 m is that face (lane centre to line centre 0.20 m, line 0.02 m wide) |
+| `top_speed: {min_share: S, of: LIMIT, lane: {road, lane}, from_s, to_s}` | the largest true speed (Gazebo) reaches at least `S` (at most 1) of the session's top speed. `of` is a number or a stack parameter, default `controller_server/FollowLane.max_speed_mps`. With `lane`, `from_s` and `to_s` (all three) only samples on that stretch count, as for `corner_offset`; without them all samples. The report names the time and the road station |
 | `position_state: confirmed` | the localizer's state in every sample |
 | `estimate_error: {along_p95_m, across_p95_m}` | the stack's own base_link (TF `course -> ackermann/base_link`) against the true one, along and across the true heading; always reported |
 | `duration_s: S` | seconds of the act (or story) |
@@ -386,6 +389,25 @@ the rover on its route.
 
 CARLA numbers are those of the CARLA leaderboard's scenario list (leaderboard.carla.org/scenarios),
 Euro NCAP names those of its 2026 crash avoidance tests.
+
+## Race profile
+
+Simulator only. `race_lap_original` drives a lap of the race track `race_original` at the race
+profile: lane goals up to V m/s (at most 10), 3.0 m/s^2 along and sideways. Start the session with
+the top speed you want, then run the scenario on it:
+
+```
+scripts/start_sim_session.sh --course race_original --race-speed 5
+scripts/run_scenario.sh race_lap_original
+```
+
+`--fresh` starts a session at 10 m/s. The result keeps `SPEED_PROFILE=race` and `MAX_SPEED_MPS`
+in its `session` block; name both with a result. A race session runs PX4 with the race wheels
+(`start_px4_sitl.sh --race-wheels`) and fits no scenario with another speed profile (`any`
+included), and a race scenario fits no other session.
+
+Stopping for an obstacle is physically impossible above about 2.1 m/s with the 2.5 m the stack
+sees, so no race scenario has boxes, and lane borrowing and the run-out watch are off.
 
 ## What this package does not cover
 

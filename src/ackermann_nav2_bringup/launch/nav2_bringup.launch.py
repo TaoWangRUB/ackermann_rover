@@ -55,6 +55,11 @@ from nav2_common.launch import RewrittenYaml
 DRIVE_MODES = ('manual', 'speed_rate')
 
 
+# The simulator's race speed profile (config/; start_sim_session.sh --race-speed writes a copy of
+# the same name with the step's top speed): refused outside a simulator session.
+RACE_SPEED_PARAMS = 'nav2_params_sim_race.yaml'
+
+
 def resolve_monitor_speed_only(value, drive_mode):
     """monitor_speed_only for a drive mode: auto = the adapter with manual only.
 
@@ -747,6 +752,17 @@ def launch_setup(context, *args, **kwargs):
     if speed_params_file:
         if not os.path.isfile(speed_params_file):
             raise RuntimeError(f'speed_params: no such file: {speed_params_file}')
+        # The race profile is the simulator's only (openspec change add-race-track): refused
+        # unless this launch runs in a simulator session (start_sim_session.sh marks every
+        # process with SIM_SESSION) on sim time.
+        if os.path.basename(speed_params_file) == RACE_SPEED_PARAMS:
+            sim_time = LaunchConfiguration('use_sim_time').perform(context).strip().lower()
+            if not os.environ.get('SIM_SESSION') or sim_time not in ('true', '1'):
+                raise RuntimeError(
+                    f'speed_params: {RACE_SPEED_PARAMS} is the simulator\'s race profile; it runs '
+                    'only in a simulator session (start_sim_session.sh --race-speed: SIM_SESSION '
+                    f'in the environment and use_sim_time true; here SIM_SESSION '
+                    f'{os.environ.get("SIM_SESSION") or "unset"}, use_sim_time {sim_time})')
         speed_params.append(ParameterFile(
             RewrittenYaml(
                 source_file=speed_params_file,

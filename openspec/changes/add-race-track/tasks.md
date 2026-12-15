@@ -45,22 +45,103 @@
   it: 3.85 m/s with 100 rad/s, p0A_run.txt).
 - [ ] 3.2 Steps 3, 5, 7, 10 m/s: race_lap_original passes at each before raising the next; results
   name mode (speed_rate) and profile (race, max_speed_mps).
+  State 2026-12-15, Rover Speed Rate, race profile: 5 m/s PASS (lane centre V5a; race line
+  section 5); 7 m/s 0 of 3 (5.3); 3 and 10 m/s not run. 10 m/s waits for section 6.
 - [ ] 3.3 race_brake_to_place passes at 10 m/s.
 - [ ] 3.4 race_lap_monza passes at 10 m/s.
 - [ ] 3.5 race_lap_drift runs; estimate_error reported (no limit).
 ## 4. Guards and docs
-- [ ] 4.1 `--race-speed` refused when the session env is missing; the profile header says
+- [x] 4.1 `--race-speed` refused when the session env is missing; the profile header says
   simulator-only; README of driving_scenarios lists the race profile and top_speed.
-- [ ] 4.2 Hall scenarios unchanged (lane_keep_lap_sim at the 2 m/s profile, stop_for_box at its
+  Evidence: `test_race_profile_is_refused_outside_a_simulator_session`
+  (ackermann_nav2_bringup/test/test_speed_params_launch.py); "SIMULATOR ONLY" in the headers of
+  nav2_params_sim_race.yaml and sim_race_speed_rate.yaml; README "Race profile" and `top_speed`.
+- [x] 4.2 Hall scenarios unchanged (lane_keep_lap_sim at the 2 m/s profile, stop_for_box at its
   own rover profile pass). lane_keep_lap_sim is the sim-profile copy in log/scenario_checks/, not a
   package scenario.
   After P0/P1 (to repeat after the later rounds): lane_keep_lap_sim PASS (H3, RTF 0.55, lane max
   0.023 m), stop_for_box PASS (B2, rover profile, RTF 0.46) (log/scenario_checks/race/runs_summary.txt).
+  After P2/P3 (2026-12-15, no race switch, Rover Speed Rate, one run each, stack lines identical
+  to the runs on record, every race parameter at its off value and no "race sampling" line in
+  the logs): lane_keep_lap_sim PASS (H4, 19.4 s, lane max 0.022 m, RTF 0.48; H1 19.5 s, 0.021 m);
+  pass_box_on_straight PASS (H6, lane borrowing, clearance 0.197 m, RTF 0.46; record 0.169 to
+  0.199 m); stop_for_box PASS three times (H5, H7, H8: clearance 0.105, 0.103, 0.088 m at RTF
+  0.40, 0.36, 0.37, so indicative; PASS runs on record at this profile 0.074 to 0.138 m, the
+  four in Rover Speed Rate 0.082 to 0.092 m at RTF 0.41 to 0.49). No trend of the clearance
+  with the real-time factor in the record. log/scenario_checks/race_secure/hall_compare.txt.
 - [ ] 4.3 A reviewer who did not do the work checks the diff against these tasks.
   P0/P1 reviewed 2026-12-14: no finding against the defaults (hall and rover values unchanged
   without --race-wheels; no PX4 parameter left behind through the scripts, S1_params.txt).
   Fixed from it: a race-wheels session fits no scenario (run_scenario.sh, runner.py, tests),
   --race-wheels refused outside speed_rate, sim_doctor shows RACE_WHEELS. Repeat after P2/P3.
+  P2/P3 reviewed 2026-12-15 (read-only, race line and sampling): with the race switches off no
+  difference in behaviour, by reading the code. Fixed from it: the order of choice a strict
+  ordering; least violation ordered room first and bound to the lane limit; input check of the
+  speed profile's curvature overload; the end offset kept after a plain plan; stale texts;
+  `--race-samples` and `--race-combined-accel` refused without a race line; race counters reset
+  after their report. The lane-limit rule was corrected once more after its test (no plan at
+  all near the edge, design D2b).
+  The fixes reviewed 2026-12-15 by a third reader (read-only): race off inert, the order and
+  the moves sound, the test of the lane-limit rule sound. Fixed from it: candidates within
+  every limit that are all blocked count as "one that stays" (no test: the candidates' layout
+  hardly leaves a gap between the room and the limit); the curvature overload of the speed
+  profile resets its reach speed. Left open: task 6.7.
+- [x] 4.5 Tests that hold "race off = nothing changes": `RaceOff.DefaultGivesTheSamePlanAsBefore`
+  and `RaceOff.KnownRaceLineChangesNothingOverADrive` (same commands and plans over a drive with
+  and without a known race line; frenet test_race.cpp);
+  `test_no_race_key_outside_the_race_parameter_file`, `test_follow_lane_defaults_have_race_off`,
+  `test_every_scenario_but_the_race_lap_refuses_a_race_session`,
+  `test_race_samples_and_combined_accel_need_a_race_line`, `test_race_speed_not_with_lane_borrow`
+  (driving_scenarios/test/test_race.py). 2026-12-15: test_race 17 of 17, driving_scenarios 444
+  of 444 (log/scenario_checks/race_secure/test_race4.txt, tests2_summary.txt).
 - [ ] 4.4 One-lane road and FollowLane: nav2_bringup finds no oncoming lane on a one-lane map
   and leaves FollowLane.lane_width_m at its default (not 0.65); settle before race speed work
   depends on it (P2).
+## 5. Race line and sideways sampling (simulator only)
+- [x] 5.1 Race line CSV, route graph on it, planRace (least violation; the combined limit as a
+  switch, off): unit tests (test_race, test_plugin, test_frenet_planner, test_closed_loop,
+  course_map). Evidence: log/scenario_checks/race_line/NOTES.md, test_final.txt.
+  2026-12-15 on the final code: six packages 0 failures but px4_bringup's style checks (first
+  run, tests_run.txt); after the review fixes driving_scenarios 444 and ackermann_nav2_bringup
+  202 of 202 (tests2_summary.txt), frenet_pursuit_controller 234 of 235 (tests3_summary.txt:
+  the one failure a test with a wrong start state, corrected, test_race 17 of 17 in
+  test_race4.txt). All under log/scenario_checks/race_secure/. Measured there: from 0.18 m off
+  the centre and heading out the plan of least violation reaches 0.230 m, the plain plan 0.316 m.
+  After the last two review fixes: test_race 17, test_plugin 28, test_frenet_planner 10,
+  test_closed_loop 11, 0 failures (tests5_summary.txt); the package's long suites were not
+  rerun after them (the changed lines are reached through planRace only).
+- [x] 5.2 5 m/s lap with sampling passes, Rover Speed Rate, race profile 5 m/s.
+  R5b (2026-12-14, 128 candidates, before least violation): PASS, moving 59.8 s (lane centre
+  68.1 s), lane max 0.157 m, race-line deviation p95 0.058 / max 0.102 m, RTF 0.46
+  (log/scenario_checks/race_line/run_R5b.log).
+  R5c (2026-12-15, final code, combined limit off): PASS, moving 59.6 s, lane max 0.153 m,
+  race-line deviation p95 0.059 / max 0.122 m, 332 plans, none of least violation, 7 plain
+  plans at the path's end; plan mean 3.5 / max 23.0 ms (35 above 10 ms; planRace alone 1.6 /
+  4.4 ms). RTF 0.35, below 0.40: indicative only (log/scenario_checks/race_secure/run_R5c.log).
+- [ ] 5.3 7 m/s lap passes. 0 of 3 on 2026-12-14, one run each, samples on: R7 ABORTED at
+  s 80 (0.31 m from the lane centre); R7b (`race_combined_accel` true) ABORTED at s ~82; R7c
+  (false) goal succeeded but lane max 0.202 m (limit 0.197: FAIL), RTF 0.36. Cause open
+  (design, Open problems; log/scenario_checks/race_line/NOTES.md,
+  artifacts/ai/race-track/evidence/r7_slide/).
+## 6. From the review of 2026-12-15 (design, Open problems)
+- [ ] 6.0 P0: the offline line inside the physical limits: width = 0.197 m less the tracking
+  error measured at that speed (6.4), compared with a minimum-time line at the profile's
+  limits; the online planner's hard bound is the lane limit, its cost pulls to that line (6.2).
+  The track's edge stays the painted lines (the judge's 0.197 m) unless the user says the
+  barriers.
+- [ ] 6.1 Race sampling in the package's offline closed-loop model (test/closed_loop.hpp,
+  delay_chain.hpp) at 5, 7 and 10 m/s: seconds a run, repeatable; the simulator then confirms.
+- [ ] 6.2 P1: a cost that follows the references (to the race line and its speed, no time
+  term), or a room equal to the offline line's; decided with 6.1; the sample numbers rechecked.
+- [ ] 6.3 P2: the speed plan brakes from the rover's own speed at the limit, no step in the
+  command.
+- [ ] 6.4 P3: grip (skid pad, straight braking) and sideways tracking at 5, 7 and 10 m/s
+  measured before any 10 m/s lap; the `feedforward_feedback` steering law tried at race speed.
+- [ ] 6.5 P4: the reference line on gently curving paths. A fix at the source touches hall
+  code: the user decides.
+- [ ] 6.6 Plans over 10 ms: cause (R7c: max 26.3 ms, planRace alone 7.1 ms).
+- [ ] 6.7 From the review of the fixes (2026-12-15), all race-only and small: two tests are
+  weaker than their names (RoverThatCannotStayOnTheTrack... does not check that the least
+  excursion is taken; RoverInTheRoomButTooFast... may have no candidate beyond the room, so it
+  may not test "room first"); `race_end_reported_` is never set (the plan count alone stops a
+  second report); deactivate() reads the race counters without the lock.

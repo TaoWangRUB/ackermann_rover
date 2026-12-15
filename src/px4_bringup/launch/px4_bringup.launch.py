@@ -50,6 +50,17 @@ def generate_launch_description():
         ),
     )
 
+    # ── Rover Speed Rate parameters of a simulator profile ────────────────
+    speed_rate_params_arg = DeclareLaunchArgument(
+        'speed_rate_params',
+        default_value='',
+        description=(
+            'Parameter file loaded for rover_speed_rate_mode after px4_bridge.yaml. Empty '
+            "(default) = none, the node's own values. Only the simulator's race speed profile "
+            'gives one (config/sim_race_speed_rate.yaml, start_sim_session.sh --race-speed)'
+        ),
+    )
+
     # ── Mode selection ────────────────────────────────────────────────────
     enable_mode_node_arg = DeclareLaunchArgument(
         'enable_mode_node',
@@ -254,12 +265,17 @@ def generate_launch_description():
         condition=rover_mode_condition('speed_attitude'),
     )
 
+    # Without speed_rate_params the node gets px4_bridge.yaml a second time, which changes
+    # nothing (as drive_calibration below).
+    speed_rate_params_file = PythonExpression([
+        "'", LaunchConfiguration('speed_rate_params'), "'.strip() or '", config_file, "'"])
+
     speed_rate_node = Node(
         package='px4_bringup',
         executable='rover_speed_rate_mode',
         name='rover_speed_rate_mode',
         output='screen',
-        parameters=[config_file, auto_activate_param('speed_rate')],
+        parameters=[config_file, speed_rate_params_file, auto_activate_param('speed_rate')],
         condition=rover_mode_condition('speed_rate'),
     )
 
@@ -286,6 +302,7 @@ def generate_launch_description():
     return LaunchDescription([
         reversible_drive_arg,
         drive_calibration_arg,
+        speed_rate_params_arg,
         enable_mode_node_arg,
         mode_type_arg,
         auto_activate_arg,
@@ -306,6 +323,11 @@ def generate_launch_description():
                 ["'", LaunchConfiguration('drive_calibration'), "'.strip() != ''"])),
             msg=['rover_manual_mode drive calibration: ',
                  LaunchConfiguration('drive_calibration')]),
+        LogInfo(
+            condition=IfCondition(PythonExpression(
+                ["'", LaunchConfiguration('speed_rate_params'), "'.strip() != ''"])),
+            msg=['rover_speed_rate_mode parameters: ',
+                 LaunchConfiguration('speed_rate_params')]),
         vo_xrce_node,
         vo_mavlink_node,
         vehicle_odom_node,

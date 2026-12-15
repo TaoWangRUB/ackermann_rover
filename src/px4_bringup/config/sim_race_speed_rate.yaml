@@ -1,0 +1,12 @@
+# Rover Speed Rate's yaw-rate clamp for the RACE speed profile of the simulator (openspec change
+# add-race-track). SIMULATOR ONLY: scripts/start_sim_session.sh --race-speed passes it as
+# px4_bringup.launch.py speed_rate_params:=<this file>, loaded after px4_bridge.yaml; without the
+# argument the node keeps its 1.5 rad/s (rover_speed_rate_mode.hpp), as on the rover and in every
+# other simulator session.
+#
+# 2.2 rad/s: race_original's hairpin (r 1.0 m) at the race profile's corner speed sqrt(3.0 x 1.0) =
+# 1.73 m/s asks 1.73 rad/s, Monza's r 0.65 m at 1.40 m/s 2.15 rad/s; below PX4's RO_YAW_RATE_LIM
+# 130 deg/s = 2.27 rad/s (airframe 51000, unchanged).
+rover_speed_rate_mode:
+  ros__parameters:
+    max_yaw_rate: 2.2

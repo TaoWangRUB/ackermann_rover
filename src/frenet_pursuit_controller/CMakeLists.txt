@@ -34,6 +34,7 @@ add_library(${PROJECT_NAME}_core STATIC
   src/frenet.cpp
   src/speed_profile.cpp
   src/frenet_planner.cpp
+  src/race_planner.cpp
   src/lane_corridor.cpp
   src/pure_pursuit.cpp
   src/feedforward_feedback.cpp
@@ -80,6 +81,14 @@ if(BUILD_TESTING)
       target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
     endif()
   endforeach()
+
+  # Race sampling (SIMULATOR ONLY) on the race line of course_map's race_original.
+  ament_add_gtest(test_race test/test_race.cpp TIMEOUT 300)
+  if(TARGET test_race)
+    target_link_libraries(test_race ${PROJECT_NAME}_core)
+    target_compile_definitions(test_race PRIVATE
+      RACE_LINE_CSV="${CMAKE_CURRENT_SOURCE_DIR}/../course_map/config/courses/race_original_race_line.csv")
+  endif()
 
   # The closed-loop model at the simulator's speed profile, with the controller parameters read
   # by the plugin from the files a simulator session loads (ackermann_nav2_bringup's config,

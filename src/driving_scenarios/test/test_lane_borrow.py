@@ -542,36 +542,3 @@ def test_corner_offset_in_a_run(tmp_path):
     # The result with the new verdict writes and prints as every result does.
     report.write_json(r, str(tmp_path / 'result.json'))
     assert 'corner_offset loop/forward s 0.2..2.5 left' in report.table(r)
-
-
-
-# -- race wheels (openspec add-race-track) ----------------------------------------------------
-# A race-wheels session (PX4 wheel range for 12.5 m/s) fits no scenario yet: the runner and
-# run_scenario.sh both say so, and start_sim_session.sh takes race wheels in speed_rate only.
-
-RACE_MISFIT = 'race wheels: the session runs race wheels (PX4 range for 12.5 m/s), no scenario uses them'
-
-
-@pytest.mark.parametrize('race, fits', [('true', False), ('false', True), (None, True)])
-def test_session_misfits_race_wheels(tmp_path, race, fits):
-    sc = scenario(tmp_path, 'any')
-    session = {k: v for k, v in SESSION.items() if k != 'RACE_WHEELS'}
-    if race is not None:
-        session['RACE_WHEELS'] = race
-    assert session_misfits(sc, session, ENVIRON) == ([] if fits else [RACE_MISFIT])
-
-
-@pytest.mark.parametrize('race, misfit', [('true', RACE_MISFIT), ('false', ''), ('', '')])
-def test_run_scenario_session_misfits_race_wheels(tmp_path, race, misfit):
-    env = dict(SCENARIO_ENV, SCENARIO_LANE_BORROW='any')
-    if race:
-        env['SESS_RACE_WHEELS'] = race
-    assert run_session_block(tmp_path, 'session_misfits\n', **env).strip() == misfit
-
-
-def test_start_option_race_wheels_speed_rate_only():
-    assert run_options('--race-wheels').returncode == 0
-    r = run_options('--race-wheels', '--drive-mode', 'manual')
-    assert r.returncode == 2 and '--race-wheels needs --drive-mode speed_rate' in r.stderr
-    r = run_options('--race-wheels', '--rover-speed')
-    assert r.returncode == 2 and 'not with --rover-speed' in r.stderr

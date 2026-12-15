@@ -280,3 +280,31 @@ def test_race_tile_paint_where_the_lines_are(race, race_world):
     assert img[r, c].min() > 200
     r, c = grid.pixel(x, y + 0.1)
     assert img[r, c].max() < 150
+
+
+def test_route_graph_follows_the_race_line_only_when_given():
+    """The race line (SIMULATOR ONLY) moves the closed piece's nodes; the lane map stays."""
+    import math as m
+    from course_map import geometry as geo2
+    from course_map import route_graph as rg2
+    from course_map.course import load_course as load2
+    root = os.path.join(os.path.dirname(__file__), '..', 'config', 'courses')
+    course = load2(os.path.join(root, 'race_original.yaml'))
+    lanes = geo2.lane_map(geo2.build(course))
+    line = rg2.read_race_line(os.path.join(root, 'race_original_race_line.csv'))
+    plain = rg2.route_graph(lanes)
+    raced = rg2.route_graph(lanes, race_line=line)
+    assert rg2.dumps(plain) == rg2.dumps(rg2.route_graph(lanes, race_line=None))
+    pts_a = [f['geometry']['coordinates'] for f in plain['features'] if f['geometry']['type'] == 'Point']
+    pts_b = [f['geometry']['coordinates'] for f in raced['features'] if f['geometry']['type'] == 'Point']
+    assert len(pts_a) > 900 and abs(len(pts_a) - len(pts_b)) <= 2
+    # Every race node lies on the race line (within half a chord, 0.05 m, of one of its samples,
+    # 0.1 m apart) and near the lane centre's graph (the race line's offset, at most 0.10 m, plus
+    # half the node spacing).
+    worst = 0.0
+    for x, y in pts_b:
+        d = min(m.hypot(x - a, y - b) for a, b in line)
+        worst = max(worst, d)
+    assert worst < 0.06   # chords 0.1 m: at most half a chord from a sample
+    off = max(min(m.hypot(x - a[0], y - a[1]) for a in pts_a) for x, y in pts_b)
+    assert 0.02 < off < 0.25   # up to the offset plus half the node spacing

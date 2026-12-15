@@ -12,6 +12,8 @@ void SpeedProfile::build(
 {
   v_.clear();
   t_.clear();
+  lf_.clear();
+  v_reach_ = 1e9;
   s_start_ = s_start;
   s_stop_ = s_stop;
   v_min_ = std::max(0.0, params.v_min);
@@ -74,6 +76,77 @@ void SpeedProfile::build(
   computeTimes();
 }
 
+void SpeedProfile::build(
+  const std::vector<double> & kappa, const std::vector<double> & length_factor, double s_start,
+  double step, double v_start, double v_target, double s_stop, const SpeedProfileParams & params)
+{
+  v_.clear();
+  t_.clear();
+  lf_.clear();
+  v_reach_ = 1e9;   // as the other build: no value of an earlier profile is left
+  s_start_ = s_start;
+  s_stop_ = s_stop;
+  step_ = std::max(1e-3, step);
+  v_min_ = std::max(0.0, params.v_min);
+  if (kappa.size() < 2 || length_factor.size() != kappa.size()) {
+    return;   // no profile (valid() is false): fewer than two stations, or lengths that do not match
+  }
+  const std::size_t n = kappa.size() - 1;
+  const double grid_end = s_start + step_ * static_cast<double>(n);
+  stops_on_grid_ = (grid_end >= s_stop - 1e-9);
+  const double vt = std::max(v_min_, std::min(v_target, params.v_max));
+  std::vector<double> back(n + 1);
+  lf_.resize(n + 1);
+  for (std::size_t i = 0; i <= n; ++i) {
+    lf_[i] = std::max(0.1, length_factor[i]);
+    double k = std::fabs(kappa[i]);
+    if (i > 0) {
+      k = std::max(k, std::fabs(kappa[i - 1]));
+    }
+    if (i < n) {
+      k = std::max(k, std::fabs(kappa[i + 1]));
+    }
+    double c = vt;
+    if (k > 1e-6 && params.lateral_accel_max > 0.0) {
+      c = std::min(c, std::sqrt(params.lateral_accel_max / k));
+    }
+    back[i] = std::max(c, v_min_);
+  }
+  if (stops_on_grid_) {
+    back[n] = std::min(back[n], v_min_);
+    for (std::size_t i = n; i-- > 0;) {
+      if (s_stop - (s_start + static_cast<double>(i) * step_) > params.stop_approach_m + 1e-9) {
+        break;
+      }
+      back[i] = std::min(back[i], v_min_);
+    }
+  }
+  const double dec = std::max(1e-3, params.decel_max);
+  const double acc = std::max(1e-3, params.accel_max);
+  // The share of a limit left by the sideways load of speed v at curvature k (1 without the
+  // combined limit).
+  const auto share = [&](double v, double k) {
+      if (!params.combined_accel || params.lateral_accel_max <= 0.0) {
+        return 1.0;
+      }
+      const double q = v * v * std::fabs(k) / params.lateral_accel_max;
+      return std::sqrt(std::max(0.0, 1.0 - q * q));
+    };
+  for (std::size_t i = n; i-- > 0;) {
+    const double d = dec * share(back[i + 1], kappa[i + 1]);
+    back[i] = std::min(back[i], std::sqrt(back[i + 1] * back[i + 1] + 2.0 * d * step_ * lf_[i]));
+  }
+  v_reach_ = back[0];
+  v_.resize(n + 1);
+  v_[0] = std::min(std::max(v_start, v_min_), back[0]);
+  for (std::size_t i = 1; i <= n; ++i) {
+    const double a = acc * share(v_[i - 1], kappa[i - 1]);
+    v_[i] = std::min(back[i], std::sqrt(v_[i - 1] * v_[i - 1] + 2.0 * a * step_ * lf_[i - 1]));
+    v_[i] = std::max(v_[i], v_min_);
+  }
+  computeTimes();
+}
+
 void SpeedProfile::capFromStart(double v_cap, double decel_max)
 {
   if (v_.empty()) {
@@ -96,7 +169,8 @@ void SpeedProfile::computeTimes()
   t_[0] = 0.0;
   for (std::size_t k = 1; k < v_.size(); ++k) {
     const double vm = 0.5 * (v_[k - 1] + v_[k]);
-    t_[k] = t_[k - 1] + step_ / std::max(1e-3, vm);
+    const double len = lf_.empty() ? step_ : step_ * 0.5 * (lf_[k - 1] + lf_[k]);
+    t_[k] = t_[k - 1] + len / std::max(1e-3, vm);
   }
 }
 

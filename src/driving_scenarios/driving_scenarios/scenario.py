@@ -26,8 +26,11 @@ EXPECT_GOAL_RESULTS = ('succeeded', 'aborted', 'canceled')
 POSITION_STATES = ('confirmed', 'unconfirmed', 'unknown')
 LANE_CONTROLLERS = ('any', 'frenet', 'mppi')
 COURSE_MARKERS = ('any', 'on', 'off')
-# rover: lane goals at the real rover's 0.30 m/s; sim: the simulator's profile (up to 2.0 m/s)
-SPEED_PROFILES = ('any', 'rover', 'sim')
+# rover: lane goals at the real rover's 0.30 m/s; sim: the simulator's profile (up to 2.0 m/s);
+# race: the simulator's race profile (start_sim_session.sh --race-speed V, up to V m/s, race
+# wheels; openspec change add-race-track). A race session fits only race scenarios and a race
+# scenario only a race session ('any' does not take a race session).
+SPEED_PROFILES = ('any', 'rover', 'sim', 'race')
 # true: FollowLane may pass a blocked lane through the oncoming lane (start_sim_session.sh
 # --lane-borrow); false: it keeps to its lane (the default of every session)
 LANE_BORROW = ('any', 'true', 'false')
@@ -55,7 +58,7 @@ BOX_KEYS = ('length_m', 'width_m', 'height_m')
 # Verdict keys (expect). Act only: they need the act's goal or target.
 EXPECT_KEYS = ('goal', 'error_code', 'reason_contains', 'stop_error', 'lane_deviation', 'backward_m',
                'moved_m', 'stop_distance', 'position_state', 'estimate_error', 'duration_s', 'tilt_deg',
-               'min_clearance_m', 'clearance_at', 'forward_after_stop', 'corner_offset')
+               'min_clearance_m', 'clearance_at', 'forward_after_stop', 'corner_offset', 'top_speed')
 ACT_ONLY_EXPECT = ('goal', 'error_code', 'reason_contains', 'stop_error')
 
 # init defaults: where base_link must stand before the story (along and across the place's
@@ -75,6 +78,9 @@ STRETCH_STEP_M = 0.05
 # farther than the runner's lane guard lets base_link go on a two-lane road (0.30 m beyond the
 # oncoming lane's centre, 0.70 m from the own lane's), nearer than any other road of the hall.
 STRETCH_REACH_M = 1.0
+
+# top_speed: the session's top speed, read at run time, unless the verdict names another.
+TOP_SPEED_OF = 'controller_server/FollowLane.max_speed_mps'
 
 
 class ScenarioError(ValueError):
@@ -543,13 +549,14 @@ class _Resolver:
             return Position('course', Pose(x, y, yaw), f'course ({x:.2f}, {y:.2f}, {yd:.1f} deg)')
         ctx.fail(f'{key}.{kind}', 'unknown position kind (place, lane or course)')
 
-    def stretch(self, key, v) -> LaneStretch:
+    def stretch(self, key, v, limits=True) -> LaneStretch:
         """corner_offset: {lane: {road, lane}, from_s, to_s, left_max_m, right_max_m} (one or
         both limits). The lane's centre line between the two road stations is sampled with
-        the function that resolves lane positions, so it is the same line."""
+        the function that resolves lane positions, so it is the same line. limits=False: a
+        stretch without offset limits (top_speed's window)."""
         ctx = self.ctx
-        _mapping(ctx, key, v, ('lane', 'from_s', 'to_s', 'left_max_m', 'right_max_m'),
-                 required=('lane', 'from_s', 'to_s'))
+        keys = ('lane', 'from_s', 'to_s') + (('left_max_m', 'right_max_m') if limits else ())
+        _mapping(ctx, key, v, keys, required=('lane', 'from_s', 'to_s'))
         _mapping(ctx, f'{key}.lane', v['lane'], ('road', 'lane'), required=('road', 'lane'))
         road = _text(ctx, f'{key}.lane.road', v['lane']['road'])
         roads = [r.id for r in self.course.roads]
@@ -562,7 +569,7 @@ class _Resolver:
         if not lo - 1e-9 <= a < b <= hi + 1e-9:
             ctx.fail(key, f'from_s {a:g} and to_s {b:g} must lie on the lanes of road {road} '
                           f'({lo:.3f} to {hi:.3f}) with from_s before to_s')
-        if 'left_max_m' not in v and 'right_max_m' not in v:
+        if limits and 'left_max_m' not in v and 'right_max_m' not in v:
             ctx.fail(key, 'give left_max_m, right_max_m or both')
         left = _number(ctx, f'{key}.left_max_m', v['left_max_m'], minimum=0.0) if 'left_max_m' in v else None
         right = _number(ctx, f'{key}.right_max_m', v['right_max_m'], minimum=0.0) if 'right_max_m' in v else None
@@ -851,6 +858,26 @@ def _expect(ctx, key, value, act: Optional[Action], resolver=None) -> Dict[str, 
                       for i, item in enumerate(items)]
         elif k == 'duration_s':
             out[k] = _number(ctx, kk, v, positive=True)
+        elif k == 'top_speed':
+            # The largest true speed (Gazebo) against min_share x the session's top speed (of:
+            # a number or a stack parameter; default FollowLane.max_speed_mps), over the samples
+            # whose base_link is on a lane stretch when one is named (lane, from_s, to_s), else
+            # over all of them.
+            if not isinstance(v, dict):
+                ctx.fail(kk, 'expected a mapping with min_share (and of, lane, from_s, to_s)')
+            if 'min_share' not in v:
+                ctx.fail(f'{kk}.min_share', 'missing: the share of the top speed to reach')
+            share = _number(ctx, f'{kk}.min_share', v['min_share'], positive=True)
+            if share > 1.0:
+                ctx.fail(f'{kk}.min_share', f'a share of the top speed, at most 1, got {share:g}')
+            of = _number_or_param(ctx, f'{kk}.of', v.get('of', TOP_SPEED_OF))
+            window = None
+            if any(w in v for w in ('lane', 'from_s', 'to_s')):
+                window = resolver.stretch(kk, {w: x for w, x in v.items() if w not in ('min_share', 'of')},
+                                          limits=False)
+            else:
+                _mapping(ctx, kk, v, ('min_share', 'of'))
+            out[k] = {'min_share': share, 'of': of, 'window': window}
         else:   # backward_m, moved_m, tilt_deg
             out[k] = _number(ctx, kk, v, minimum=0.0)
     for k in ('error_code', 'reason_contains'):

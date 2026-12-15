@@ -277,6 +277,22 @@ controller_server:
       path_simplify_tolerance_m: 0.003  # Douglas-Peucker tolerance before the spline
       path_knot_spacing_m: 0.25         # longest distance between spline knots
 
+      # --- Race sampling (SIMULATOR ONLY, off: race_planner.hpp) ----------------------------
+      race_sampling: false          # sideways candidates round an offline race line, each with its
+                                    # own speed profile (start_sim_session.sh --race-speed sets it)
+      race_line_file: ""            # the race line CSV (tools/raceline_map.py); needed when on
+      race_half_room_m: 0.147       # largest |offset of base_link from the lane centre| (m)
+      race_lane_limit_m: 0.197      # the track's limit for it: 0.325 - 0.015 - 0.087 - 0.026; a
+                                    # least-violation plan never leaves it while the rover is in it
+      race_samples_file: ""         # with a file: the candidates of every 5th plan are appended
+      race_w_time: 1.0              # cost weights: time over the cost distance (share of the time
+      race_w_line: 0.3              # at the target speed), mean squared distance from the race
+      race_w_switch: 0.1            # line, change of the end offset, jerk (tie-breaker)
+      race_w_jerk: 0.01
+      race_combined_accel: false    # the race speed profiles share the acceleration limit between
+                                    # sideways and along (friction circle); the sim race file has
+                                    # false too: not shown to help at 7 m/s (2026-12-14)
+
       # --- Outputs ---------------------------------------------------------------------------
       trajectory_topic: "optimal_trajectory"        # nav_msgs/Path, path frame (Control Center
                                                     # ego view reads /optimal_trajectory)
