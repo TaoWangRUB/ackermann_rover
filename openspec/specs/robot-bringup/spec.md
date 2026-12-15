@@ -1,3 +1,8 @@
+# robot-bringup Specification
+
+## Purpose
+The top-level launch of the rover stack in the simulator and on the hardware, and which subsystems start when.
+## Requirements
 ### Requirement: Top-level launch orchestration
 The system SHALL provide a single `robot_bringup.launch.py` that conditionally launches Gazebo (or hardware drivers), RTAB-Map SLAM, Nav2 navigation, and RViz based on launch arguments.
 
@@ -58,3 +63,48 @@ The top-level bringup SHALL pass VINS odometry selection into the SLAM bringup s
 #### Scenario: RTAB-Map launched with VINS mode
 - **WHEN** `rtabmap:=true` and `use_vins_odom:=true`
 - **THEN** the RTAB-Map bringup include SHALL receive launch arguments that select VINS-derived odometry as the preferred external odometry source
+
+### Requirement: Lane markings follow the course
+With a course that has painted lines and `lane_markings:=true` (the default), the top-level bringup SHALL start `lane_marking_localizer` on the colour camera RTAB-Map uses (simulation `/<camera>/image`, hardware `<camera>/color/image_raw`) and give `course_localizer` its pose topic. With `lane_markings:=false`, or a course without lines, it SHALL start no lane node and give `course_localizer` the same parameters as before. `scripts/start_sim_session.sh` SHALL pass `--lane-markings true|false`.
+
+#### Scenario: Lane markings off
+- **WHEN** `course:=hall lane_markings:=false`
+- **THEN** no `lane_marking_localizer` SHALL run and the course_localizer status SHALL have no lane keys
+
+### Requirement: Test settings for lane localisation in the simulation
+The top-level bringup SHALL offer, all off by default and named as test settings: `course_marker_survey_error` (`<sigma_m>[,<seed>]`, the localizer's marker positions shifted), `course_markers_first_only` (only the first marker fit counts) and `sim_odom_drift` (`<scale>,<yaw_deg_per_m>`, the simulated odometry drifts). `scripts/start_sim_session.sh` SHALL pass them as `--marker-survey-error`, `--markers-first-only` and `--sim-odom-drift`.
+
+#### Scenario: Defaults
+- **WHEN** none of the settings is given
+- **THEN** the markers, the marker fits and the simulated odometry SHALL be as without the settings
+
+### Requirement: Course start without markers in the bringup
+With a course, the top-level bringup SHALL offer `course_start` (`markers` default, `place:<name>`, `pose:<x>,<y>,<yaw_deg>`, `remembered`, `auto`), `course_markers` (`true` default; `false`: RTAB-Map gets no marker parameters, so no tag landmarks, and `course_localizer` ignores landmarks), `course_pose_file` (empty = off; with `remembered` or `auto` `~/.ros/course_map/<course>.pose.yaml`), `course_start_sigma` (`<xy_m>,<yaw_deg>`) and the test setting `course_start_error` (`<along_m>,<across_m>,<yaw_deg>`). Only a marker-free start SHALL give the lane node the covariance topic and `course_localizer` the lane status topic. `scripts/start_sim_session.sh` SHALL pass `--course-start`, `--course-markers on|off`, `--course-pose-file`, `--start-pose-error` and the diagnosis setting `--lane-frame-dump` (`lane_frame_dump`), and with a start other than the markers SHALL report the position and source from `/course_localizer/status` instead of saying that two markers were seen. With none of them given the bringup SHALL be as before. A marker-free start with lane markings off SHALL be logged as a position that can never be confirmed.
+
+#### Scenario: Defaults
+- **WHEN** none of the arguments is given
+- **THEN** RTAB-Map SHALL get the generated marker parameters, `course_localizer` SHALL start from the markers and the lane node SHALL only track
+
+#### Scenario: Markers off from a place
+- **WHEN** `course_start:=place:goal_cross course_markers:=false`
+- **THEN** RTAB-Map SHALL get the empty marker parameters and `course_localizer` SHALL get `use_markers` false, `start_mode` place and the place's pose in the course frame
+
+#### Scenario: Start script with markers off
+- **WHEN** `start_sim_session.sh --course-markers off --course-start place:start` brings the session up
+- **THEN** its log SHALL say whether the course position is confirmed by the lane lines, from the start and not yet confirmed, or unknown, with the source, and SHALL NOT say that two markers were seen
+
+#### Scenario: Marker-free without lane markings
+- **WHEN** `course_markers:=false lane_markings:=false`
+- **THEN** the launch log SHALL say that the position can never be confirmed
+
+### Requirement: Frenet lane controller by default
+`lane_controller` SHALL default to `frenet` in `robot_bringup.launch.py` and `nav2_bringup.launch.py`, and `scripts/start_sim_session.sh` SHALL default `--lane-controller` to `frenet` and always pass it on. With a route graph the lane trees then drive with `FollowLane`; `mppi` SHALL keep `FollowPath` (MPPI) on the lanes. Free-space trees SHALL keep MPPI, and without a route graph the launch SHALL be unchanged apart from an information line that the lane controller drives lane goals only.
+
+#### Scenario: Session with a course
+- **WHEN** a simulator session starts with a course that has lanes and no `--lane-controller`
+- **THEN** lane goals SHALL drive with the Frenet controller and the session's status line SHALL say so
+
+#### Scenario: No course
+- **WHEN** the stack starts without a route graph
+- **THEN** every goal SHALL drive with the `controller` argument's controller, as before
+

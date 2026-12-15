@@ -1,3 +1,9 @@
+# px4-integration Specification
+
+## Purpose
+The link between ROS 2 and the PX4 flight controller: rover drive modes, odometry in both directions and the transports.
+
+## Requirements
 ### Requirement: PX4 custom rover modes via XRCE-DDS
 The system SHALL provide C++ custom PX4 rover modes via the px4-ros2-interface-lib over Micro XRCE-DDS, supporting speed+steering, speed+attitude, manual, and offboard trajectory modes.
 

@@ -1,3 +1,9 @@
+# ackermann-control Specification
+
+## Purpose
+Turns velocity commands into Ackermann steering and wheel commands for the rover, in the simulator and on the hardware.
+
+## Requirements
 ### Requirement: Ackermann steering command conversion
 The system SHALL convert geometry_msgs/Twist velocity commands into ackermann_msgs/AckermannDriveStamped messages using bicycle-model kinematics with configurable wheelbase, max steering angle, and max speed limits.
 
