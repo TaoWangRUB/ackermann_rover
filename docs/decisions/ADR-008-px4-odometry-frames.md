@@ -94,9 +94,9 @@ at the raw sensor→base_link mount offset.
 
 | Frame | X (forward) | Y (left) | Z (up) |
 |---|---|---|---|
-| `cubepilot_link` | 0.087 m | 0 | 0.10 m |
-| `d435i_link` | 0.187 m | 0 | 0.17 m |
-| `t265_link` | 0.187 m | 0 | 0.21 m |
+| `cubepilot_link` | 0.015 m | 0 | 0.055 m |
+| `d435i_bottom_screw_frame` (D435i mount) | 0.187 m | 0 | 0.095 m |
+| `t265_link` | 0.187 m | 0 | 0.135 m |
 
 ## PX4 parameters
 

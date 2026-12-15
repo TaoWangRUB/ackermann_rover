@@ -1,5 +1,5 @@
 # A low object in the lane. A light box 0.30 x 0.30 m, 0.08 m high, lies on the outer lane where
-# the rover drives at its top speed. It is below the depth scan's plane (0.221 m above the floor,
+# the rover drives at its top speed. It is below the depth scan's plane (0.146 m above the floor,
 # /scan) and below the collision monitor's min_height (0.15 m); the simulator profile's local
 # costmap sees it through its low-object layer on the depth camera's point cloud (known-gaps gap
 # 2: low_obstacle_layer in nav2_params_sim_speed.yaml, 0.04 to 0.30 m above the floor). The
@@ -10,7 +10,8 @@
 # The stop from 2.0 m/s is not a physical limit here: the box top is in the image out to the
 # 2.5 m marking range, and the stop needs the 2.10 m the check length is built for
 # (nav2_params_sim_speed.yaml). Near limit: the camera loses a 0.08 m box top when base_link is
-# about 0.40 m from it; the designed stop leaves about 0.44 m.
+# about 0.30 m from it (0.40 m before the camera moved down on 2026-12-15); the designed stop
+# leaves about 0.44 m.
 # The collision monitor stays a scan-only backup (it does not see this box): a known limit.
 # Route (the course's route graph, as ComputeRoute; seen in the simulator on 2026-12-10): loop/F0
 # -> loop/F1 (straight through J1) -> loop/F2, 4.4 m; the object at 1.96 m of it.
