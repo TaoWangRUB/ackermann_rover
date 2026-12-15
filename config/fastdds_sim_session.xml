@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!--
+  Fast DDS default participant profile for SIMULATOR SESSIONS ONLY
+  (scripts/start_sim_session.sh puts it in the session environment and refuses
+  to start without it). The rover's profiles are fastdds_eth_shm.xml and
+  fastdds_eth_only.xml; this file is not for the rover.
+
+  Why: one camera image of the simulated D435i is 921 kB, and the
+  shared-memory segment Fast DDS makes by default has 549408 bytes in
+  /dev/shm, less than one image. Measured on /d435i/image with a best-effort
+  reader (log/scenario_checks/frame_loss/ab.txt, rover standing):
+    no profile at all (how sessions ran before)        67 % of the images
+    this file's transports with the default segment    22 %
+    this file (16 MB segment)                          every image (after the recorder had started)
+  Between the last two only the segment size differs. The lane marking
+  localizer received 19 to 21, 5 to 7 and 30.3 of the camera's 30 frames per
+  simulated second in the three cases. How Fast DDS loses the image inside,
+  and why the second case is worse than the first, was not looked at.
+
+  Size: 16 MB (16777216 bytes) is the size that was measured, not the
+  smallest that works. Each participant (one per process) fills its segment
+  with zeros at start: 17.5 MB a process, about 0.5 GB of /dev/shm for a
+  session (29 such files measured). A process that ends cleanly frees it;
+  scripts/stop_sim_session.sh runs `fastdds shm clean` for what is left.
+
+  Order matters: with ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST (every session)
+  rmw_fastrtps adds its own default shared-memory and UDP transports after
+  the two below, so a participant has four (measured: each process has a
+  17.5 MB and a 549408-byte segment). The larger segment is used because
+  this file's transport comes first (read from the source of rmw_fastrtps
+  8.4.3 and Fast DDS 2.14.6; check the frame rate again after an upgrade of
+  either).
+-->
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>shm_t</transport_id>
+      <type>SHM</type>
+      <segment_size>16777216</segment_size>
+    </transport_descriptor>
+    <transport_descriptor>
+      <transport_id>udp_t</transport_id>
+      <type>UDPv4</type>
+    </transport_descriptor>
+  </transport_descriptors>
+  <participant profile_name="default_participant" is_default_profile="true">
+    <rtps>
+      <useBuiltinTransports>false</useBuiltinTransports>
+      <userTransports>
+        <transport_id>shm_t</transport_id>
+        <transport_id>udp_t</transport_id>
+      </userTransports>
+    </rtps>
+  </participant>
+</profiles>
