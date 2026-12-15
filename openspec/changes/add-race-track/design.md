@@ -58,6 +58,16 @@ Full design with numbers and sources: `artifacts/ai/race-track/design.md` (2026-
   other scenario, and a hall session with existing scenarios before a race commit (tasks 4.2,
   4.5). Not covered by a test: a race value under an ordinary key in a hall file; that is what
   the review of the diff is for.
+- D9 The collision monitor's approach zone is off in the race profile (user, 2026-12-15). The
+  zone (FootprintApproach, 1.2 s before a collision) cut /cmd_vel in steps after the velocity
+  smoother with no obstacle on the track: 5.00 to 4.17 m/s in 0.03 s, 6 approach periods in
+  one 5 m/s lap; at 6 m/s such a cut in the bend at station 80 m ended two laps of two. It
+  looks 1.2 s ahead, above 7.2 m/s less than a stop at 3 m/s^2 needs (12 m against 16.7 m at
+  10 m/s).
+  The switch is a `collision_monitor` section in nav2_params_sim_race.yaml, and the launch
+  gives that file to the monitor in the race profile only; the hall, the rover and every
+  other profile keep the zone (tests in test_speed_params_launch.py; hall scenarios rerun).
+  Evidence: log/scenario_checks/race_ladder/monitor_ab/ and monitor_off/.
 
 ## Open problems (review of 2026-12-15)
 
@@ -90,3 +100,8 @@ Measured in the laps of 2026-12-14 or read from the code; tasks section 6.
   curvature while the driven points come from the spline.
 - P5 7 m/s: 0 of 3 laps passed (R7, R7b, R7c); cause open. Every lap is a single run, and most
   ran below a real-time factor of 0.40.
+  R7 ended at station 80 m, where the collision monitor's cut ended the 6 m/s laps (D9); no
+  7 m/s lap has run since the zone is off.
+- P6 6 m/s with the zone off: 2 of 3 laps passed, all three past station 80 m (lane max 0.168,
+  0.2015 and 0.189 m against 0.197 m; all below a real-time factor of 0.40). The margin is
+  lost at the chicane near station 141 m at about 2.2 m/s; cause open.

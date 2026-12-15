@@ -252,3 +252,43 @@ def test_race_profile_is_refused_outside_a_simulator_session(monkeypatch, sessio
         monkeypatch.setenv('SIM_SESSION', session)
     with pytest.raises(RuntimeError, match='only in a simulator session'):
         nodes(dict(ON_LANES, use_sim_time=sim_time, speed_params=RACE_SPEED_FILE))
+
+
+# The race profile switches the collision monitor's approach zone off, in the race profile only:
+# the monitor gets the race file there and no other speed file.
+@pytest.mark.parametrize('composed', ['False', 'True'])
+def test_race_profile_switches_the_monitors_approach_zone_off(monkeypatch, composed):
+    monkeypatch.setenv('SIM_SESSION', 'sim_session_78')
+    arguments = dict(ROVER, use_composition=composed)   # composition has no lane goals
+    without = nodes(arguments)['collision_monitor']
+    assert without[1]['FootprintApproach.enabled'] is True
+    count, merged = nodes(dict(arguments, use_sim_time='true', speed_params=RACE_SPEED_FILE))[
+        'collision_monitor']
+    assert count == without[0] + 1
+    assert merged['FootprintApproach.enabled'] is False
+    # Nothing else of the monitor changes.
+    assert {k: v for k, v in merged.items() if k != 'FootprintApproach.enabled'} == \
+        {k: v for k, v in without[1].items() if k != 'FootprintApproach.enabled'}
+
+
+@pytest.mark.parametrize('composed', ['False', 'True'])
+@pytest.mark.parametrize('speed_params', ['', SIM_SPEED_FILE], ids=['none', 'sim_speed'])
+def test_without_the_race_profile_the_monitor_keeps_its_zone(composed, speed_params):
+    arguments = dict(ROVER, use_composition=composed)   # composition has no lane goals
+    reference = nodes(arguments)['collision_monitor']
+    count, merged = nodes(dict(arguments, speed_params=speed_params))['collision_monitor']
+    # The same parameter list as without a profile: no speed file in it.
+    assert (count, merged) == reference
+    assert merged['FootprintApproach.enabled'] is True
+    if composed == 'False':   # and on lane goals
+        lanes = nodes(ON_LANES)['collision_monitor']
+        assert nodes(dict(ON_LANES, speed_params=speed_params))['collision_monitor'] == lanes
+        assert lanes[1]['FootprintApproach.enabled'] is True
+
+
+def test_the_monitor_section_of_the_race_file_is_the_one_key():
+    with open(RACE_SPEED_FILE) as f:
+        race = yaml.safe_load(f)
+    assert race['collision_monitor'] == {'ros__parameters': {'FootprintApproach': {'enabled': False}}}
+    with open(SIM_SPEED_FILE) as f:
+        assert 'collision_monitor' not in yaml.safe_load(f)

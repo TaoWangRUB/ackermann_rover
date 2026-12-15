@@ -232,7 +232,9 @@ ARGUMENTS = [
             'Speed profile: a parameter file loaded last for the controller server and the '
             'velocity smoother, after params_file, the FollowLane file and the drive limits of '
             'reversible_drive, so its values win. Empty (default) = none: the rover keeps the '
-            'values of those files. The simulator session gives config/nav2_params_sim_speed.yaml'
+            'values of those files. The simulator session gives config/nav2_params_sim_speed.yaml. '
+            'The race profile (nav2_params_sim_race.yaml) also goes to the collision monitor, '
+            'for its collision_monitor section (approach zone off); no other profile does'
         ),
     ),
     DeclareLaunchArgument(
@@ -857,6 +859,10 @@ def launch_setup(context, *args, **kwargs):
     # The collision monitor limits the speed only (monitor_speed_only, resolved above for the
     # drive mode): the adapter around it.
     monitor_params = [configured_params]
+    # The race profile (simulator only) also switches the monitor's approach zone off: its file
+    # holds a collision_monitor section. Every other profile, and none, leave the list as it was.
+    if speed_params_file and os.path.basename(speed_params_file) == RACE_SPEED_PARAMS:
+        monitor_params += speed_params
     adapter_params = []
     if monitor_speed_only:
         adapter_dict, monitor_topics = monitor_steering_params(

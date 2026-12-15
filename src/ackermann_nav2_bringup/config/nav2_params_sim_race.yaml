@@ -20,7 +20,8 @@
 # + control period + costmap update) + margin) holds only up to about 2.1 m/s; at 10 m/s it would
 # need 21.3 m, and the costmap marks obstacles only up to 2.5 m. Above 2.1 m/s the check is a last-
 # resort brake, not a guarantee. No obstacle scenario runs at this profile; the run-out watch and
-# lane borrowing are off.
+# lane borrowing are off. The collision monitor's approach zone is off as well (end of this file):
+# it cut /cmd_vel in steps with no obstacle on the track.
 controller_server:
   ros__parameters:
     FollowLane:
@@ -109,3 +110,15 @@ local_costmap:
           max_obstacle_height: 0.30
           raytrace_max_range: 3.0
           raytrace_min_range: 0.0
+
+# Race value: the collision monitor's approach zone (FootprintApproach, nav2_params.yaml) is off. With
+# no obstacle on the track it cut /cmd_vel in steps after the velocity smoother (5.00 to 4.17 m/s in
+# 0.03 s, 6 approach periods in one 5 m/s lap: log/scenario_checks/race_ladder/monitor_ab/
+# bagsum_V5a_2026-12-14.txt), and at 6 m/s such a cut in a bend ended the lap (NOTES.md there). The
+# zone looks 1.2 s ahead: above 7.2 m/s that is less than a stop at 3 m/s^2 needs (12 m against
+# 16.7 m at 10 m/s). nav2_bringup.launch.py gives the collision monitor this file in the race
+# profile only.
+collision_monitor:
+  ros__parameters:
+    FootprintApproach:
+      enabled: False

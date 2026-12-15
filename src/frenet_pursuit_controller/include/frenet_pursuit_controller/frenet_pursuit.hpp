@@ -406,6 +406,25 @@ private:
   void matchRace();
   /// Appends the candidates of this plan to the samples file.
   void writeRaceSamples(const Pose2 & pose, double v, double now, const RacePlanInfo & info);
+  /// One plan of the plans file (<samples_file>.plans.csv): what the race plan attempt found and
+  /// what was taken. Only used with race sampling and a samples file.
+  struct RacePlanRow
+  {
+    long plan{0};
+    ReplanReason reason{ReplanReason::kNone};
+    bool from_held{false};
+    FrenetState start;
+    const char * kind{"plain"};
+    int candidates{0};
+    int valid{0};
+    int rej_room{0};
+    int rej_curvature{0};
+    int rej_reach{0};
+    int rej_collision{0};
+  };
+  void writeRacePlan(
+    const Pose2 & pose, double v, double now, double s, const RacePlanRow & row,
+    const Trajectory & planned);
 
   FrenetPursuitParams params_;
   FrenetPlanner planner_;
@@ -417,6 +436,7 @@ private:
   double race_prev_d_end_{0.0};
   long race_plans_{0};
   std::ofstream race_samples_;
+  std::ofstream race_plans_file_;
   ReferenceLine ref_;
   std::vector<Point2> path_points_;
   LaneCorridor corridor_;

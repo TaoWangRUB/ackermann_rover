@@ -165,6 +165,42 @@ void FrenetPursuit::writeRaceSamples(
   race_samples_.flush();
 }
 
+void FrenetPursuit::writeRacePlan(
+  const Pose2 & pose, double v, double now, double s, const RacePlanRow & row,
+  const Trajectory & planned)
+{
+  if (!race_plans_file_.is_open()) {
+    race_plans_file_.open(params_.race.samples_file + ".plans.csv", std::ios::app);
+    if (race_plans_file_.tellp() == 0) {
+      race_plans_file_ << "plan,stamp,x,y,yaw,v,s,reason,from_held,start_s,start_v,start_d,start_dd,"
+        "start_ddd,kind,T,S,d_end,max_kappa,profile_v0,profile_vmin_2m,cand,valid,"
+        "rej_room,rej_curvature,rej_reach,rej_collision\n";
+    }
+  }
+  // The chosen trajectory's profile: speed at the start and the lowest speed over its first 2 m
+  // (0.1 m steps).
+  double v0 = std::numeric_limits<double>::quiet_NaN();
+  double vmin = v0;
+  if (planned.profile.valid()) {
+    v0 = planned.profile.speedAt(row.start.s);
+    vmin = v0;
+    for (int i = 1; i <= 20; ++i) {
+      vmin = std::min(vmin, planned.profile.speedAt(row.start.s + 0.1 * i));
+    }
+  }
+  race_plans_file_ << std::fixed << row.plan << ',' << std::setprecision(3) << now << ','
+                   << pose.x << ',' << pose.y << ',' << pose.yaw << ',' << v << ',' << s << ','
+                   << toString(row.reason) << ',' << (row.from_held ? 1 : 0) << ','
+                   << row.start.s << ',' << row.start.v << ',' << std::setprecision(4)
+                   << row.start.d << ',' << row.start.dd << ',' << row.start.ddd << ','
+                   << row.kind << ',' << std::setprecision(3) << planned.T << ',' << planned.S << ','
+                   << std::setprecision(4) << planned.d_end << ',' << planned.max_abs_kappa << ','
+                   << std::setprecision(3) << v0 << ',' << vmin << ',' << row.candidates << ','
+                   << row.valid << ',' << row.rej_room << ',' << row.rej_curvature << ','
+                   << row.rej_reach << ',' << row.rej_collision << '\n';
+  race_plans_file_.flush();
+}
+
 void FrenetPursuit::setSpeedLimit(double v)
 {
   v = v > 0.0 ? v : 0.0;
@@ -472,6 +508,8 @@ StepResult FrenetPursuit::step(
     // A borrow in progress goes on as long as it is needed; a new one needs the confirmation.
     Trajectory planned;
     bool race_planned = false;
+    RacePlanRow plan_row;
+    bool record_plan = false;
     if (params_.race.enabled && race_path_ok_) {
       RacePlanInfo rinfo;
       const bool log_now = !params_.race.samples_file.empty() &&
@@ -502,6 +540,20 @@ StepResult FrenetPursuit::step(
       if (log_now) {
         writeRaceSamples(pose, v, now, rinfo);
       }
+      record_plan = !params_.race.samples_file.empty();
+      if (record_plan) {
+        plan_row.plan = race_plans_;
+        plan_row.reason = reason;
+        plan_row.from_held = from_held;
+        plan_row.start = start;
+        plan_row.kind = race_planned ? (rinfo.least_violation ? "least_violation" : "race") : "plain";
+        plan_row.candidates = rinfo.candidates;
+        plan_row.valid = rinfo.within_limits;
+        plan_row.rej_room = rinfo.rejected_room;
+        plan_row.rej_curvature = rinfo.rejected_curvature;
+        plan_row.rej_reach = rinfo.rejected_reach;
+        plan_row.rej_collision = rinfo.rejected_collision;
+      }
       ++race_plans_;
     }
     if (!race_planned) {
@@ -509,6 +561,9 @@ StepResult FrenetPursuit::step(
           &stats, corridor, borrowing_, in_band);
       // The next race plan's switch term compares with the end offset this plan really took.
       race_prev_d_end_ = planned.d_end;
+    }
+    if (record_plan) {
+      writeRacePlan(pose, v, now, proj.s, plan_row, planned);
     }
     // No valid candidate during a borrow: the held trajectory stays the plan while it is free
     // and inside the corridor (D13 (b)), whatever the re-plan found, also with the body still in
