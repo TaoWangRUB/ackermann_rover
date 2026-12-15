@@ -444,6 +444,7 @@ TEST_F(SteeringLawModel, SelectionParameterAndDefault)
   EXPECT_EQ(sim.yaw_rate_speed, YawRateSpeed::kCommand);
   const FrenetPursuitParams rover = pluginParams(kRoverFiles, "law_default_rover");
   EXPECT_EQ(rover.steering_law, frenet_pursuit_controller::SteeringLaw::kPurePursuit);
+  EXPECT_EQ(rover.yaw_rate_speed, YawRateSpeed::kCommand);
 
   const FrenetPursuitParams ff = pluginParamsWith(kSimFiles, "law_ff", {
       rclcpp::Parameter("FollowLane.steering_law", "feedforward_feedback"),

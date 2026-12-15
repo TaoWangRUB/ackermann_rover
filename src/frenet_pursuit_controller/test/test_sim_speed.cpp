@@ -19,6 +19,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iomanip>
 #include <map>
 #include <memory>
 #include <string>
@@ -26,6 +28,7 @@
 
 #include "closed_loop.hpp"
 #include "delay_chain.hpp"
+#include "frenet_pursuit_controller/race_planner.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sim_speed_params.hpp"
 
@@ -128,7 +131,7 @@ Worst runSet(const FrenetPursuitParams & params, const std::vector<Scenario> & s
 // An obstacle across a straight lane that the controller sees only once the depth scan reaches
 // it (2.5 m from the camera, 0.198 m ahead of base_link) and the next costmap update (every
 // update_s of sim time) has put it in. The footprint is the costmap's 0.22 m circle.
-// The depth camera's origin ahead of base_link (TF: d435i_depth_frame at 0.198, 0.018, 0.183).
+// The depth camera's origin ahead of base_link (TF: d435i_depth_frame at 0.198, 0.018, 0.107).
 constexpr double kCameraX = 0.198;
 
 struct ObstacleRun
@@ -407,11 +410,18 @@ TEST_F(SimSpeed, RaceFileGivesTheAskedLimits)
   EXPECT_DOUBLE_EQ(race.planner.speed.lateral_accel_max, 3.0);
   // Kept at the 2 m/s profile's length: no stop for obstacles at race speed (the file's header).
   EXPECT_DOUBLE_EQ(race.planner.collision_check_length_m, 2.2);
+  // The race steering (nav2_params_sim_race.yaml, openspec add-race-track design D10)
+  EXPECT_EQ(race.steering_law, SteeringLaw::kFeedforwardFeedback);
+  EXPECT_EQ(race.yaw_rate_speed, YawRateSpeed::kPredicted);
+  EXPECT_DOUBLE_EQ(race.fffb.length_time_s, 0.284);
+  EXPECT_DOUBLE_EQ(race.fffb.length_max_m, 2.13);
+  EXPECT_DOUBLE_EQ(race.fffb.damping, 0.71);
 }
 
 // Every step of the race speed keeps the rover inside the track's lines in the model
 // (the model's limits: 0.197 m, the lane's own, and 95 % 0.10 m, a bound of this test), with the drive as measured at 2 m/s and with
-// slower steering (a look-ahead of 0.30 s leaves the track with that).
+// the race file's steering law as it is (feedforward_feedback since 2026-12-15); with pure pursuit a
+// look-ahead of 0.30 s left the track with the slower steering.
 TEST_F(SimSpeed, RaceLapWithinTheLane)
 {
   FrenetPursuitParams race = pluginParams(kRaceFiles, "race_lap");
@@ -462,6 +472,10 @@ TEST_F(SimSpeed, DISABLED_RaceLookaheadSweep)
         std::printf("%8.2f", la);
         for (double cap : caps) {
           FrenetPursuitParams p = base;
+          // The look-ahead map is pure pursuit's; the race file steers by feedforward_feedback
+          // since 2026-12-15, which does not use the look-ahead.
+          p.steering_law = SteeringLaw::kPurePursuit;
+          p.yaw_rate_speed = YawRateSpeed::kCommand;
           p.planner.speed.v_max = v;
           p.pursuit.lookahead_time_s = la;
           p.pursuit.lookahead_max_m = cap;
@@ -1095,5 +1109,591 @@ TEST_F(SimSpeed, DISABLED_DelayChainSimLap)
           fin ? "ok" : "NOT FINISHED");
       }
     }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Not run by default (--gtest_also_run_disabled_tests): what makes the speed command step down on
+// race_original near station 77 m (the steps that ended the 6 m/s simulator lap). The lap as a
+// session with --race-speed V runs it: race_sampling on, the race line CSV as the path (from the
+// start place, station 10.8, round the track to the finish, station 7.0 of the next round), the
+// race profile's files (kRaceFiles) with max_speed_mps V, the plant simPlant() (the drive as
+// measured, the file's "as measured"), the control period in sim time of a 10 Hz wall-time loop at
+// the session's real-time factor (default: a real-time factor of 0.44 gives 0.044 s of simulated
+// time per 10 Hz wall-time cycle). One CSV per run, per
+// control cycle, and one per run per plan, in the folder RACE_STEP_OUT. Variants (one change each):
+// base, shold0 (speed_hold_periods 0), dur5 (the three shortest sideways durations dropped), plain
+// (race sampling off: the race line followed with the plain plan).
+namespace
+{
+
+struct RaceStepVariant
+{
+  const char * name;
+  bool race;
+  bool shold0;
+  bool dur5;
+};
+
+struct CycleExtra
+{
+  int plan_id;
+  char plan_type;       // R race plan, L least violation, P plain plan
+  bool replan;
+  double s_speed, v_prof, ceil2_speed, ceil2_s0, T, S, d_end, s0, d0, dd0, kappa_plan, kappa_ref,
+    max_abs_kappa;
+  int cands, valid, rej_room, rej_curv, rej_reach, rej_coll;
+  double race_v, race_lane_offset;
+  double kp[9], kl[9], ks[9], vp[9], d_at[9];   // from the plan's start s0, every 0.25 m
+};
+
+struct StepEvent
+{
+  double t, station, v_from, v_to, dt;
+};
+
+// Falls of the speed command by at least 0.2 m/s within 0.2 s (the check fixed for this
+// diagnosis), one event per run of cycles that start such a fall (the largest fall of it).
+std::vector<StepEvent> commandSteps(
+  const std::vector<Result::Cycle> & cy, const std::vector<double> & station, double * max_single)
+{
+  std::vector<StepEvent> out;
+  *max_single = 0.0;
+  bool open = false;
+  for (std::size_t i = 0; i < cy.size(); ++i) {
+    if (i + 1 < cy.size()) {
+      *max_single = std::max(*max_single, cy[i].v_cmd - cy[i + 1].v_cmd);
+    }
+    double best = 0.0;
+    std::size_t bj = i;
+    for (std::size_t j = i + 1; j < cy.size() && cy[j].t - cy[i].t <= 0.2 + 1e-9; ++j) {
+      if (cy[i].v_cmd - cy[j].v_cmd > best) {
+        best = cy[i].v_cmd - cy[j].v_cmd;
+        bj = j;
+      }
+    }
+    if (best >= 0.2) {
+      if (!open) {
+        out.push_back({cy[i].t, station[i], cy[i].v_cmd, cy[bj].v_cmd, cy[bj].t - cy[i].t});
+        open = true;
+      } else if (cy[i].v_cmd - cy[bj].v_cmd > out.back().v_from - out.back().v_to) {
+        out.back() = {cy[i].t, station[i], cy[i].v_cmd, cy[bj].v_cmd, cy[bj].t - cy[i].t};
+      }
+    } else {
+      open = false;
+    }
+  }
+  return out;
+}
+
+
+// The race line lap as a session with --race-speed V runs it: the race line CSV as the path, from
+// the sample at or before station 10.8 round to the sample at or before station 7.0 of the next
+// round (shared by DISABLED_RaceStepTrace and DISABLED_RaceSteeringLaw).
+struct RaceLapSetup
+{
+  std::shared_ptr<RaceLine> line;
+  std::vector<double> cs;       // station of each CSV sample: cumulative chord length from 0.05
+  std::vector<double> s_m;      // the CSV's own s_m column
+  std::vector<double> heading;  // the CSV's heading_rad column (the line's own)
+  std::vector<Point2> path;
+  std::size_t i_start{0}, i_end{0};
+  double station0{0.0};
+};
+
+// Returns "" or the reason it failed.
+std::string loadRaceLap(RaceLapSetup * out)
+{
+  const std::string csv = kConfigDir + "/../../course_map/config/courses/race_original_race_line.csv";
+  out->line = std::make_shared<RaceLine>();
+  const std::string err = out->line->load(csv);
+  if (!err.empty()) {return err;}
+  const auto & line = out->line;
+  // s_m and heading_rad are not kept by RaceLine: read them from the file by their header names.
+  {
+    std::ifstream f(csv);
+    if (!f.is_open()) {return "cannot open " + csv;}
+    std::string text;
+    int i_s = -1, i_h = -1;
+    while (std::getline(f, text)) {
+      if (text.empty() || text[0] == '#') {continue;}
+      std::vector<std::string> cols;
+      std::size_t b = 0;
+      while (true) {
+        const std::size_t e = text.find(',', b);
+        cols.push_back(text.substr(b, e == std::string::npos ? std::string::npos : e - b));
+        if (e == std::string::npos) {break;}
+        b = e + 1;
+      }
+      if (i_s < 0) {
+        for (std::size_t i = 0; i < cols.size(); ++i) {
+          if (cols[i] == "s_m") {i_s = static_cast<int>(i);}
+          if (cols[i] == "heading_rad") {i_h = static_cast<int>(i);}
+        }
+        if (i_s < 0 || i_h < 0) {return "no s_m / heading_rad column in " + csv;}
+        continue;
+      }
+      out->s_m.push_back(std::stod(cols[i_s]));
+      out->heading.push_back(std::stod(cols[i_h]));
+    }
+    if (out->s_m.size() != line->x.size()) {return "s_m rows differ from the line's samples";}
+  }
+  // The race line as the path: from the sample at or before station 10.8 to the end, then from the
+  // start to the sample at or before station 7.0 (the lap's goal, one round on).
+  std::vector<double> & cs = out->cs;
+  cs.assign(line->x.size(), 0.0);
+  cs[0] = out->s_m[0];   // the CSV's s_m of its first sample
+  for (std::size_t i = 1; i < cs.size(); ++i) {
+    cs[i] = cs[i - 1] + std::hypot(line->x[i] - line->x[i - 1], line->y[i] - line->y[i - 1]);
+  }
+  for (std::size_t i = 0; i < cs.size(); ++i) {
+    if (cs[i] <= 10.8) {out->i_start = i;}
+    if (cs[i] <= 7.0) {out->i_end = i;}
+  }
+  for (std::size_t i = out->i_start; i < cs.size(); ++i) {
+    out->path.push_back({line->x[i], line->y[i]});
+  }
+  for (std::size_t i = 0; i <= out->i_end; ++i) {out->path.push_back({line->x[i], line->y[i]});}
+  out->station0 = cs[out->i_start];
+  return "";
+}
+
+}  // namespace
+
+TEST_F(SimSpeed, DISABLED_RaceStepTrace)
+{
+  const char * out_env = std::getenv("RACE_STEP_OUT");
+  const std::string out_dir = out_env ? out_env :
+    "/workspace/log/scenario_checks/race_ladder/model_step";
+  const char * per_env = std::getenv("RACE_STEP_PERIOD");
+  const double period = per_env ? std::stod(per_env) : 0.044;
+  const FrenetPursuitParams base = pluginParams(kRaceFiles, "race_step");
+
+  RaceLapSetup lap_setup;
+  ASSERT_EQ(loadRaceLap(&lap_setup), "");
+  const auto & line = lap_setup.line;
+  const auto & cs = lap_setup.cs;
+  const auto & path = lap_setup.path;
+  const double station0 = lap_setup.station0;
+  // the race line's own length (chord length, closing segment included), the period of its stations
+  const double lap_len = cs.back() + std::hypot(line->x[0] - line->x.back(), line->y[0] - line->y.back());
+
+  const std::vector<RaceStepVariant> variants = {
+    {"base", true, false, false}, {"shold0", true, true, false}, {"dur5", true, false, true},
+    {"plain", false, false, false}};
+  std::printf("[race_step] period %.3f s, race line path %zu points from station %.2f, "
+    "plant simPlant()\n", period, path.size(), station0);
+
+  for (double v : {6.0, 5.0}) {
+    for (const auto & var : variants) {
+      FrenetPursuitParams p = base;
+      p.planner.speed.v_max = v;
+      // The plugin's derived length (frenet_pursuit_controller.cpp: max_speed x horizon_max + 1).
+      p.planner.speed.max_length_m = std::max(2.0, v * p.planner.horizon_max_s + 1.0);
+      p.race.enabled = var.race;
+      if (var.shold0) {p.pursuit.speed_hold_periods = 0.0;}
+      if (var.dur5) {p.race.horizons_s = {0.444, 0.506, 0.577, 0.658, 0.75};}
+      // RACE_STEP_SAMPLES: the planner's own samples file (every candidate of every plan), for the
+      // base run at 6 m/s only.
+      if (const char * sf = std::getenv("RACE_STEP_SAMPLES")) {
+        if (std::string(var.name) == "base" && v == 6.0) {
+          p.race.samples_file = sf;
+          p.race.log_every_n_plans = 1;
+        }
+      }
+      Scenario sc;
+      sc.name = "race_original lap";
+      sc.route = raceRoute(10.8, 257.82 + 7.0);
+      sc.path = path;
+      sc.t_max = 120.0;
+      FrenetPursuit * ctrl = nullptr;
+      std::vector<CycleExtra> extra;
+      int plan_id = 0;
+      sc.intervene = [&](double, const Pose2 &, FrenetPursuit & c) {
+          if (!ctrl) {
+            ctrl = &c;
+            c.setRaceLine(line);
+          }
+          return false;
+        };
+      sc.on_result = [&](double, const StepResult & r) {
+          if (!ctrl || r.status != StepStatus::kOk) {return;}
+          CycleExtra e{};
+          if (r.replan != ReplanReason::kNone) {++plan_id;}
+          e.replan = r.replan != ReplanReason::kNone;
+          e.plan_id = plan_id;
+          e.plan_type = r.race_least ? 'L' : (r.race_plan ? 'R' : 'P');
+          const Trajectory & h = ctrl->trajectory();
+          e.s_speed = r.s_speed;
+          e.v_prof = h.profile.speedAt(r.s_speed);
+          e.ceil2_speed = e.ceil2_s0 = 1e9;
+          for (int k = 0; k <= 8; ++k) {
+            e.ceil2_speed = std::min(e.ceil2_speed, h.profile.speedAt(r.s_speed + 0.25 * k));
+            e.ceil2_s0 = std::min(e.ceil2_s0, h.profile.speedAt(h.s0 + 0.25 * k));
+          }
+          e.T = h.T;
+          e.S = h.S;
+          e.d_end = h.d_end;
+          e.s0 = h.s0;
+          e.d0 = h.d(h.s0);
+          e.dd0 = h.dd(h.s0);
+          e.kappa_plan = h.cartesian(ctrl->reference(), r.s_speed).kappa;
+          e.kappa_ref = ctrl->reference().at(r.s_speed).kappa;
+          e.max_abs_kappa = h.max_abs_kappa;
+          e.cands = r.race_candidates;
+          e.valid = r.race_valid;
+          e.rej_room = r.race_rej_room;
+          e.rej_curv = r.race_rej_curvature;
+          e.rej_reach = r.race_rej_reach;
+          e.rej_coll = r.race_rej_collision;
+          for (int k = 0; k < 9; ++k) {
+            const double sk = h.s0 + 0.25 * k;
+            e.kp[k] = h.cartesian(ctrl->reference(), sk).kappa;
+            e.ks[k] = ctrl->reference().at(sk).kappa;
+            const double st = std::fmod(station0 + sk, lap_len);
+            const auto it = std::lower_bound(cs.begin(), cs.end(), st);
+            const std::size_t ix = std::min(cs.size() - 1, static_cast<std::size_t>(it - cs.begin()));
+            e.kl[k] = line->k.empty() ? 0.0 : line->k[ix];
+            e.vp[k] = h.profile.speedAt(sk);
+            e.d_at[k] = h.d(sk);
+          }
+          e.race_v = r.race_v;
+          e.race_lane_offset = r.race_lane_offset;
+          extra.push_back(e);
+        };
+      SimConfig cfg = simConfig(p, period);
+      cfg.record = true;
+      const Result r = run(sc, cfg);
+      const std::size_t n = std::min(r.cycles.size(), extra.size());
+      std::vector<double> station(n);
+      for (std::size_t i = 0; i < n; ++i) {
+        station[i] = std::fmod(station0 + r.cycles[i].s, lap_len);
+      }
+      char tag[64];
+      std::snprintf(tag, sizeof(tag), "%s_v%.0f", var.name, v);
+      // Per control cycle.
+      {
+        std::ofstream f(out_dir + "/cycles_" + tag + ".csv");
+        ASSERT_TRUE(f.is_open()) << "cannot write " << out_dir << " (does the folder exist?)";
+        f << "t,station,s_ctrl,d_lane,d_meas,v_true,v_cmd,v_prof_at_s_speed,ceil2m_from_s_speed,"
+             "remaining,replan,plan_id,plan_type,plan_T,plan_S,plan_d_end,plan_s0,plan_d0,"
+             "plan_dd0,plan_kappa_at_s_speed,line_kappa_at_s_speed,a_lat,kappa_cmd\n";
+        f << std::fixed << std::setprecision(4);
+        for (std::size_t i = 0; i < n; ++i) {
+          const auto & c = r.cycles[i];
+          const auto & e = extra[i];
+          f << c.t << ',' << station[i] << ',' << c.s << ',' << c.e_true << ',' << c.d_meas << ','
+            << c.v_true << ',' << c.v_cmd << ',' << e.v_prof << ',' << e.ceil2_speed << ','
+            << c.remaining << ',' << (e.replan ? 1 : 0) << ',' << e.plan_id << ',' << e.plan_type
+            << ',' << e.T << ',' << e.S << ',' << e.d_end << ',' << e.s0 << ',' << e.d0 << ','
+            << e.dd0 << ',' << e.kappa_plan << ',' << e.kappa_ref << ',' << c.a_lat << ','
+            << c.kappa_cmd << '\n';
+        }
+      }
+      // Per plan (the cycle that made it).
+      {
+        std::ofstream f(out_dir + "/plans_" + tag + ".csv");
+        ASSERT_TRUE(f.is_open()) << "cannot write " << out_dir << " (does the folder exist?)";
+        f << "plan_id,t,station,v_true,type,T,S,d_end,s0,d0_plan_start,dd0_plan_start,"
+             "lane_offset,ceil2m_from_s0,v_prof_at_s_speed,ceil2m_from_s_speed,max_abs_kappa,"
+             "plan_kappa_at_s_speed,line_kappa_at_s_speed,candidates,valid,rej_room,rej_curv,"
+             "rej_reach,rej_coll";
+        for (int k = 0; k < 9; ++k) {f << ",kplan_" << 25 * k;}
+        for (int k = 0; k < 9; ++k) {f << ",kline_csv_" << 25 * k;}
+        for (int k = 0; k < 9; ++k) {f << ",kref_spline_" << 25 * k;}
+        for (int k = 0; k < 9; ++k) {f << ",vprof_" << 25 * k;}
+        for (int k = 0; k < 9; ++k) {f << ",dplan_" << 25 * k;}
+        f << "\n";   // column suffixes: cm from the plan start s0
+        f << std::fixed << std::setprecision(4);
+        for (std::size_t i = 0; i < n; ++i) {
+          if (!extra[i].replan) {continue;}
+          const auto & c = r.cycles[i];
+          const auto & e = extra[i];
+          f << e.plan_id << ',' << c.t << ',' << station[i] << ',' << c.v_true << ',' << e.plan_type
+            << ',' << e.T << ',' << e.S << ',' << e.d_end << ',' << e.s0 << ',' << e.d0 << ','
+            << e.dd0 << ',' << c.e_true << ',' << e.ceil2_s0 << ',' << e.v_prof << ','
+            << e.ceil2_speed << ',' << e.max_abs_kappa << ',' << e.kappa_plan << ','
+            << e.kappa_ref << ',' << e.cands << ',' << e.valid << ',' << e.rej_room << ','
+            << e.rej_curv << ',' << e.rej_reach << ',' << e.rej_coll;
+          for (int k = 0; k < 9; ++k) {f << ',' << e.kp[k];}
+          for (int k = 0; k < 9; ++k) {f << ',' << e.kl[k];}
+          for (int k = 0; k < 9; ++k) {f << ',' << e.ks[k];}
+          for (int k = 0; k < 9; ++k) {f << ',' << e.vp[k];}
+          for (int k = 0; k < 9; ++k) {f << ',' << e.d_at[k];}
+          f << '\n';
+        }
+      }
+      // Summary.
+      double max_single = 0.0;
+      const std::vector<StepEvent> steps = commandSteps(
+        std::vector<Result::Cycle>(r.cycles.begin(), r.cycles.begin() + n), station, &max_single);
+      double window_max = 0.0, window_single = 0.0, max_e = 0.0;
+      for (const auto & st : steps) {
+        if (st.station >= 70.0 && st.station <= 85.0) {
+          window_max = std::max(window_max, st.v_from - st.v_to);
+        }
+      }
+      for (std::size_t i = 0; i + 1 < n; ++i) {
+        if (station[i] >= 70.0 && station[i] <= 85.0) {
+          window_single = std::max(window_single, r.cycles[i].v_cmd - r.cycles[i + 1].v_cmd);
+        }
+      }
+      int n_r = 0, n_l = 0, n_p = 0;
+      for (std::size_t i = 0; i < n; ++i) {
+        max_e = std::max(max_e, std::fabs(r.cycles[i].e_true));
+        if (extra[i].replan) {
+          (extra[i].plan_type == 'R' ? n_r : extra[i].plan_type == 'L' ? n_l : n_p)++;
+        }
+      }
+      std::printf("[race_step] %s: finished %d, lap time %.2f s, max |lane offset| %.3f m, "
+        "plans race %d least %d plain %d | s 70..85: largest fall of the command within 0.2 s "
+        "%.2f m/s, in one cycle %.2f m/s | whole lap: largest in one cycle %.2f m/s, %zu falls "
+        ">= 0.2 m/s in 0.2 s\n", tag, r.finished ? 1 : 0, r.drive_time, max_e, n_r, n_l, n_p,
+        window_max, window_single, max_single, steps.size());
+      for (const auto & st : steps) {
+        std::printf("[race_step]   %s fall: t %.3f station %.2f m command %.2f -> %.2f m/s "
+          "(%.2f in %.3f s)\n", tag, st.t, st.station, st.v_from, st.v_to, st.v_from - st.v_to,
+          st.dt);
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Not run by default (--gtest_also_run_disabled_tests): the steering law and the yaw-rate speed on
+// the race line lap of the offline model (the lap of DISABLED_RaceStepTrace: race files, race
+// sampling on, the race line CSV as the path, control period 0.044 s), per speed, variant and
+// plant. THE MODEL, NOT THE SIMULATOR. One table row per lap in table.txt, and the per-cycle
+// chicane window (CSV s_m 136 to 144) of "pp" and of the best other variant at 6 m/s, as
+// measured. Environment: RACE_LAW_SPEEDS (e.g. "5,6"), RACE_LAW_VARIANTS (e.g. "pp,ff"),
+// RACE_LAW_PLANTS ("measured", "slow"), RACE_LAW_OUT (the folder, which must exist),
+// RACE_STEP_PERIOD (control period, s).
+namespace
+{
+
+struct LawVariant
+{
+  const char * name;
+  bool ff;          // feedforward_feedback instead of pure pursuit
+  bool predicted;   // yaw_rate_speed predicted
+  double window_s;  // ff_window_s; 0: as loaded
+  bool file = false;  // no override: steering law, yaw-rate speed and feedback lengths as the race files give them
+};
+
+struct LawPlant
+{
+  const char * key;
+  const char * label;
+  double steer_lag;      // 0: simPlant()'s
+  double delay_factor;   // on the steering and speed dead times
+};
+
+struct ChicaneRow
+{
+  double t, station, lane_offset, track_err, v_true, v_cmd, w_cmd, kline, kline_x_v;
+};
+
+}  // namespace
+
+TEST_F(SimSpeed, DISABLED_RaceSteeringLaw)
+{
+  const char * out_env = std::getenv("RACE_LAW_OUT");
+  const std::string out_dir = out_env ? out_env :
+    "/workspace/log/scenario_checks/race_ladder/steering_law";
+  const char * per_env = std::getenv("RACE_STEP_PERIOD");
+  const double period = per_env ? std::stod(per_env) : 0.044;
+  const FrenetPursuitParams base = pluginParams(kRaceFiles, "race_law");
+  RaceLapSetup ls;
+  ASSERT_EQ(loadRaceLap(&ls), "");
+  const auto & line = ls.line;
+  const std::size_t n_line = line->x.size();
+
+  const std::vector<LawVariant> all_variants = {
+    {"pp", false, false, 0.0}, {"pp_pred", false, true, 0.0}, {"ff", true, false, 0.0},
+    {"ff_pred", true, true, 0.0}, {"ff_w15_pred", true, true, 0.15},
+    {"file", false, false, 0.0, true}};
+  const std::vector<LawPlant> all_plants = {
+    {"measured", "as measured", 0.0, 1.0},
+    {"slow", "steering lag 0.10, dead times x1.6", 0.10, 1.6}};
+  const std::vector<std::string> speeds = splitList(std::getenv("RACE_LAW_SPEEDS"),
+      {"5", "6", "8", "10"});
+  std::vector<std::string> var_names;
+  for (const auto & v : all_variants) {var_names.push_back(v.name);}
+  const std::vector<std::string> want_vars = splitList(std::getenv("RACE_LAW_VARIANTS"), var_names);
+  const std::vector<std::string> want_plants = splitList(std::getenv("RACE_LAW_PLANTS"),
+      {"measured", "slow"});
+
+  std::ofstream table(out_dir + "/table.txt");
+  ASSERT_TRUE(table.is_open()) << "cannot write " << out_dir << " (does the folder exist?)";
+  char row[2560];
+  std::snprintf(row, sizeof(row),
+    "# MODEL laps (offline closed-loop model, not the simulator): race line lap, period %.3f s, "
+    "race files, race sampling on.\n"
+    "# lane offset: signed, left positive, of base_link from the lane centre built from the CSV "
+    "(line point - d_m x left normal); limit 0.197 m. chicane = CSV s_m 136 to 144.\n"
+    "# ff feedback lengths: race lookahead_time_s %.3f / 1.41 = %.4f s, lookahead_max_m %.2f / 1.41 "
+    "= %.4f m, damping 0.71.\n"
+    "%5s %-12s %-8s %-22s %7s %7s %7s %-16s %8s %8s %7s %-9s %7s\n",
+    period, base.pursuit.lookahead_time_s, base.pursuit.lookahead_time_s / 1.41,
+    base.pursuit.lookahead_max_m, base.pursuit.lookahead_max_m / 1.41, "v", "variant", "plant",
+    "end", "t_lap", "trk_max", "trk_p95", "lane_max@stn", "chic_min", "chic_max", "chic_w", "plans",
+    "max_fall");
+  std::printf("%s", row);
+  table << row << std::flush;
+
+  std::map<std::string, std::vector<ChicaneRow>> window6;   // 6 m/s, as measured
+  std::map<std::string, double> window6_peak;               // largest |lane offset| in the chicane
+  double sign_check = 0.0;
+
+  for (const auto & plant : all_plants) {
+    if (std::find(want_plants.begin(), want_plants.end(), plant.key) == want_plants.end()) {continue;}
+    for (const std::string & vs : speeds) {
+      const double v = std::stod(vs);
+      for (const auto & var : all_variants) {
+        if (std::find(want_vars.begin(), want_vars.end(), var.name) == want_vars.end()) {continue;}
+        FrenetPursuitParams p = base;
+        p.planner.speed.v_max = v;
+        p.planner.speed.max_length_m = std::max(2.0, v * p.planner.horizon_max_s + 1.0);
+        p.race.enabled = true;
+        if (!var.file) {
+          // the race files may set the law and the yaw-rate speed: each variant sets both itself
+          p.steering_law = var.ff ? SteeringLaw::kFeedforwardFeedback : SteeringLaw::kPurePursuit;
+          p.yaw_rate_speed = var.predicted ? YawRateSpeed::kPredicted : YawRateSpeed::kCommand;
+          if (var.ff) {
+            p.fffb.length_time_s = base.pursuit.lookahead_time_s / 1.41;
+            p.fffb.length_max_m = base.pursuit.lookahead_max_m / 1.41;
+            p.fffb.damping = 0.71;
+            if (var.window_s > 0.0) {p.fffb.window_s = var.window_s;}
+          }
+        }
+
+        struct Mine {double x, y; double v_cmd, w_cmd; char kind;};
+        std::vector<Mine> mine;
+        Pose2 pose{};
+        FrenetPursuit * ctrl = nullptr;
+        Scenario sc;
+        sc.name = "race_original lap";
+        sc.route = raceRoute(10.8, 257.82 + 7.0);
+        sc.path = ls.path;
+        sc.t_max = 120.0;
+        sc.on_cycle = [&](double, const Pose2 & tp) {pose = tp;};
+        sc.intervene = [&](double, const Pose2 &, FrenetPursuit & c) {
+            if (!ctrl) {
+              ctrl = &c;
+              c.setRaceLine(line);
+            }
+            return false;
+          };
+        sc.on_result = [&](double, const StepResult & r) {
+            if (r.status != StepStatus::kOk) {return;}
+            mine.push_back({pose.x, pose.y, r.v, r.angular,
+                r.replan == ReplanReason::kNone ? '-' : (r.race_least ? 'L' : (r.race_plan ? 'R' : 'P'))});
+          };
+        SimConfig cfg = simConfig(p, period);
+        cfg.record = true;
+        if (plant.steer_lag > 0.0) {cfg.vehicle.steer_lag_s = plant.steer_lag;}
+        cfg.vehicle.steer_delay_s *= plant.delay_factor;
+        cfg.vehicle.speed_delay_s *= plant.delay_factor;
+        const Result r = run(sc, cfg);
+        const std::size_t n = std::min(r.cycles.size(), mine.size());
+
+        // Per cycle: nearest CSV sample (windowed, round the lap), tracking error to the line and
+        // the lane offset.
+        std::size_t hint = ls.i_start;
+        std::vector<double> station(n), lane(n), err(n);
+        std::vector<std::size_t> idx(n);
+        for (std::size_t i = 0; i < n; ++i) {
+          std::size_t best = hint;
+          double bd = 1e18;
+          for (int k = -20; k <= 120; ++k) {
+            const std::size_t j = static_cast<std::size_t>(
+              (static_cast<long>(hint) + k + static_cast<long>(n_line)) % static_cast<long>(n_line));
+            const double dd = std::hypot(mine[i].x - line->x[j], mine[i].y - line->y[j]);
+            if (dd < bd) {bd = dd; best = j;}
+          }
+          hint = best;
+          idx[i] = best;
+          const double h = ls.heading[best];
+          const double nx = -std::sin(h), ny = std::cos(h);   // the line's left normal
+          const double lateral = (mine[i].x - line->x[best]) * nx + (mine[i].y - line->y[best]) * ny;
+          // lane centre = line point - d_m x left normal: the rover at lateral from the line is
+          // at lateral + d_m from the centre (on the line: d_m).
+          lane[i] = lateral + line->d[best];
+          err[i] = std::fabs(lateral);
+          station[i] = ls.s_m[best];
+          sign_check = std::max(sign_check, std::fabs(lane[i] - r.cycles[i].e_true));
+        }
+        std::vector<double> errs(err.begin(), err.end());
+        const Stats trk = summarise(errs);
+        double lane_max = 0.0, lane_max_st = 0.0, ch_min = 1e9, ch_max = -1e9, ch_w = 0.0;
+        double max_fall = 0.0;
+        int n_r = 0, n_l = 0, n_p = 0;
+        std::vector<ChicaneRow> win;
+        for (std::size_t i = 0; i < n; ++i) {
+          if (std::fabs(lane[i]) > lane_max) {lane_max = std::fabs(lane[i]); lane_max_st = station[i];}
+          if (mine[i].kind == 'R') {++n_r;} else if (mine[i].kind == 'L') {++n_l;}
+          else if (mine[i].kind == 'P') {++n_p;}
+          if (i + 1 < n && mine[i + 1].v_cmd > 2.0) {
+            max_fall = std::max(max_fall, mine[i].v_cmd - mine[i + 1].v_cmd);
+          }
+          // the chicane is met once, in the middle of the lap (lane station 136 to 144 m of a lap
+          // that starts at 10.8 m)
+          if (station[i] >= 136.0 && station[i] <= 144.0) {
+            ch_min = std::min(ch_min, lane[i]);
+            ch_max = std::max(ch_max, lane[i]);
+            ch_w = std::max(ch_w, std::fabs(mine[i].w_cmd));
+            const double k = line->k.empty() ? 0.0 : line->k[idx[i]];
+            win.push_back({r.cycles[i].t, station[i], lane[i], err[i], r.cycles[i].v_true,
+                mine[i].v_cmd, mine[i].w_cmd, k, k * r.cycles[i].v_true});
+          }
+        }
+        char end[48];
+        if (r.finished) {
+          std::snprintf(end, sizeof(end), "finished");
+        } else {
+          std::snprintf(end, sizeof(end), "ENDED s%.1f t%.1f", n ? station[n - 1] : 0.0,
+            n ? r.cycles[n - 1].t : 0.0);
+        }
+        char mx[40], plans[40];
+        std::snprintf(mx, sizeof(mx), "%.3f@%.1f%s", lane_max, lane_max_st, lane_max > 0.197 ? "!" : "");
+        std::snprintf(plans, sizeof(plans), "%d/%d/%d", n_r, n_l, n_p);
+        std::snprintf(row, sizeof(row), "%5.1f %-12s %-8s %-22s %7.2f %7.3f %7.3f %-16s %8.3f %8.3f %7.2f %-9s %7.2f\n",
+          v, var.name, plant.key, end, r.drive_time, trk.max, trk.p95, mx, win.empty() ? 0.0 : ch_min,
+          win.empty() ? 0.0 : ch_max, ch_w, plans, max_fall);
+        std::printf("%s", row);
+        table << row << std::flush;
+        if (v == 6.0 && std::string(plant.key) == "measured") {
+          window6[var.name] = win;
+          window6_peak[var.name] = win.empty() ? 1e9 : std::max(std::fabs(ch_min), std::fabs(ch_max));
+        }
+      }
+    }
+  }
+  std::snprintf(row, sizeof(row), "# lane offset from the CSV against the model's own e_true (the "
+    "route's centre): largest difference over all cycles of all laps %.3f m (a wrong normal sign "
+    "would give up to 2 d_m = 0.2 m)\n", sign_check);
+  // a wrong normal sign gives up to 0.2 m
+  EXPECT_LT(sign_check, 0.05);
+  std::printf("%s", row);
+  table << row << std::flush;
+
+  // Per-cycle chicane CSV: pp and the best other variant (the smallest largest |lane offset| in the
+  // chicane) at 6 m/s, as measured.
+  std::string best;
+  for (const auto & kv : window6_peak) {
+    if (kv.first != "pp" && (best.empty() || kv.second < window6_peak[best])) {best = kv.first;}
+  }
+  for (const std::string & name : {std::string("pp"), best}) {
+    if (name.empty() || !window6.count(name)) {continue;}
+    std::ofstream f(out_dir + "/chicane_v6_measured_" + name + ".csv");
+    ASSERT_TRUE(f.is_open()) << "cannot write " << out_dir << " (does the folder exist?)";
+    f << "t,station,lane_offset,tracking_error,v_true,v_cmd,yaw_rate_cmd,line_curvature,"
+         "line_curvature_x_v_true\n" << std::fixed << std::setprecision(4);
+    for (const auto & w : window6[name]) {
+      f << w.t << ',' << w.station << ',' << w.lane_offset << ',' << w.track_err << ',' << w.v_true
+        << ',' << w.v_cmd << ',' << w.w_cmd << ',' << w.kline << ',' << w.kline_x_v << '\n';
+    }
+    std::printf("[race_law] chicane csv: %s (largest |lane offset| in the chicane %.3f m)\n",
+      name.c_str(), window6_peak[name]);
   }
 }

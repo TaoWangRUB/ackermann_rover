@@ -165,8 +165,35 @@ below 0.40 is indicative only. Changes are tried in the offline model (6.1) befo
   (monitor_ab/). With the zone off in the race file (design D9, monitor_off/): three 6 m/s
   laps, all past station 80 m, lane max 0.168 m PASS, 0.2015 m FAIL (limit 0.197 m, at the
   chicane near station 141 m), 0.189 m PASS; real-time factor 0.27 to 0.32, so indicative.
-  Open: the margin at the chicane, and two laps at a real-time factor of 0.40 or more.
-- [ ] 7.3 7 m/s (0 of 3 on 2026-12-14, task 5.3).
-- [ ] 7.4 8 m/s.
-- [ ] 7.5 9 m/s.
-- [ ] 7.6 10 m/s.
+  The margin at the chicane: design D10 (steering law). One lap each on 2026-12-15
+  (log/scenario_checks/race_ladder/steer_ff/, real-time factor 0.29 to 0.32, indicative): pure
+  pursuit 0.222 m FAIL, the new steering 0.162 m PASS.
+  With the depth camera moved down (model of 2026-12-15, model_parts/layout_proof/ S6): one lap
+  PASS, 0.152 m, real-time factor 0.31.
+  Open: two laps at a real-time factor of 0.40 or more.
+- [ ] 7.3 7 m/s (0 of 3 on 2026-12-14, task 5.3). With D9 and D10: one lap PASS, lane max
+  0.149 m, real-time factor 0.28 (indicative, steer_ff/ S2). Open: two laps at 0.40 or more.
+- [ ] 7.4 8 m/s. With D9 and D10: one lap PASS, lane max 0.163 m, real-time factor 0.35
+  (indicative, steer_ff/ S3). Open: two laps at 0.40 or more.
+- [ ] 7.5 9 m/s. With D9 and D10, camera moved down: one lap PASS, lane max 0.158 m (at the
+  chicane), lap 46.3 s, real-time factor 0.30 (indicative, model_parts/layout_proof/ S9). Open:
+  two laps at 0.40 or more.
+- [ ] 7.6 10 m/s. Two laps on 2026-12-15, both ABORTED, by two different causes; neither is the
+  steering law (lane offset inside 0.155 m until each event).
+  Lap S10 (model_parts/layout_proof/, real-time factor about 0.30): at 8.4 m/s the
+  course_localizer says "no lane pose and no marker fit over 4.0 m of driving"
+  (unconfirm_distance_m, about 5 lane frames at that speed), the behaviour tree cancels the
+  lane goal, the rover brakes with straight wheels in a bend and leaves the lane at
+  (-11.60, 22.30) (sim_S10.log 569 to 578). The 9 m/s lap passed the same place at the same
+  speed with the position confirmed.
+  Lap L10 (race_ladder/lap10_lane/, real-time factor 0.41, with the lane frame record): on the
+  exit of the bend at station 68 to 70 m the rover accelerates from 6.4 to 7.15 m/s in 0.2 s
+  (the profile's start speed is 0.4 m/s above the measured speed) and reaches a lane offset of
+  +0.150 m, past the sampling's room of 0.147 m. All 128 candidates are refused for room, the
+  least-violation plan starts its speed profile at 4.47 m/s with the rover at 6.36 m/s (P2),
+  the rover brakes at 3 to 7 m/s^2 in the bend and spins (yaw rate 6 rad/s) at station 72 to
+  73 m (samples_L10.csv.plans.csv stamps 63.37 to 64.17; res_L10/samples.csv). The course
+  position stayed confirmed in this lap; 4 lane frames in a row gave no fit at the same place
+  (5.2 m of driving to the next fit, under the 5 frames of the streak rule).
+  Open: 6.3 (P2) for the least-violation and fall-back plans, the room against the measured
+  tracking error (6.0), and what a lost position should do at race speed.
