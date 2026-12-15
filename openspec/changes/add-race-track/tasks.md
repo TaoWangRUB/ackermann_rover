@@ -135,6 +135,7 @@
   term), or a room equal to the offline line's; decided with 6.1; the sample numbers rechecked.
 - [ ] 6.3 P2: the speed plan brakes from the rover's own speed at the limit, no step in the
   command.
+  The step at station 77 to 80 m in the 5 and 6 m/s laps was not this one (7.2, design D9).
 - [ ] 6.4 P3: grip (skid pad, straight braking) and sideways tracking at 5, 7 and 10 m/s
   measured before any 10 m/s lap; the `feedforward_feedback` steering law tried at race speed.
 - [ ] 6.5 P4: the reference line on gently curving paths. A fix at the source touches hall
@@ -145,3 +146,27 @@
   excursion is taken; RoverInTheRoomButTooFast... may have no candidate beyond the room, so it
   may not test "room first"); `race_end_reported_` is never set (the plan count alone stops a
   second report); deactivate() reads the race counters without the lock.
+## 7. From 5 m/s to 10 m/s in steps (user, 2026-12-15)
+Finish condition of a step V (5, 6, 7, 8, 9, 10 m/s): race_lap_original passes its judges at
+`--race-speed V` in Rover Speed Rate, at a real-time factor of at least 0.40, in two laps; the
+guard tests of 4.5 pass and the hall scenarios of 4.2 are unchanged before each commit. A lap
+below 0.40 is indicative only. Changes are tried in the offline model (6.1) before a lap.
+- [ ] 7.1 5 m/s: R5b PASS (RTF 0.46), R5c PASS (RTF 0.35, indicative). One valid lap on the
+  final code is missing.
+- [ ] 7.2 6 m/s. R6a (2026-12-15, one run): ABORTED at s 80, 0.32 m from the lane centre,
+  the same place as R7. Measured in the PX4 log (log/scenario_checks/race_ladder/event_R6a.txt):
+  steady cornering at 2.6 to 3.0 m/s^2 with 0.1 deg of slip, then the speed setpoint steps
+  from 6.0 to 5.0 m/s, the speed falls 0.45 m/s in 0.1 s, the yaw rate reaches 1.4 rad/s
+  against 0.33 commanded with 5.5 deg of slip, and the lane is left 0.5 s later. R5c has the
+  same step at the same place (5.00 to 4.58 m/s, event_R5c_same_place.txt), harmless at
+  2.0 m/s^2 sideways. The step does not come from the planner: the per-plan record
+  (log/scenario_checks/race_ladder/plan_record/) shows held plans with a full-speed profile
+  there, and the Nav2 collision monitor's approach zone cuts /cmd_vel after the smoother
+  (monitor_ab/). With the zone off in the race file (design D9, monitor_off/): three 6 m/s
+  laps, all past station 80 m, lane max 0.168 m PASS, 0.2015 m FAIL (limit 0.197 m, at the
+  chicane near station 141 m), 0.189 m PASS; real-time factor 0.27 to 0.32, so indicative.
+  Open: the margin at the chicane, and two laps at a real-time factor of 0.40 or more.
+- [ ] 7.3 7 m/s (0 of 3 on 2026-12-14, task 5.3).
+- [ ] 7.4 8 m/s.
+- [ ] 7.5 9 m/s.
+- [ ] 7.6 10 m/s.
