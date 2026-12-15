@@ -47,6 +47,9 @@ controller_server:
       max_decel_mps2: 3.0
       max_obstacle_decel_mps2: 3.0
       max_lateral_accel_mps2: 3.0
+      # Pure pursuit's look-ahead. Since 2026-12-15 the race profile steers by feedforward_feedback
+      # (steering_law below), so these two values steer only if steering_law is set back to
+      # pure_pursuit; the feedback lengths below are made from them.
       # Race value: look 0.40 s ahead, at most 3.0 m. The 2 m/s profile's 0.6 m cap is 0.06 s at
       # 10 m/s, under the steering's dead time plus one control period: the model leaves the track
       # with it above 5 m/s. From the closed-loop model on race_original's lap (test_sim_speed
@@ -59,6 +62,28 @@ controller_server:
       lookahead_max_m: 3.0
       latency_s: 0.05
       speed_latency_s: 0.10
+      # Race value: steering by the path's own curvature fed forward plus feedback on the lateral
+      # and heading error (feedforward_feedback.hpp), not pure pursuit, and the yaw rate made for
+      # the predicted speed, not the commanded one. At the chicane (station 139 to 142 m) pure
+      # pursuit looks 1.0 m ahead where the race line's curvature peaks are 0.3 to 0.6 m long; its
+      # yaw-rate command reached 0.9 to 1.05 rad/s where the line needs about 1.5, and three
+      # 6 m/s laps came out at 0.168, 0.2015 and 0.189 m from the lane centre (limit 0.197 m).
+      # Offline lap model on the race line, 5 / 6 / 8 / 10 m/s, largest lane offset in m
+      # (test_sim_speed DISABLED_RaceSteeringLaw, 2026-12-15): pure pursuit 0.196 / 0.206 / 0.197 /
+      # 0.191, this setting 0.167 / 0.162 / 0.159 / 0.165 with the drive as measured, and 0.133 to
+      # 0.152 against 0.112 to 0.132 with slower steering.
+      # Simulator, one lap each (race_lap_original, PX4 Rover Speed Rate, 2026-12-15, real-time
+      # factor 0.28 to 0.35, so indicative). With the depth camera at its old height (0.221 m):
+      # 6 m/s pure pursuit 0.222 m (FAIL), this setting 0.162 at 6 m/s, 0.149 at 7 m/s and 0.163
+      # at 8 m/s (PASS). With the camera moved down (0.146 m, the model since 2026-12-15): 0.152
+      # at 6 m/s and 0.158 at 9 m/s (PASS). 10 m/s: openspec add-race-track, task 7.6.
+      # The feedback lengths are the look-ahead above by follow_lane.yaml's rule (pure pursuit with
+      # look-ahead L is about l = L / 1.41, damping 0.71): 0.40 s / 1.41 and 3.0 m / 1.41.
+      steering_law: "feedforward_feedback"
+      fb_length_time_s: 0.284
+      fb_length_max_m: 2.13
+      fb_damping: 0.71
+      yaw_rate_speed: "predicted"
       speed_hold_periods: 1.0
       lateral_length_speed_mps: 0.30
       stop_approach_m: 0.5

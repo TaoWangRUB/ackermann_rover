@@ -68,6 +68,24 @@ Full design with numbers and sources: `artifacts/ai/race-track/design.md` (2026-
   gives that file to the monitor in the race profile only; the hall, the rover and every
   other profile keep the zone (tests in test_speed_params_launch.py; hall scenarios rerun).
   Evidence: log/scenario_checks/race_ladder/monitor_ab/ and monitor_off/.
+- D10 Race steering: the path's own curvature fed forward plus feedback, and the yaw rate made
+  for the predicted speed (2026-12-15). In nav2_params_sim_race.yaml only: `steering_law:
+  feedforward_feedback`, `fb_length_time_s: 0.284`, `fb_length_max_m: 2.13`, `fb_damping:
+  0.71`, `yaw_rate_speed: predicted`. The hall, the rover and every other profile keep pure
+  pursuit and the commanded speed.
+  Why (measured in three 6 m/s laps, log/scenario_checks/race_ladder/chicane/): at the chicane
+  (lane station 139 to 142 m) pure pursuit looks 1.0 m ahead where the race line's curvature
+  peaks are 0.3 to 0.6 m long, so its yaw-rate command reached 0.9 to 1.05 rad/s where
+  curvature times speed needs about 1.5; and the rover, braking into the apex, was 0.3 to
+  0.5 m/s faster than the commanded speed the yaw rate was made for.
+  The feedback lengths are the race look-ahead by follow_lane.yaml's rule (pure pursuit with
+  look-ahead L is about l = L / 1.41, damping 0.71): no new tuning.
+  Offline lap model (test_sim_speed DISABLED_RaceSteeringLaw, one seed, steering_law/table.txt),
+  largest lane offset at 5 / 6 / 8 / 10 m/s against the limit 0.197 m: pure pursuit 0.196 /
+  0.206 / 0.197 / 0.191 m, this setting 0.167 / 0.162 / 0.159 / 0.165 m.
+  Simulator, one lap each, Rover Speed Rate, real-time factor 0.28 to 0.35, so indicative
+  (steer_ff/): 6 m/s pure pursuit 0.222 m FAIL; this setting 0.162 m at 6 m/s, 0.149 m at
+  7 m/s, 0.163 m at 8 m/s, all PASS.
 
 ## Open problems (review of 2026-12-15)
 
@@ -100,8 +118,8 @@ Measured in the laps of 2026-12-14 or read from the code; tasks section 6.
   curvature while the driven points come from the spline.
 - P5 7 m/s: 0 of 3 laps passed (R7, R7b, R7c); cause open. Every lap is a single run, and most
   ran below a real-time factor of 0.40.
-  R7 ended at station 80 m, where the collision monitor's cut ended the 6 m/s laps (D9); no
-  7 m/s lap has run since the zone is off.
+  R7 ended at station 80 m, where the collision monitor's cut ended the 6 m/s laps (D9).
+  With D9 and D10: one 7 m/s lap passed (lane max 0.149 m, real-time factor 0.28).
 - P6 6 m/s with the zone off: 2 of 3 laps passed, all three past station 80 m (lane max 0.168,
   0.2015 and 0.189 m against 0.197 m; all below a real-time factor of 0.40). The margin is
-  lost at the chicane near station 141 m at about 2.2 m/s; cause open.
+  lost at the chicane near station 141 m at about 2.2 m/s. Cause and change: D10.
