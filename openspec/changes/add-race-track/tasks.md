@@ -133,6 +133,17 @@
   delay_chain.hpp) at 5, 7 and 10 m/s: seconds a run, repeatable; the simulator then confirms.
 - [ ] 6.2 P1: a cost that follows the references (to the race line and its speed, no time
   term), or a room equal to the offline line's; decided with 6.1; the sample numbers rechecked.
+  2026-12-15: no time term (`race_w_time: 0.0`, design D13) with the border rule (D12), chosen
+  in the offline model (race_ladder/cost_line/compare.txt: 0.130 m at 10 m/s against 0.209 m
+  and 0.165 m with time first). Unit tests pass (test_race 20, test_plugin 28, test_sim_speed 8,
+  test_steering_law 2, bringup 223). Simulator, PX4 Rover Speed Rate (race_ladder/cost_line/,
+  race_ladder/review_fix/): hall lane keep PASS (0.024 m, real-time factor 0.58); 10 m/s lap C1
+  PASS, lane max 0.133 m, 46.26 s, real-time factor 0.44, 3 % of the plans end off the race
+  line (31 to 35 % with time first), the rover within 0.037 m of the race line above 3 m/s
+  (p95 0.027 m). Lap C3 FAIL after 11 s on the start straight, not by the planner: a gap of
+  0.43 s between lane frames at 10 m/s (4.3 m, every fit before and after it valid), the
+  position check's 4.0 m rule, goal cancelled (7.6, design P7).
+  Open: a second passing 10 m/s lap; the weights of the other three terms were not rechecked.
 - [ ] 6.3 P2: the speed plan brakes from the rover's own speed at the limit, no step in the
   command.
   The step at station 77 to 80 m in the 5 and 6 m/s laps was not this one (7.2, design D9).
@@ -197,3 +208,26 @@ below 0.40 is indicative only. Changes are tried in the offline model (6.1) befo
   (5.2 m of driving to the next fit, under the 5 frames of the streak rule).
   Open: 6.3 (P2) for the least-violation and fall-back plans, the room against the measured
   tracking error (6.0), and what a lost position should do at race speed.
+  With D11 (least violation ranks reach before room), five more single laps, 3 PASS (real-time
+  factor 0.27 to 0.30: indicative):
+  L1 (race_ladder/least_violation/) ABORTED in the hairpin: the position estimate stepped
+  0.20 m behind the truth along the track at t 75.45 after marker pair 17/18 and 0.07 m more
+  one second later; the rover entered the hairpin 0.33 m off. Seen once, cause open (marker
+  fits lay within 0.05 m of the truth at every speed in M1: not a timing error).
+  M1 (race_ladder/marker_along/) PASS, lane max 0.1545 m, 45.46 s. N1 PASS 0.166 m, 45.49 s;
+  N3 PASS 0.149 m, 45.24 s (race_ladder/laps10/).
+  N2 ABORTED by the position check at (-15.4, 25.6), 8.37 m/s, the place and rule of S10:
+  three lane fits in a row with good matches (57 to 68 inliers, rms 2 to 6 mm) lay 0.17 to
+  0.25 m from the pose, mostly along the track, and were refused (max_correction_m 0.15,
+  lane_marking.cpp), plus a 0.2 s gap without a frame: 4.3 m without a lane pose. The estimate
+  itself was right (0.03 m along the track).
+  Lane frames over N1 to N3 (1327 while moving): 92 fits refused that way, mostly in gentle
+  bends, at 3 to 7 m/s too, both signs, no dependence on speed (slope -4 ms, R2 0.004: not a
+  time offset). The lane node needs 1.1 to 1.8 ms a frame and takes the pose at the image
+  stamp. About 13 of the camera's 30 frames per simulated second reach the node, each about
+  30 ms after its stamp: frames are missing, not queued (where they are lost is not measured).
+  With D12 alone (the border as the plan's limit, time-first cost; race_ladder/lane_border/):
+  B1 FAIL (lane max 0.205 m), B2 ABORTED (0.307 m); offline model 0.165 to 0.209 m at 10 m/s.
+  Open: the position check's hall distances at race speed (4.0 m is about 5 lane frames at
+  8.4 m/s) and what a lost position should do there (code shared with the hall and the rover:
+  the user decides); the along-track step of L1.

@@ -119,10 +119,14 @@ TEST(RacePlan, HairpinRoverBesideTheLine)
   EXPECT_GT(info.within_limits, 0);
   EXPECT_FALSE(info.least_violation);
   EXPECT_EQ(info.candidates, 128);
-  // Inside the room along the whole manoeuvre and a little beyond it.
+  // D12: within the lane border (lane_limit_m) along the whole manoeuvre and a little beyond it,
+  // and the manoeuvre ENDS within the band (half_room_m) of the lane centre. In this fixture both
+  // bounds hold by the way the candidates are generated (guards on the sampling); the refusal rule
+  // itself is held by JustPastTheBandButWithinTheBorderTakesANormalRacePlan.
   for (double x = 0.0; x <= out.S + 2.0; x += 0.05) {
-    EXPECT_LE(std::fabs(out.d(st.s + x) + path.at(st.s + x)), rp.half_room_m + 1e-6) << x;
+    EXPECT_LE(std::fabs(out.d(st.s + x) + path.at(st.s + x)), rp.lane_limit_m + 1e-6) << x;
   }
+  EXPECT_LE(std::fabs(out.d_end + path.at(st.s + out.S)), rp.half_room_m + 1e-6);
   EXPECT_LE(out.max_abs_kappa, 1.0 / 0.45 + 1e-9);
   EXPECT_TRUE(out.profile.valid());
   // It comes back towards the line: the end offset is nearer to it than the start.
@@ -153,8 +157,9 @@ TEST(RacePlan, SamplesBeyondTheRoomAreInvalid)
   EXPECT_TRUE(planner.planRace(rp, path, ref, st, 5.0, ref.length(), 0.0, CollisionFn(), &out, &info, true));
   EXPECT_EQ(info.within_limits, 0);
   EXPECT_TRUE(info.least_violation);
-  EXPECT_TRUE(info.least_violation_room);
-  EXPECT_GE(info.least_violation_value, 0.20 / rp.half_room_m - 1.0 - 1e-6);
+  // D12: the border is the limit (0.20 m is 3 mm past it): the excess over it is small, the reach
+  // violation (1.8 m/s is too fast for the hairpin from a lane offset of 0.20 m) is the larger part (before D12: room).
+  EXPECT_FALSE(info.least_violation_room);
   ASSERT_EQ(info.log.size(), 128u);
   int selected = 0;
   for (const auto & c : info.log) {
@@ -207,6 +212,60 @@ TEST(RacePlan, LowerTimeWinsWithoutTheLineWeight)
   ASSERT_NE(sel, nullptr);
   EXPECT_GT(n_valid, 1);
   EXPECT_NEAR(sel->time_s, best, 1e-9);
+}
+
+// D13: the shipped race cost has no time term (race_w_time 0). A rover on the race line, within
+// reach of the line's speed profile, gets a plan that ends on the line, at stations in a bend and
+// in the hairpin. With the time term of 1.0 a candidate that cuts the corner is faster and some
+// station gets a plan that ends off the line, so the first half can fail when the weight is wrong.
+TEST(RacePlan, WithoutTheTimeTermARoverOnTheLineEndsOnTheLine)
+{
+  Lap lap;
+  struct Place {std::size_t a, b; std::vector<double> stations;};
+  const std::vector<Place> places{
+    {1930, 2130, {2.0, 4.0, 6.0, 7.0, 8.0, 10.0, 12.0}},   // the hairpin
+    {500, 1100, {2.0, 5.0, 10.0, 20.0, 30.0, 40.0}}};      // the esses and the turns round them
+  int off_line_with_time = 0;
+  int stations = 0;
+  for (const auto & pl : places) {
+    const ReferenceLine ref = lap.ref(pl.a, pl.b);
+    RacePath path;
+    double dev = 0;
+    ASSERT_TRUE(matchRaceLine(ref, *lap.line, &path, &dev));
+    FrenetPlanner planner(raceParams(5.0));
+    for (const double s : pl.stations) {
+      RaceParams rp;
+      rp.enabled = true;
+      rp.w_time = 0.0;
+      FrenetState st;
+      st.s = s;
+      st.d = 0.0;   // on the race line: ref is the spline through its samples, d the offset from ref
+      st.v = 1.0;
+      Trajectory probe;
+      ASSERT_TRUE(planner.planRace(rp, path, ref, st, 5.0, ref.length(), 0.0, CollisionFn(), &probe)) << s;
+      // 1.0 m/s is within reach everywhere here (the line's ceiling is at least about 1.7 m/s), so
+      // the probe leaves the speed at 1.0 m/s.
+      st.v = std::min(1.0, 0.9 * probe.profile.maxStartSpeed());   // within reach of the line's profile
+      Trajectory t;
+      RacePlanInfo info;
+      ASSERT_TRUE(planner.planRace(rp, path, ref, st, 5.0, ref.length(), 0.0, CollisionFn(), &t, &info)) << s;
+      ++stations;
+      EXPECT_FALSE(info.least_violation) << s;
+      EXPECT_NEAR(t.d_end, 0.0, 1e-9) << "w_time 0, station " << s << " m of " << pl.a;
+      rp.w_time = 1.0;
+      Trajectory t1;
+      ASSERT_TRUE(planner.planRace(rp, path, ref, st, 5.0, ref.length(), 0.0, CollisionFn(), &t1)) << s;
+      if (std::fabs(t1.d_end) > 1e-9) {
+        ++off_line_with_time;
+        std::printf("w_time 1.0: station %.1f m of the section from sample %zu ends %.3f m off the line\n",
+          s, pl.a, t1.d_end);
+      }
+    }
+  }
+  EXPECT_GT(stations, 5);
+  // Of the stations that end off the line with the time term, the hairpin ones (10 to 17 mm) are
+  // the clear effect.
+  EXPECT_GT(off_line_with_time, 0) << "no station shows the time term: the test cannot tell the weights apart";
 }
 
 TEST(RaceOff, DefaultGivesTheSamePlanAsBefore)
@@ -433,8 +492,8 @@ TEST(RacePlan, LeastViolationWhenTheRoverIsOffCentreOrTooFast)
   FrenetState st;
   st.s = 7.0;
   st.v = 1.8;
-  // On a straight, 0.16 m off the lane centre (the room is 0.147 m): the least violation is the
-  // start offset itself, and the room is its larger part.
+  // On a straight, 0.20 m off the lane centre (the border is 0.197 m): the least violation is the
+  // start offset itself over the border, and the room is its larger part.
   {
     const ReferenceLine sref = lap.ref(1000, 1300);
     RacePath spath;
@@ -442,35 +501,36 @@ TEST(RacePlan, LeastViolationWhenTheRoverIsOffCentreOrTooFast)
     FrenetState s0;
     s0.s = 5.0;
     s0.v = 3.0;
-    s0.d = 0.16 - spath.at(s0.s);
+    s0.d = 0.20 - spath.at(s0.s);
     Trajectory t0;
     RacePlanInfo i0;
     ASSERT_TRUE(planner.planRace(rp, spath, sref, s0, 5.0, sref.length(), 0.0, CollisionFn(), &t0, &i0));
     EXPECT_TRUE(i0.least_violation);
     EXPECT_TRUE(i0.least_violation_room);
-    EXPECT_NEAR(i0.least_violation_value, 0.16 / rp.half_room_m - 1.0, 1e-6);
+    EXPECT_NEAR(i0.least_violation_value, 0.20 / rp.lane_limit_m - 1.0, 1e-6);
   }
-  // In the hairpin, 0.16 m off the lane centre: a least-violation plan; its peak sideways
-  // acceleration is below plan()'s.
+  // In the hairpin, 0.16 m off the lane centre: every candidate is beyond reach at 1.8 m/s (on the
+  // line the same speed gets a valid plan: HairpinRoverBesideTheLine), and none is refused for room
+  // (D12: 0.16 m is inside the border). Its peak sideways acceleration is below plan()'s.
   st.d = 0.16 - path.at(st.s);
   Trajectory plan, plain;
   RacePlanInfo info;
   ASSERT_TRUE(planner.planRace(rp, path, ref, st, 5.0, ref.length(), 0.0, CollisionFn(), &plan, &info));
   EXPECT_EQ(info.within_limits, 0);
   EXPECT_TRUE(info.least_violation);
-  EXPECT_TRUE(info.least_violation);
-  EXPECT_GE(info.least_violation_value, 0.16 / rp.half_room_m - 1.0 - 1e-6);
+  EXPECT_FALSE(info.least_violation_room);
+  EXPECT_EQ(info.rejected_room, 0);
   EXPECT_LE(plan.max_abs_kappa, 1.0 / 0.45 + 1e-9);
   PlanStats stats;
   plain = planner.plan(ref, st, 5.0, ref.length(), CollisionFn(), &stats);
   ASSERT_TRUE(plain.valid);
-  const double lv_room = peakSideways(plan, ref, st.s);
-  const double pl_room = peakSideways(plain, ref, st.s);
-  RecordProperty("peak_sideways_least_violation_room", static_cast<int>(lv_room * 100));
-  RecordProperty("peak_sideways_plain_room", static_cast<int>(pl_room * 100));
-  std::printf("off centre 0.16 m: least violation peak v^2 kappa %.2f m/s^2, plan() %.2f m/s^2\n",
-    lv_room, pl_room);
-  EXPECT_LT(lv_room, pl_room);
+  const double lv_reach = peakSideways(plan, ref, st.s);
+  const double pl_reach = peakSideways(plain, ref, st.s);
+  RecordProperty("peak_sideways_least_violation_reach", static_cast<int>(lv_reach * 100));
+  RecordProperty("peak_sideways_plain_reach", static_cast<int>(pl_reach * 100));
+  std::printf("hairpin at 0.16 m, beyond reach: least violation peak v^2 kappa %.2f m/s^2, plan() %.2f m/s^2\n",
+    lv_reach, pl_reach);
+  EXPECT_LT(lv_reach, pl_reach);
 
   // 0.5 m/s above the speed the hairpin's profile can be reached from, on the lane centre: the
   // reach is the violation.
@@ -519,9 +579,12 @@ double laneExcursion(
 
 }  // namespace
 
-// A plan of least violation never leaves the room while one that stays in it is free, and never
-// leaves the track (lane_limit_m) while the rover is on it.
-TEST(RaceLeastViolation, RoverInTheRoomButTooFastStaysInTheRoom)
+// In this fixture (rover on the lane centre at hairpin s = 7 m) no candidate reaches the border
+// (all stay within about 0.186 m) and every candidate is beyond reach: a rover too fast for every
+// candidate still gets a plan of least violation that stays within the border. The rule "none that
+// leaves the track while one can stay on it" itself is held by
+// NothingThatLeavesTheTrackIsTakenWhileOneCanStayOnIt.
+TEST(RaceLeastViolation, RoverInTheRoomButTooFastStaysWithinTheBorder)
 {
   Lap lap;
   const ReferenceLine ref = lap.ref(1930, 2130);
@@ -542,7 +605,7 @@ TEST(RaceLeastViolation, RoverInTheRoomButTooFastStaysInTheRoom)
   RacePlanInfo info;
   ASSERT_TRUE(planner.planRace(rp, path, ref, fast, 5.0, ref.length(), 0.0, CollisionFn(), &plan, &info));
   ASSERT_TRUE(info.least_violation);
-  EXPECT_LE(laneExcursion(plan, path, fast.s, 2.2), rp.half_room_m + 1e-6);
+  EXPECT_LE(laneExcursion(plan, path, fast.s, 2.2), rp.lane_limit_m + 1e-6);
 }
 
 // While a candidate can stay on the track, none that leaves it is taken: with those that stay
@@ -616,7 +679,8 @@ TEST(RaceLeastViolation, NothingThatLeavesTheTrackIsTakenWhileOneCanStayOnIt)
 }
 
 // On the track but so close to its edge and heading out that no candidate can stay on it: the
-// least excursion is taken, not plan(), which comes back more slowly.
+// least excursion among the candidates within reach is taken, not plan(), which comes back more
+// slowly.
 TEST(RaceLeastViolation, RoverThatCannotStayOnTheTrackGetsLessExcursionThanThePlainPlan)
 {
   Lap lap;
@@ -638,7 +702,7 @@ TEST(RaceLeastViolation, RoverThatCannotStayOnTheTrackGetsLessExcursionThanThePl
   ASSERT_TRUE(planner.planRace(rp, path, ref, st, 5.0, ref.length(), 0.0, CollisionFn(), &plan, &info));
   ASSERT_TRUE(info.least_violation);
   const double least = laneExcursion(plan, path, st.s, 2.2);
-  EXPECT_GT(least, rp.lane_limit_m);   // the smallest excursion is taken first: none can stay
+  EXPECT_GT(least, rp.lane_limit_m);   // the least excursion within reach is taken: none can stay
   PlanStats stats;
   const Trajectory plain = planner.plan(ref, st, 5.0, ref.length(), CollisionFn(), &stats);
   ASSERT_TRUE(plain.valid);
@@ -647,7 +711,14 @@ TEST(RaceLeastViolation, RoverThatCannotStayOnTheTrackGetsLessExcursionThanThePl
   EXPECT_LT(least, plain_exc);
 }
 
-TEST(RaceLeastViolation, RoverAlreadyOutsideTheTrackGetsTheLeastExcursion)
+// D11: a rover beyond the border takes, among the candidates within reach, the one of least
+// excursion. The rover starts 0.25 m off, beyond the border, so every candidate is refused for room
+// and logged with that reason (planRace evaluates them again for curvature and reach, but the log
+// entry is not updated). The comparison is therefore against all 128 candidates, a superset of
+// those within reach: stricter than D11 asks, and it holds here because on this straight at 3 m/s
+// the candidate of least excursion is within reach. The reach-first order itself is held by
+// PastTheBorderTakesAReachableCandidateNotTheFastestWayBack.
+TEST(RaceLeastViolation, RoverAlreadyOutsideTheTrackGetsTheLeastExcursionWithinReach)
 {
   Lap lap;
   const ReferenceLine sref = lap.ref(1000, 1300);
@@ -670,13 +741,13 @@ TEST(RaceLeastViolation, RoverAlreadyOutsideTheTrackGetsTheLeastExcursion)
     if (c.selected) {sel = &c;}
   }
   ASSERT_NE(sel, nullptr);
+  EXPECT_LE(s0.v, plan.profile.maxStartSpeed() + rp.speed_tolerance_mps);   // the selected is within reach
   int eligible = 0;
   for (const auto & c : info.log) {
-    if (c.reason == "curvature") {continue;}   // never taken
     ++eligible;
     EXPECT_LE(sel->lane_excursion, c.lane_excursion + 1e-9) << "candidate " << c.id;
   }
-  EXPECT_GT(eligible, 1);
+  EXPECT_EQ(eligible, 128);
   EXPECT_GE(sel->lane_excursion, 0.25 - 1e-6);
 }
 
@@ -754,4 +825,69 @@ TEST(RaceLineCsv, RefusesBadValues)
   EXPECT_NE(missing.load(dir + "/no_such_file.csv"), "");
   RaceLine few;
   EXPECT_NE(few.load(write("few.csv", head + row)), "");
+}
+
+// The least violation by reach first, then room (design D11, 10 m/s lap of 2026-12-15: a rover
+// 0.003 m beyond the room took the candidate that dives back fastest, 11 m/s^2 sideways at 6.4
+// m/s). The room is a margin for tracking error, the grip is physical.
+namespace
+{
+
+/// Reproduces the offset and speed of the rover of the 10 m/s lap of 2026-12-15 (not its place) on
+/// the race line's first 250 samples at s = 7 m (a straight), `past` metres beyond the offset `from` (half_room_m, or lane_limit_m).
+struct JustOutside
+{
+  Lap lap;
+  ReferenceLine ref{lap.ref(0, 250)};
+  RacePath path;
+  FrenetPlanner planner{raceParams(10.0)};
+  RaceParams rp;
+  FrenetState st;
+  double from{0.0};
+  double past{0.003};
+  JustOutside()
+  {
+    double dev = 0;
+    EXPECT_TRUE(matchRaceLine(ref, *lap.line, &path, &dev));
+    rp.enabled = true;
+    st.s = 7.0;
+    from = rp.half_room_m;
+  }
+  bool plan(double v, Trajectory * t, RacePlanInfo * info)
+  {
+    st.v = v;
+    st.d = from + past - path.at(st.s);
+    return planner.planRace(rp, path, ref, st, 10.0, ref.length(), 0.0, CollisionFn(), t, info);
+  }
+};
+
+}  // namespace
+
+// D12: the lane border is the hard limit. A rover 0.003 m past the band the plans end in, within
+// the border, gets a normal race plan that ends in the band (10 m/s lap of 2026-12-15).
+TEST(RaceLeastViolation, JustPastTheBandButWithinTheBorderTakesANormalRacePlan)
+{
+  JustOutside f;
+  Trajectory t;
+  RacePlanInfo info;
+  ASSERT_TRUE(f.plan(6.5, &t, &info));
+  EXPECT_FALSE(info.least_violation);
+  EXPECT_LE(f.st.v, t.profile.maxStartSpeed() + f.rp.speed_tolerance_mps);
+  EXPECT_LE(laneExcursion(t, f.path, f.st.s, 2.2), f.rp.lane_limit_m);
+  EXPECT_LE(std::fabs(t.d_end + f.path.at(t.s0 + t.S)), f.rp.half_room_m + 1e-6);
+  EXPECT_GE(t.profile.speedAt(f.st.s), f.st.v - f.rp.speed_tolerance_mps);
+}
+
+// Beyond the border every candidate is refused for room and the least violation takes reach first,
+// then the excess (design D11): a reachable plan, not the fastest way back (11 m/s^2 sideways at
+// 6.4 m/s).
+TEST(RaceLeastViolation, PastTheBorderTakesAReachableCandidateNotTheFastestWayBack)
+{
+  JustOutside f;
+  f.from = f.rp.lane_limit_m;
+  Trajectory t;
+  RacePlanInfo info;
+  ASSERT_TRUE(f.plan(6.5, &t, &info));
+  EXPECT_TRUE(info.least_violation);
+  EXPECT_LE(f.st.v, t.profile.maxStartSpeed() + f.rp.speed_tolerance_mps);   // no reach violation
 }

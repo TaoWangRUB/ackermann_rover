@@ -34,8 +34,9 @@ are, and the race profile SHALL be refused outside a simulator session.
 
 #### Scenario: Race sampling keeps within the room and the limits
 - **WHEN** the race profile drives a course with a race line
-- **THEN** every plan SHALL keep base_link within 0.147 m of the lane centre where a candidate
-  can; where none is within the limits and free the plan of least violation SHALL be taken, a
+- **THEN** every plan SHALL end within 0.147 m of the lane centre and keep base_link within the
+  lane limit (0.197 m) on its way where a candidate can; where none is within the limits and
+  free the plan of least violation SHALL be taken, a
   candidate that collides or exceeds the curvature limit SHALL never be, and a rover inside the
   lane limit (0.197 m) SHALL take none that passes it while one that stays inside exists
 

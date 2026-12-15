@@ -3,16 +3,19 @@
 // The path the controller follows is the race line (the route graph's nodes lie on it). Every
 // reference sample knows its offset from the lane centre (RacePath, from the nearest race line
 // point). FrenetPlanner::planRace tries, round the path, quintic lateral offsets d(s) from the
-// start state to end offsets over the room that is left to the rover (|lane offset| <=
+// start state to end offsets within the room that is left to the rover (the band |lane offset| <=
 // half_room_m): the end offset 0 is the race line itself. Unlike plan(), each candidate gets its
 // own speed profile from its own path curvature, so a candidate that cuts a corner is faster.
-// Valid: inside the room, within the curvature limit, its speed profile reachable from the
-// current speed by braking, free of collisions over the checked length. The cheapest valid
-// candidate wins. If none is valid, the free candidate of least violation is taken (room
-// violation first, then reach, then cost; one that curves too much never; while the rover is
-// within lane_limit_m, none that leaves it); if none is left, or the path ends within the last
-// metre, planRace returns false and the caller plans as before. There is one sideways horizon, the
-// longest of horizons_s: the cost is taken, and the room checked, over max(v T_max, min length).
+// Valid: the path within lane_limit_m (the lane border) over the checked length, within the curvature limit, its
+// speed profile reachable from the current speed by braking, free of collisions over the checked
+// length. The cheapest valid candidate wins. If none is valid, the free candidate of least
+// violation is taken (reach violation first, then the excess over the lane border, then cost: a
+// plan beyond the grip cannot be driven, one a little past the border can (10 m/s lap of
+// 2026-12-15); one that curves too much never; while the rover is within lane_limit_m, none that
+// leaves it as long as one that stays within it exists); if none is left, or the path ends within
+// the last metre, planRace returns false and the caller plans as before. There is one sideways
+// horizon, the longest of horizons_s: the cost is taken over max(v T_max, min length); the border is checked over the longest of that cost
+// length, the collision check length and the manoeuvre (S).
 #ifndef FRENET_PURSUIT_CONTROLLER__RACE_PLANNER_HPP_
 #define FRENET_PURSUIT_CONTROLLER__RACE_PLANNER_HPP_
 
@@ -27,11 +30,15 @@ namespace frenet_pursuit_controller
 struct RaceParams
 {
   bool enabled{false};
-  /// Largest |offset of base_link from the lane centre| (m): 0.197 is the geometric limit.
+  /// The band the plans end in (m): the end offsets are sampled within it and the costs are scaled
+  /// by it. It is the lane border less 0.05 m for the tracking error (measured up to 0.059 m), so a
+  /// plan ends where the rover can drift without leaving the lane. Not a wall: see lane_limit_m.
   double half_room_m{0.147};
-  /// Largest |offset of base_link from the lane centre| that keeps the body on the track:
-  /// 0.325 - 0.015 - 0.087 - 0.026. While the rover itself is within it, a least-violation
-  /// candidate that leaves it is never taken.
+  /// The lane border, the hard limit of a plan: the largest |offset of base_link from the lane
+  /// centre| that keeps the body on the track (0.325 - 0.015 - 0.087 - 0.026). A candidate whose
+  /// path is beyond it anywhere over the checked length is refused for room. While the rover
+  /// itself is within it, a least-violation candidate that leaves it is not taken while one that
+  /// stays within it exists; a rover close to the edge and heading out may get a plan that passes it.
   double lane_limit_m{0.197};
   /// The path may be this far from the race line anywhere, else it is not driven as a race line.
   double max_off_line_m{0.05};
@@ -126,10 +133,14 @@ struct RacePlanInfo
   /// Candidates within the room, curvature and reach limits (the collision check stops at the
   /// first free one in the order of cost, so it is not counted here).
   int within_limits{0};
-  /// No candidate was within the limits and free: the one of least violation was taken (room: its
-  /// room violation is the larger part, else reach; the violation as defined in planRace).
+  /// No candidate was within the limits and free: the one of least violation was taken.
   bool least_violation{false};
+  /// Decided by the ranking key: the room part (excess over the lane border) against the reach
+  /// part, counted only beyond speed_tolerance_mps; ties go to room.
   bool least_violation_room{false};
+  /// The chosen candidate's room violation (path excess over lane_limit_m, relative) plus its raw
+  /// reach violation ((v_start / ceiling)^2 - 1); not the ranking key (which counts reach only
+  /// beyond speed_tolerance_mps).
   double least_violation_value{0.0};
   double d_end{0.0};
   int collision_checks{0};   ///< poses checked against the costmap

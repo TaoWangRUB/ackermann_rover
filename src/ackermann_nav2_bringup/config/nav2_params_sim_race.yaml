@@ -31,11 +31,17 @@ controller_server:
       # chicane r 1.5 2.12 m/s, T1 r 3 3.0 m/s, sweeper r 25 8.66 m/s.
       max_speed_mps: 10.0
       # Race sampling round the offline race line (start_sim_session.sh --race-speed on a course with
-      # one switches it on and names the files): the rover's base_link stays within 0.147 m of the lane
-      # centre (the geometric limit is 0.197 m: 0.325 - 0.015 - 0.087 - 0.026; 0.05 m left for the
-      # tracking error, measured up to 0.059 m).
+      # one switches it on and names the files). Two numbers: race_lane_limit_m (0.197 m, the lane
+      # border: 0.325 - 0.015 - 0.087 - 0.026) is the hard limit, a plan whose path is beyond it
+      # anywhere is refused; race_half_room_m (0.147 m) is the band the plans end in, the border less
+      # 0.05 m for the tracking error (measured up to 0.059 m). Every plan ends in the band; a rover
+      # that drifted past the band still gets a normal plan (not one of least violation) as long as a
+      # candidate that stays within the border is valid; a rover close to the edge and heading out may get a plan that passes it.
       race_sampling: false
       race_half_room_m: 0.147
+      # No time term in the race cost: the cost pulls to the race line (TUM arXiv 2403.18643 II-F);
+      # model table in log/scenario_checks/race_ladder/cost_line/compare.txt.
+      race_w_time: 0.0
       race_lane_limit_m: 0.197
       # true: the race speed profiles share 3.0 m/s^2 between sideways and along (friction circle,
       # TUM arXiv 2403.18643 eq. 9a-c). Off: not shown to help. The 7 m/s laps of 2026-12-14, one

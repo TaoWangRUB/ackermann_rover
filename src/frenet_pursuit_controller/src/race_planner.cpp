@@ -223,7 +223,7 @@ struct RaceCand
   QuinticPolynomial lat;
   SpeedProfile profile;
   double max_kappa{0.0};
-  double room_violation{0.0};    // max(0, max |lane offset| / half room - 1)
+  double room_violation{0.0};    // max(0, max |lane offset| / lane limit - 1)
   double reach_violation{0.0};   // max(0, (v_start / ceiling)^2 - 1)
   double excursion{0.0};         // max |lane offset| over the checked length
   bool curvature_ok{true};
@@ -296,8 +296,8 @@ bool FrenetPlanner::planRace(
         rejected_log.push_back(std::move(ci));
       }
     };
-  // Evaluates a candidate. Returns "" (within every limit), "room", "curvature" or "reach"; the
-  // room violation is always set; with stop_at_room a room violation ends the evaluation there.
+  // Evaluates a candidate. Returns "" (within every limit), "room" (the path leaves the lane limit),
+  // "curvature" or "reach"; the room violation is always set; with stop_at_room a room violation ends the evaluation there.
   const auto evaluate = [&](const Spec & sc, bool stop_at_room, RaceCand * c) {
       RaceCandidateInfo & ci = c->info;
       ci.id = sc.id;
@@ -327,7 +327,10 @@ bool FrenetPlanner::planRace(
       }
       c->excursion = worst;
       ci.lane_excursion = worst;
-      c->room_violation = worst <= half + 1e-6 ? 0.0 : worst / half - 1.0;
+      // The lane border is the hard limit of the whole path; half_room_m is only the band the plans
+      // end in and the scale of the costs.
+      const double limit = std::max(1e-3, rp.lane_limit_m);
+      c->room_violation = worst <= limit + 1e-6 ? 0.0 : worst / limit - 1.0;
       if (c->room_violation > 0.0 && stop_at_room) {
         return "room";
       }
@@ -430,15 +433,23 @@ bool FrenetPlanner::planRace(
   // The order of choice: exact comparison of keys quantised to 1e-6, the index last (a strict
   // weak ordering, the same on every run).
   const auto q = [](double x) {return std::llround(x * 1e6);};
+  // A reach violation counts only beyond speed_tolerance_mps, as for a refusal.
+  const auto reach_key = [&](const RaceCand & c) {
+      return start.v > c.profile.maxStartSpeed() + rp.speed_tolerance_mps ?
+             q(c.reach_violation) : 0LL;
+    };
   const auto sorted_by = [&](const std::vector<RaceCand> & v, bool by_violation) {
       std::vector<std::size_t> ord(v.size());
       for (std::size_t i = 0; i < ord.size(); ++i) {
         ord[i] = i;
       }
       std::sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) {
-          if (by_violation) {   // room violation first, then reach, then cost
-            const auto ka = std::make_tuple(q(v[a].room_violation), q(v[a].reach_violation), q(v[a].info.cost), a);
-            const auto kb = std::make_tuple(q(v[b].room_violation), q(v[b].reach_violation), q(v[b].info.cost), b);
+          if (by_violation) {
+            // Reach first, then the excess over the lane limit, then cost: the grip is physical,
+            // the candidate that dives back fastest asked 11 m/s^2 sideways at 6.4 m/s in the
+            // 10 m/s lap of 2026-12-15 and the rover spun.
+            const auto ka = std::make_tuple(reach_key(v[a]), q(v[a].room_violation), q(v[a].info.cost), a);
+            const auto kb = std::make_tuple(reach_key(v[b]), q(v[b].room_violation), q(v[b].info.cost), b);
             return ka < kb;
           }
           return std::make_pair(q(v[a].info.cost), a) < std::make_pair(q(v[b].info.cost), b);
@@ -451,13 +462,15 @@ bool FrenetPlanner::planRace(
   bool least_room = false;
   double least_violation = 0.0;
   if (!found) {
-    // Least violation: among the candidates rejected for room or reach, the smallest violation
-    // (room violation first, then reach, then cost), collision-checked like the others;
+    // Least violation: among the candidates rejected for room (the path leaves the lane limit) or
+    // reach, the smallest violation (reach first, since the grip is physical, then the excess over
+    // the lane limit, then cost), collision-checked like the others;
     // curvature violators are never taken. A rover within lane_limit_m takes none that leaves it
     // while one that stays within it exists: if those are all blocked there is no plan here, and
     // plan() stops for what blocks them. If none can stay within it (close to the edge and heading
-    // out), the least excursion is taken as for a rover already beyond it: plan() is not bound to
-    // the limit either and comes back more slowly.
+    // out), among the candidates within reach the least excursion is taken, as for a rover already beyond it: plan() is not bound to
+    // the limit either and comes back more slowly. If none is within reach, the one of least
+    // reach violation is taken, whatever its excursion.
     for (const Spec & sc : room_rejected) {
       RaceCand c;
       const std::string why = evaluate(sc, false, &c);
@@ -487,7 +500,7 @@ bool FrenetPlanner::planRace(
       least = true;
       for (const auto & c : lv) {
         if (c.info.selected) {
-          least_room = c.room_violation >= c.reach_violation;
+          least_room = q(c.room_violation) >= reach_key(c);
           least_violation = c.violation();
         }
       }
