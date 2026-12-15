@@ -60,10 +60,10 @@ MARKER_GAP_M = 0.10       # marker centre beyond road surface, bays, objects, wa
 PLATE_GAP_M = 0.02        # every point of a marker's plate beyond road surface, bays, objects, walls
 
 # Colour camera (gz rgbd sensor on d435i_link): base_link -> D435i mount
-# (0.187, 0, 0.17) + mount -> d435i_link (0.0106, 0.0175, 0.0125).
+# (0.187, 0, 0.095) + mount -> d435i_link (0.0106, 0.0175, 0.0125).
 CAMERA_X_M = 0.198
 CAMERA_Y_M = 0.0175
-CAMERA_Z_M = 0.221        # above the floor
+CAMERA_Z_M = 0.146        # above the floor (0.0385 + 0.095 + 0.0125)
 CAMERA_HFOV = 1.39626
 CAMERA_W_PX = 640
 CAMERA_H_PX = 480

@@ -13,7 +13,7 @@
 # Scale (the lead's choice): the hall course is about 1:9 of a road (lane 0.40 m against
 # 3.5 m) with times kept equal, so speeds are divided by 9: the rover's 2.0 m/s stands for about
 # 65 km/h, the box's 0.5 m/s for a car at 18 km/h. Heights are not scaled (the box reaches above
-# the depth scan's plane, 0.221 m).
+# the depth scan's plane, 0.146 m).
 # Designed numbers (scen_v2.py of step 8): the box starts with its rear 2.0 m of lane ahead of
 # the rover's front (its centre at road s 8.81) and moves 5.63 m (11.3 s at 0.5 m/s) to the bay's
 # centre. A kinematic model of the lane controller's stop profile (no latencies) has the rover

@@ -7,7 +7,7 @@
 # Scale (the lead's choice): the hall course is about 1:9 of a road (lane 0.40 m against
 # 3.5 m) with times kept equal, so speeds are divided by 9: the rover's 2.0 m/s stands for
 # about 65 km/h, the walker's 0.15 m/s for 5 km/h. Heights are not scaled (both boxes reach
-# above the depth scan's plane, 0.221 m).
+# above the depth scan's plane, 0.146 m).
 # The rover starts on the east half circle (place check_one_b, road s 6.64): from there the only
 # route to its goal is the outer lane (route graph, as ComputeRoute: loop/F2 -> loop/F3 ->
 # loop/F4, 13.6 m); from the start place the route would take the cross road and pass the

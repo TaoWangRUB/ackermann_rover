@@ -18,22 +18,64 @@
   <xacro:property name="mesh_wheel_diameter" value="0.073"/>
   <xacro:property name="mesh_base_rear_y" value="0.2506"/>
 
+  <!-- Places of the cameras, the lidar and the flight controller, read off the user's sketch of
+       the rover (2026-12-15, good to about 1 cm, not measured). Heights are above the wheel
+       axis. D435i mount 9.5 cm, T265 13.5 cm, both at the front below an upper plate that lies
+       about 15.5 cm up. The lidar (simulator model only, the rover has none) stands on that
+       plate, 17.5 cm. The flight controller stands at the rear of a lower plate, 5.5 cm up and
+       1.5 cm ahead of the rear axle. Until that day the model had 17, 21, 22 and 10 cm, with
+       the flight controller at mid wheelbase. These frames are used on the rover too (the PX4
+       odometry bridges take the flight controller's frame as their lever arm, perception takes
+       the camera mount), so measured values should replace them. -->
   <xacro:property name="d435i_x_offset" value="${10*cm2m + wheel_base/2}"/>
-  <xacro:property name="d435i_z_offset" value="${17*cm2m}"/>
+  <xacro:property name="d435i_z_offset" value="${9.5*cm2m}"/>
 
   <xacro:property name="t265_x_offset" value="${10*cm2m + wheel_base/2}"/>
-  <xacro:property name="t265_z_offset" value="${21*cm2m}"/>
+  <xacro:property name="t265_z_offset" value="${13.5*cm2m}"/>
 
   <xacro:property name="l515_x_offset" value="${10*cm2m + wheel_base/2}"/>
   <xacro:property name="l515_z_offset" value="${50*cm2m}"/>
 
   <xacro:property name="rplidar_x_offset" value="${-4*cm2m + wheel_base/2}"/>
   <xacro:property name="rplidar_y_offset" value="${0*cm2m}"/>
-  <xacro:property name="rplidar_z_offset" value="${22*cm2m}"/>
+  <xacro:property name="rplidar_z_offset" value="${17.5*cm2m}"/>
 
-  <xacro:property name="cubepilot_x_offset" value="${wheel_base/2}"/>
+  <xacro:property name="cubepilot_x_offset" value="${1.5*cm2m}"/>
   <xacro:property name="cubepilot_y_offset" value="${0*cm2m}"/>
-  <xacro:property name="cubepilot_z_offset" value="${10*cm2m}"/>
+  <xacro:property name="cubepilot_z_offset" value="${5.5*cm2m}"/>
+
+  <!-- Battery and computer as parts of their own (user, 2026-12-15). Masses and sizes are the
+       sellers and users figures. Battery, Tattu 2300 mAh 4S 45C, 224 to 230.5 g and about
+       106 x 35 x 30 mm depending on the seller. Computer, Jetson Xavier NX developer kit,
+       172 g as weighed by a user on the NVIDIA forum (carrier board 96 g, module with cooler
+       76 g), 103 x 90.5 x 31 mm. The positions are read off the user's sketch of the rover
+       (2026-12-15, good to about 1 cm) and are not measured. A plate lies about 5.5 cm above
+       the wheel axis. The battery lies under it on the chassis, midway between the axles. The
+       computer stands on it and ends near the front axle. The boxes are centred on their own
+       link. An error of 5 cm in one of these positions moves the rover's centre of gravity by
+       about 3 mm. Their mass is taken out of the chassis box (3.0 kg with them, an estimate
+       that was never weighed), so the rover's total mass stays what it was. The flight
+       controller stands on the same plate behind the computer. No colons in comments here,
+       because launch reads the expanded model text as YAML. -->
+  <xacro:property name="lower_plate_z" value="${5.5*cm2m}"/>
+  <xacro:property name="lower_plate_thickness" value="${0.3*cm2m}"/>
+
+  <xacro:property name="battery_mass" value="0.230"/>
+  <xacro:property name="battery_length" value="0.106"/>
+  <xacro:property name="battery_width" value="0.035"/>
+  <xacro:property name="battery_height" value="0.030"/>
+  <xacro:property name="battery_x_offset" value="${wheel_base/2}"/>
+  <xacro:property name="battery_z_offset" value="${lower_plate_z - lower_plate_thickness - battery_height/2}"/>
+
+  <xacro:property name="xavier_mass" value="0.172"/>
+  <xacro:property name="xavier_length" value="0.103"/>
+  <xacro:property name="xavier_width" value="0.0905"/>
+  <xacro:property name="xavier_height" value="0.031"/>
+  <xacro:property name="xavier_x_offset" value="${wheel_base/2 + 3.4*cm2m}"/>
+  <xacro:property name="xavier_z_offset" value="${lower_plate_z + xavier_height/2}"/>
+
+  <xacro:property name="chassis_mass_with_parts" value="3.0"/>
+  <xacro:property name="chassis_mass" value="${chassis_mass_with_parts - battery_mass - xavier_mass}"/>
 
   <xacro:arg name="base_color"    default="1.0 0.0 0.0 1.0"/>
   <xacro:arg name="ns"    default="ackermann"/>
@@ -103,10 +145,10 @@
     
     <inertial>
       <origin xyz="${wheel_base/2} 0 ${wheel_diameter-base_elevation}" rpy="0 0 0"/>
-      <mass value="3.0"/>
-      <inertia ixx="0.0054" ixy="0.0" ixz="0.0"  
-               iyy="0.0252" iyz="0.0"  
-               izz="0.0252"/>
+      <mass value="${chassis_mass}"/>
+      <inertia ixx="${0.0054 * chassis_mass / chassis_mass_with_parts}" ixy="0.0" ixz="0.0"
+               iyy="${0.0252 * chassis_mass / chassis_mass_with_parts}" iyz="0.0"
+               izz="${0.0252 * chassis_mass / chassis_mass_with_parts}"/>
     </inertial>
   </link>
 
@@ -392,6 +434,38 @@
               rpy="0 0 0"/>
     </xacro:cubepilot>
   </xacro:if>
+
+  <!-- Battery and computer, see the properties at the top. Fixed to the chassis, with no
+       collision shape, so contact and the footprint stay as they were. -->
+  <link name="battery_link">
+    <visual>
+      <geometry>
+        <box size="${battery_length} ${battery_width} ${battery_height}"/>
+      </geometry>
+      <material name="gray"/>
+    </visual>
+    <xacro:inertial_cuboid mass="${battery_mass}" x="${battery_length}" y="${battery_width}" z="${battery_height}"/>
+  </link>
+  <joint name="battery_joint" type="fixed">
+    <parent link="$(arg ns)/base_link"/>
+    <child link="battery_link"/>
+    <origin xyz="${battery_x_offset} 0 ${battery_z_offset}" rpy="0 0 0"/>
+  </joint>
+
+  <link name="xavier_link">
+    <visual>
+      <geometry>
+        <box size="${xavier_length} ${xavier_width} ${xavier_height}"/>
+      </geometry>
+      <material name="gray"/>
+    </visual>
+    <xacro:inertial_cuboid mass="${xavier_mass}" x="${xavier_length}" y="${xavier_width}" z="${xavier_height}"/>
+  </link>
+  <joint name="xavier_joint" type="fixed">
+    <parent link="$(arg ns)/base_link"/>
+    <child link="xavier_link"/>
+    <origin xyz="${xavier_x_offset} 0 ${xavier_z_offset}" rpy="0 0 0"/>
+  </joint>
 
   <gazebo>
     <!-- Ackermann steering plugin -->

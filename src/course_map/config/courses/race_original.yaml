@@ -24,7 +24,7 @@ sim:
   start: start
   track:
     seed: 5
-    barrier_height_m: 0.30   # 6 m at scale: camera features and the 0.221 m depth-scan plane
+    barrier_height_m: 0.30   # 6 m at scale: camera features and the 0.146 m depth-scan plane
     barrier_gap_m: 0.5       # edge line centre to the barrier face
 
 markers:

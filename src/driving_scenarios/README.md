@@ -416,6 +416,7 @@ goals, and real rovers.
 
 Heights are not scaled with the course. The hall course is about 1:9 of a road (lane 0.40 m
 against 3.5 m), and the scenarios divide the speeds of other road users by 9 (times kept equal), but
-a box stands for a person or a car only if it reaches above the depth camera's scan plane (0.221 m
-above the floor, where `/scan` is taken). A person scaled 1:9 (0.20 m) would be below that plane
-and invisible to the rover; the walkers are 0.30 m high for that reason.
+a box stands for a person or a car only if it reaches above the depth camera's scan plane (0.146 m
+above the floor, where `/scan` is taken; 0.221 m before the camera moved down on 2026-12-15). A
+person scaled 1:9 (0.20 m) was below the plane of that time and invisible to the rover; the
+walkers are 0.30 m high for that reason.

@@ -213,7 +213,7 @@ local_costmap:
       # /scan is one plane (depthimage_to_laserscan), so this is the flat ObstacleLayer: a ray
       # clears every cell it crosses, whatever the height of the scan plane was when the cell
       # was marked. With the VoxelLayer (0.05 m levels) a mark made while the scan plane was
-      # one level lower (it lies at 0.221 m, 2 cm above a level boundary; the rover pitches
+      # one level lower (it lay at 0.221 m then, 2 cm above a level boundary; the rover pitches
       # when it brakes) was never cleared: an obstacle that had gone kept blocking the lane
       # (measured 2026-12-10, openspec change fix-local-costmap-stale-obstacles).
       obstacle_layer:
