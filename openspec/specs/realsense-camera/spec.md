@@ -1,3 +1,8 @@
+# realsense-camera Specification
+
+## Purpose
+Bring-up and configuration of the RealSense cameras (D435i, L515, T265) and what their streams must provide.
+## Requirements
 ### Requirement: Multi-camera RealSense support
 The system SHALL provide launch configuration for up to three RealSense cameras simultaneously: D435i (RGB-D + IMU), L515 (RGB-D), and T265 (visual tracking).
 
@@ -51,3 +56,15 @@ The RealSense bringup SHALL accept top-level launch control for T265 fisheye str
 #### Scenario: VINS mode not selected
 - **WHEN** the T265 hardware path is enabled but higher-level bringup has not selected a VINS-based odometry mode
 - **THEN** the RealSense launch SHALL keep T265 fisheye stream publishing disabled
+
+### Requirement: Simulated odometry drift
+`odom_tf_relay` SHALL offer the test setting `sim_odom_drift` (string, empty = off): `"<scale>,<yaw_deg_per_m>"` makes the relayed odometry of an input already in the base frame (the simulation) drift as a VIO does, each step of the exact pose driven again with its length times the scale and its heading change plus `yaw_deg_per_m` per metre of its length, for the pose (x, y, yaw; z, roll and pitch unchanged), the TF and the twist alike. Inputs in a sensor frame (the real T265) SHALL not be changed.
+
+#### Scenario: Off
+- **WHEN** `sim_odom_drift` is empty
+- **THEN** the relayed odometry SHALL be the input as before
+
+#### Scenario: Heading drift per metre
+- **WHEN** the setting is `1,0.3` and the rover drives 4 m straight
+- **THEN** the relayed heading SHALL be 1.2 deg off and no further drift SHALL build up while the rover stands
+

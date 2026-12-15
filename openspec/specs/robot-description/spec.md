@@ -1,3 +1,9 @@
+# robot-description Specification
+
+## Purpose
+The rover model (URDF/SDF), its sensors and its Gazebo plugins and bridges.
+
+## Requirements
 ### Requirement: URDF/SDF robot model
 The system SHALL provide a URDF/Xacro robot description defining an Ackermann-steered rover with base_link, 4 wheel joints (2 rear continuous drive, 2 front revolute steering with ±0.6 rad limits), and sensor mounting frames.
 

@@ -1,3 +1,9 @@
+# slam Specification
+
+## Purpose
+Mapping and localisation with RTAB-Map and the odometry sources that feed it.
+
+## Requirements
 ### Requirement: Visual SLAM with RTAB-Map
 The system SHALL provide 2D occupancy-grid SLAM using RTAB-Map with RGB-D input, visual odometry (ORB features), IMU fusion via EKF, and loop-closure detection.
 

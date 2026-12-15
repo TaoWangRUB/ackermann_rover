@@ -1,3 +1,9 @@
+# safety Specification
+
+## Purpose
+Stops and faults: what brings the rover to a halt and how.
+
+## Requirements
 ### Requirement: Fault-triggered emergency stop
 The system SHALL provide a watchdog node that subscribes to `/fault` (std_msgs/Bool) and publishes an immediate stop command (AckermannDriveStamped with speed=0, steering_angle=0) on `/cmd_ackermann` when a fault is detected.
 
