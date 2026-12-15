@@ -55,6 +55,7 @@
 
 #include "frenet_pursuit_controller/frenet.hpp"
 #include "frenet_pursuit_controller/lane_corridor.hpp"
+#include "frenet_pursuit_controller/race_planner.hpp"
 #include "frenet_pursuit_controller/reference_line.hpp"
 #include "frenet_pursuit_controller/speed_profile.hpp"
 
@@ -186,6 +187,20 @@ public:
     const CollisionFn & collides, PlanStats * stats = nullptr,
     const LaneCorridor * corridor = nullptr, bool allow_borrow = true,
     const CollisionFn & in_band = CollisionFn()) const;
+
+  /// Race sampling round the race line (race_planner.hpp; SIMULATOR ONLY, only when the caller
+  /// enables it; plan() is untouched): candidates to end offsets over the room that path (the
+  /// offsets of the reference samples from the lane centre) leaves, each with its own speed
+  /// profile. True with the cheapest valid candidate in out. If none is valid and free, the
+  /// free one of least violation (room, then reach, then cost; never one that curves too much,
+  /// and while the rover is within RaceParams::lane_limit_m none that leaves it). False only if
+  /// none is left or less than a metre of path is left (the caller plans with plan()). prev_d_end: the end offset of the previous plan. info: counts, and with
+  /// want_log every candidate with its reason and cost.
+  bool planRace(
+    const RaceParams & rp, const RacePath & path, const ReferenceLine & ref,
+    const FrenetState & start, double v_target, double s_path_end, double prev_d_end,
+    const CollisionFn & collides, Trajectory * out, RacePlanInfo * info = nullptr,
+    bool want_log = false) const;
 
   /// True if every pose of the trajectory on [s_from, s_to] (every check_step_m) whose body is
   /// outside the own lane is in view (D17: the stretch of a move out that must have been seen).

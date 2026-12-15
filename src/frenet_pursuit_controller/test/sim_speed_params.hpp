@@ -74,6 +74,9 @@ inline FrenetPursuitParams pluginParams(
 
 inline const std::vector<std::string> kSimFiles = {
   "nav2_params.yaml", "nav2_params_follow_lane.yaml", "nav2_params_sim_speed.yaml"};
+// The simulator's race profile (openspec change add-race-track): replaces the 2 m/s one.
+inline const std::vector<std::string> kRaceFiles = {
+  "nav2_params.yaml", "nav2_params_follow_lane.yaml", "nav2_params_sim_race.yaml"};
 inline const std::vector<std::string> kRoverFiles = {
   "nav2_params.yaml", "nav2_params_follow_lane.yaml"};
 

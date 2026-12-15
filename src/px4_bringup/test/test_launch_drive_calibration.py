@@ -36,8 +36,8 @@ def flatten(prefix, value, out):
         out[prefix] = value
 
 
-def manual_mode(arguments):
-    """Return (parameter files in load order, merged parameters) of rover_manual_mode."""
+def manual_mode(arguments, mode='rover_manual_mode'):
+    """Return (parameter files in load order, merged parameters) of a mode node."""
     description = describe()
     context = LaunchContext()
     for action in description.entities:
@@ -48,7 +48,7 @@ def manual_mode(arguments):
     for action in description.entities:
         # No public getter for the executable and parameters of a Node that has not run (as in
         # test_launch_auto_activate.py).
-        if isinstance(action, Node) and action._Node__node_executable == 'rover_manual_mode':
+        if isinstance(action, Node) and action._Node__node_executable == mode:
             files, merged = [], {}
             for entry in evaluate_parameters(context, action._Node__parameters):
                 if isinstance(entry, dict):
@@ -58,11 +58,12 @@ def manual_mode(arguments):
                 files.append(os.path.basename(path))
                 with open(path) as f:
                     data = yaml.safe_load(f) or {}
-                flatten('', data.get('rover_manual_mode', {}).get('ros__parameters', {}), merged)
+                flatten('', data.get(mode, {}).get('ros__parameters', {}), merged)
             return files, merged
-    raise AssertionError('no rover_manual_mode node')
+    raise AssertionError(f'no {mode} node')
 
 
+SIM_RACE = os.path.join(TEST_DIR, '..', 'config', 'sim_race_speed_rate.yaml')
 ROVER = {'mode_type': 'manual', 'reversible_drive': 'true', 'auto_activate': 'true'}
 
 
@@ -101,3 +102,14 @@ def test_sim_calibration_comes_after_the_bridge_file():
     assert params['bidirectional_esc'] is True
     assert params['auto_activate'] is True
     assert params['use_stamped'] is True
+
+
+def test_speed_rate_params_only_when_given():
+    # The yaw-rate clamp of the simulator's race profile; without the argument the node keeps its
+    # own 1.5 rad/s.
+    args = {'mode_type': 'speed_rate'}
+    files, params = manual_mode(args, 'rover_speed_rate_mode')
+    assert files == ['px4_bridge.yaml', 'px4_bridge.yaml'] and 'max_yaw_rate' not in params
+    files, race = manual_mode(dict(args, speed_rate_params=SIM_RACE), 'rover_speed_rate_mode')
+    assert files == ['px4_bridge.yaml', 'sim_race_speed_rate.yaml']
+    assert race == dict(params, max_yaw_rate=2.2)

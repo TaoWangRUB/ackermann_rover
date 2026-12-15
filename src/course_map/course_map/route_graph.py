@@ -13,7 +13,7 @@ Needs neither ROS nor numpy: it works on the dict of course_map.geometry.lane_ma
 
 import json
 import math
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 NODE_SPACING_M = 0.25   # largest distance between two nodes of a piece
 JOIN_TOLERANCE_M = 0.02  # a piece must end this close to where its successor starts
@@ -61,8 +61,37 @@ class _Joiner:
         self.parent[self.find(a)] = self.find(b)
 
 
-def route_graph(lane_map: dict, max_step: float = NODE_SPACING_M) -> dict:
+def read_race_line(path: str) -> List[List[float]]:
+    """[x, y] points of an offline race line CSV ('#' comment lines, a header row, columns
+    s_m,d_m,x_m,y_m,...; SIMULATOR ONLY)."""
+    pts = []
+    with open(path, encoding='utf-8') as f:
+        rows = [ln.strip() for ln in f if ln.strip() and not ln.startswith('#')]
+    head = rows[0].split(',')
+    ix, iy = head.index('x_m'), head.index('y_m')
+    for ln in rows[1:]:
+        c = ln.split(',')
+        pts.append([float(c[ix]), float(c[iy])])
+    if len(pts) < 3:
+        raise RouteGraphError(f'{path}: fewer than 3 race line points')
+    return pts
+
+
+def _closed_race_poly(race_line: List[List[float]]) -> List[List[float]]:
+    """The race line as a polyline that starts and ends at the same point (between its last and
+    first sample, where the lap closes)."""
+    a, b = race_line[-1], race_line[0]
+    p0 = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])]
+    return [p0] + [list(p) for p in race_line] + [list(p0)]
+
+
+def route_graph(lane_map: dict, max_step: float = NODE_SPACING_M,
+                race_line: Optional[List[List[float]]] = None) -> dict:
     """GeoJSON (as a dict) for nav2_route's GeoJsonGraphFileLoader.
+
+    race_line (SIMULATOR ONLY, default None = off): the points of an offline race line
+    (read_race_line). The nodes of the one closed piece (a piece that is its own successor) lie
+    on it instead of on the piece's centre; every other piece and the lane map stay as they are.
 
     Node ids and edge ids count from 0. Edge properties carry the piece id
     ('piece'), its kind and the piece's index along it, for people reading the
@@ -95,10 +124,21 @@ def route_graph(lane_map: dict, max_step: float = NODE_SPACING_M) -> dict:
             coords.append(xy)
         return node_of[root]
 
+    race_piece = None
+    if race_line is not None:
+        closed = sorted(pid for pid, p in pieces.items() if pid in p['successors'])
+        if len(closed) != 1:
+            raise RouteGraphError(f'a race line needs exactly one closed piece, the lane map has {closed}')
+        race_piece = closed[0]
+        c0 = pieces[race_piece]['centre'][0]
+        gap = min(math.hypot(q[0] - c0[0], q[1] - c0[1]) for q in race_line)
+        if gap > 0.5:
+            raise RouteGraphError(f'the race line is {gap:.2f} m from the start of {race_piece}: another course?')
+
     edges = []   # (start, end, piece id, kind, index)
     for pid in sorted(pieces):
         p = pieces[pid]
-        pts = _resample(p['centre'], max_step)
+        pts = _resample(_closed_race_poly(race_line) if pid == race_piece else p['centre'], max_step)
         ids = []
         for k, xy in enumerate(pts):
             if k == 0:

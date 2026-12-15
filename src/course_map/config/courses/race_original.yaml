@@ -100,7 +100,12 @@ roads:
 places:
   # The start sees the first pair (markers 1 and 2, s 12) as the hall's start sees its gate.
   - {name: start, road: track, lane: forward, s: 10.8}
-  # End of the back straight, 5 m before the hairpin (race_lap_original's turn point).
+  # The end of a race lap: on the main straight 3.8 m before the start, on the offline race line
+  # (race_original_race_line.csv: offset d -0.095 m there; the line is the route's path in a race
+  # session and the lap's goal must lie on it, lane_goal_checker's tolerance being 0.10 m).
+  - {name: finish, road: track, lane: forward, s: 7.0, offset: -0.095}
+  # End of the back straight, 5 m before the hairpin (the turn point of the closed-loop model's
+  # two-leg lap in frenet_pursuit_controller test_sim_speed.cpp; race_lap_original has no mid goal).
   - {name: mid, road: track, lane: forward, s: 195.0}
   # Viewpoints of the braking-zone marker pairs (course_sim_check.py marker_pairs).
   - {name: view_t1, road: track, lane: forward, s: 38.8}

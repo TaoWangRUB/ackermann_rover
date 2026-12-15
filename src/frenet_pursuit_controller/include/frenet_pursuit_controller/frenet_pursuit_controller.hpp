@@ -49,6 +49,7 @@
 
 #include <deque>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -152,6 +153,34 @@ private:
 
   FrenetPursuitParams params_;
   FrenetPursuit core_;
+  // Race sampling (SIMULATOR ONLY): the race line, and statistics of its plans.
+  std::shared_ptr<const RaceLine> race_line_;
+  int race_plans_{0};
+  int race_fallbacks_{0};
+  int race_off_line_{0};
+  int race_left_{0};
+  int race_right_{0};
+  std::map<int, int> race_T_count_;   // chosen horizon (ms) -> plans
+  double race_time_sum_us_{0.0};
+  double race_time_max_us_{0.0};
+  double race_us_sum_{0.0};          // planRace alone
+  double race_us_max_{0.0};
+  int race_slow_{0};                 // plans (the whole re-plan) above 10 ms
+  int race_slow_race_{0};            // of planRace alone
+  int race_max_checks_{0};           // most collision pose checks of one plan
+  // Fallback plans by their main reason (the one that rejected most candidates).
+  int race_fb_path_end_{0};   ///< the last metre of the path: no candidate is tried there
+  int race_fb_room_{0};
+  int race_fb_curvature_{0};
+  int race_fb_reach_{0};
+  int race_fb_collision_{0};
+  int race_least_room_{0};    ///< least-violation plans, the larger part of the violation: room
+  int race_least_reach_{0};   ///< ... reach
+  bool race_end_reported_{false};
+  void logRaceStats(const char * when);
+  /// The final report of a run (end of the path, reset, deactivate): logged, then the counters
+  /// start from zero, so the next goal reports its own numbers.
+  void reportRaceStatsAndReset(const char * when);
   std::mutex mutex_;
   // The control period measured from the calls on the node clock (sim time in a simulation; see
   // control_period.hpp for why).

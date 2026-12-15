@@ -236,11 +236,15 @@ session_misfits() {
              "the session runs ${SESS_LANE_BORROW:-?}"
     fi
     # Race wheels (start_sim_session.sh --race-wheels: PX4 wheel range for 12.5 m/s,
-    # RO_SPEED_LIM 10.5) are a simulator setting of the race tracks only. No scenario
-    # uses them yet, so such a session fits none: a result from it would not be
-    # one of the hall's or race_lap_original's settings.
-    if [[ "${SESS_RACE_WHEELS:-false}" == "true" ]]; then
-        echo "race wheels: the session runs race wheels (PX4 range for 12.5 m/s), no scenario uses them"
+    # RO_SPEED_LIM 10.5; implied by --race-speed) belong to the race profile: a
+    # session runs them if and only if the scenario's profile is race (a scenario
+    # with profile any fits no race-wheels session).
+    if [[ "${SESS_RACE_WHEELS:-false}" == "true" && "${SCENARIO_SPEED_PROFILE:-any}" != "race" ]]; then
+        echo "race wheels: the session runs race wheels (PX4 range for 12.5 m/s)," \
+             "only a race scenario uses them (this one: speed profile ${SCENARIO_SPEED_PROFILE:-any})"
+    elif [[ "${SESS_RACE_WHEELS:-false}" != "true" && "${SCENARIO_SPEED_PROFILE:-any}" == "race" ]]; then
+        echo "race wheels: the scenario needs race wheels (start_sim_session.sh --race-speed)," \
+             "the session runs without"
     fi
     # A session.env without ONCOMING_TRAFFIC (written before the option existed) ran with
     # oncoming traffic possible (the plugin's default).
@@ -263,10 +267,13 @@ start_session() {
     args=(--domain "${DOMAIN}" --course "${SCENARIO_COURSE}" --start "${place}"
           --course-start "place:${place}" --course-markers "${markers}")
     [[ "${SCENARIO_LANE_CONTROLLER}" == "any" ]] || args+=(--lane-controller "${SCENARIO_LANE_CONTROLLER}")
-    # The speed profile: rover = the real rover's speeds; sim and any = the start
-    # script's default, the simulator's profile.
+    # The speed profile: rover = the real rover's speeds; race = the race profile at
+    # its top speed, 10 m/s (a lower step needs a session started by hand:
+    # start_sim_session.sh --race-speed V); sim and any = the start script's
+    # default, the simulator's profile.
     case "${SCENARIO_SPEED_PROFILE:-any}" in
         rover)   args+=(--rover-speed) ;;
+        race)    args+=(--race-speed 10) ;;
         sim|any) ;;
         *)
             log "cannot start a session for ${SCENARIO_NAME}: unknown speed profile ${SCENARIO_SPEED_PROFILE}"

@@ -242,12 +242,14 @@ def marker_models(course: Course) -> List[str]:
 
 
 def generate(course_path: str, out_dir: str, base_world: Optional[str] = None,
-             preview: Optional[bool] = None) -> Dict[str, str]:
+             preview: Optional[bool] = None, race_line: Optional[str] = None) -> Dict[str, str]:
     """Write the generated files to out_dir; returns {kind: path}.
 
     kinds: rtabmap_params, localizer_params; with roads (format 2) lane_map
     and route_graph;
-    with base_world, world: for a course with a hall (sim.hall) the base
+    race_line (SIMULATOR ONLY, default None): the offline race line CSV; the route graph's nodes
+    then lie on it (route_graph); the lane map stays the true lane centre.
+    With base_world, world: for a course with a hall (sim.hall) the base
     world's shell plus the generated hall and the markers (with floor_texture
     and the other meshes and textures beside it), else the base world plus
     the markers. preview (default: when a world is made): preview.
@@ -276,7 +278,8 @@ def generate(course_path: str, out_dir: str, base_world: Optional[str] = None,
         from . import route_graph
         out['route_graph'] = os.path.join(out_dir, 'route_graph.geojson')
         with open(out['route_graph'], 'w', encoding='utf-8') as f:
-            f.write(route_graph.dumps(route_graph.route_graph(lanes)))
+            f.write(route_graph.dumps(route_graph.route_graph(
+                lanes, race_line=route_graph.read_race_line(race_line) if race_line else None)))
     floor = None
     if base_world:
         with open(base_world, 'r', encoding='utf-8') as f:

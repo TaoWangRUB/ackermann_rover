@@ -103,6 +103,9 @@ STACK_PARAMETERS = (
     'controller_server/FollowLane.max_decel_mps2',
     'controller_server/FollowLane.max_lateral_accel_mps2',
     'controller_server/FollowLane.latency_s',
+    'controller_server/FollowLane.lookahead_time_s',
+    'controller_server/FollowLane.lookahead_max_m',
+    'controller_server/FollowLane.run_out_watch',
     'controller_server/FollowLane.speed_latency_s',
     'controller_server/FollowLane.obstacle_stop_margin_m',
     'controller_server/FollowLane.collision_check_length_m',
@@ -174,10 +177,16 @@ def session_misfits(sc: Scenario, session: Dict[str, str], environ: Dict[str, st
     lb = session.get('LANE_BORROW', '')
     if sc.session.lane_borrow != 'any' and lb != sc.session.lane_borrow:
         out.append(f'lane borrow: the scenario needs {sc.session.lane_borrow}, the session runs {lb or "?"}')
-    # Race wheels (start_sim_session.sh --race-wheels) are the race tracks' simulator setting;
-    # no scenario uses them yet, so such a session fits none.
-    if session.get('RACE_WHEELS', 'false') == 'true':
-        out.append('race wheels: the session runs race wheels (PX4 range for 12.5 m/s), no scenario uses them')
+    # Race wheels (start_sim_session.sh --race-wheels, implied by --race-speed) belong to the race
+    # profile: a session runs them if and only if the scenario's profile is race. A scenario with
+    # profile any fits no race-wheels session.
+    race_wheels = session.get('RACE_WHEELS', 'false') == 'true'
+    if race_wheels and sc.session.speed_profile != 'race':
+        out.append('race wheels: the session runs race wheels (PX4 range for 12.5 m/s), '
+                   f'only a race scenario uses them (this one: speed profile {sc.session.speed_profile})')
+    elif not race_wheels and sc.session.speed_profile == 'race':
+        out.append('race wheels: the scenario needs race wheels (start_sim_session.sh --race-speed), '
+                   'the session runs without')
     # A session.env without ONCOMING_TRAFFIC was written before the option: oncoming traffic possible.
     ot = session.get('ONCOMING_TRAFFIC', 'true')
     if sc.session.oncoming_traffic != 'any' and ot != sc.session.oncoming_traffic:

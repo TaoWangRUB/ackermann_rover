@@ -27,6 +27,20 @@ are, and the race profile SHALL be refused outside a simulator session.
 - **THEN** the goal SHALL succeed, the lane deviation SHALL stay within the course's limit and
   the top speed on the main straight SHALL reach at least 0.98 of the profile maximum
 
-#### Scenario: Hall profile unchanged
-- **WHEN** a hall scenario runs at the 2 m/s simulator profile after this change
-- **THEN** its result SHALL be as before (lane_keep_lap and stop_for_box PASS)
+#### Scenario: Race line and sampling stay in the simulator
+- **WHEN** a session runs without `--race-speed`, or on a course without a race line
+- **THEN** the route graph, FollowLane parameters and plans SHALL be those of the hall and the
+  rover (race sampling off, `race_combined_accel` false)
+
+#### Scenario: Race sampling keeps within the room and the limits
+- **WHEN** the race profile drives a course with a race line
+- **THEN** every plan SHALL keep base_link within 0.147 m of the lane centre where a candidate
+  can; where none is within the limits and free the plan of least violation SHALL be taken, a
+  candidate that collides or exceeds the curvature limit SHALL never be, and a rover inside the
+  lane limit (0.197 m) SHALL take none that passes it while one that stays inside exists
+
+#### Scenario: Existing scenarios unchanged
+- **WHEN** a session is started without a race switch after this change
+- **THEN** every race parameter SHALL be at its off value, and the existing scenarios SHALL
+  give the results they gave before (lane_keep_lap, stop_for_box and pass_box_on_straight PASS
+  with the same stack line)

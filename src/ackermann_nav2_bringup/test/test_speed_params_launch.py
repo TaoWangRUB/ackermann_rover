@@ -20,6 +20,7 @@ from launch_ros.descriptions import ComposableNode
 from launch_ros.utilities import evaluate_parameters
 
 PKG_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RACE_SPEED_FILE = os.path.join(PKG_DIR, 'config', 'nav2_params_sim_race.yaml')
 SIM_SPEED_FILE = os.path.join(PKG_DIR, 'config', 'nav2_params_sim_speed.yaml')
 
 
@@ -228,3 +229,26 @@ def test_composed_nodes_get_it_too():
 def test_a_missing_speed_params_file_is_an_error():
     with pytest.raises(RuntimeError, match='speed_params'):
         nodes(dict(ROVER, speed_params='/nonexistent/speed.yaml'))
+
+
+# The simulator's race profile (openspec change add-race-track).
+def test_race_profile_in_a_simulator_session(monkeypatch):
+    monkeypatch.setenv('SIM_SESSION', 'sim_session_78')
+    found = nodes(dict(ON_LANES, use_sim_time='true', speed_params=RACE_SPEED_FILE))
+    controller, smoother = found['controller_server'][1], found['velocity_smoother'][1]
+    assert controller['FollowLane.max_speed_mps'] == 10.0
+    assert controller['FollowLane.max_decel_mps2'] == 3.0
+    assert controller['FollowLane.max_lateral_accel_mps2'] == 3.0
+    assert controller['FollowLane.collision_check_length_m'] == 2.2
+    assert controller['FollowLane.run_out_watch'] is False
+    assert controller['FollowLane.lane_borrow'] is False
+    assert smoother['max_velocity'] == [10.0, 0.0, 2.2]
+
+
+@pytest.mark.parametrize('session, sim_time', [(None, 'true'), ('sim_session_78', 'false'), (None, 'false')])
+def test_race_profile_is_refused_outside_a_simulator_session(monkeypatch, session, sim_time):
+    monkeypatch.delenv('SIM_SESSION', raising=False)
+    if session:
+        monkeypatch.setenv('SIM_SESSION', session)
+    with pytest.raises(RuntimeError, match='only in a simulator session'):
+        nodes(dict(ON_LANES, use_sim_time=sim_time, speed_params=RACE_SPEED_FILE))

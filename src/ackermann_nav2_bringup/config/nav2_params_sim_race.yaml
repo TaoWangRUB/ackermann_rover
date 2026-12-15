@@ -1,0 +1,111 @@
+# The simulator's RACE speed profile: lane goals up to 10 m/s on the race tracks (openspec change
+# add-race-track, design artifacts/ai/race-track/design.md section 4).
+#
+# SIMULATOR ONLY. Never on the real rover: its ESC, steering, tyres and perception were never
+# measured near these speeds (design section 5). Only scripts/start_sim_session.sh --race-speed V
+# loads it: it writes a copy with max_speed_mps (and the smoother's forward limit) set to V into
+# the session's folder and passes that copy as robot_bringup nav2_speed_params; nav2_bringup.launch.py
+# refuses a file of this name outside a simulator session (no SIM_SESSION in the environment, or
+# use_sim_time false). The same session runs PX4 with the race wheel range
+# (start_px4_sitl.sh --race-wheels: 12.5 m/s at full throttle, RO_SPEED_LIM 10.5), the lane-fit
+# rate at 15 Hz (robot_bringup lane_fit_rate_hz) and px4_bringup's yaw-rate clamp at 2.2 rad/s
+# (config/sim_race_speed_rate.yaml). Without --race-speed nothing here is loaded and every hall and
+# rover value stays as it was: the 2 m/s profile is nav2_params_sim_speed.yaml, untouched.
+#
+# A full profile, not an overlay: it replaces nav2_params_sim_speed.yaml. Values not named as race
+# values below are that file's, unchanged (see the reasons there).
+#
+# STOPPING FOR AN OBSTACLE IS NOT POSSIBLE AT RACE SPEED. The trajectory check stays 2.2 m long,
+# the 2 m/s profile's length: its formula ((v^2 - v_min^2) / (2 decel) + approach + v (speed latency
+# + control period + costmap update) + margin) holds only up to about 2.1 m/s; at 10 m/s it would
+# need 21.3 m, and the costmap marks obstacles only up to 2.5 m. Above 2.1 m/s the check is a last-
+# resort brake, not a guarantee. No obstacle scenario runs at this profile; the run-out watch and
+# lane borrowing are off.
+controller_server:
+  ros__parameters:
+    FollowLane:
+      # Race values (user, 2026-12-13): up to 10 m/s (start_sim_session.sh --race-speed V writes V
+      # here for the steps 3, 5, 7, 10), 3.0 m/s^2 along and 3.0 m/s^2 sideways (0.31 g; the hall
+      # profile's 1.0 sideways). Corner speeds on race_original sqrt(3 r): hairpin r 1.0 1.73 m/s,
+      # chicane r 1.5 2.12 m/s, T1 r 3 3.0 m/s, sweeper r 25 8.66 m/s.
+      max_speed_mps: 10.0
+      # Race sampling round the offline race line (start_sim_session.sh --race-speed on a course with
+      # one switches it on and names the files): the rover's base_link stays within 0.147 m of the lane
+      # centre (the geometric limit is 0.197 m: 0.325 - 0.015 - 0.087 - 0.026; 0.05 m left for the
+      # tracking error, measured up to 0.059 m).
+      race_sampling: false
+      race_half_room_m: 0.147
+      race_lane_limit_m: 0.197
+      # true: the race speed profiles share 3.0 m/s^2 between sideways and along (friction circle,
+      # TUM arXiv 2403.18643 eq. 9a-c). Off: not shown to help. The 7 m/s laps of 2026-12-14, one
+      # run each: on = aborted in the esses, off = lap finished (0.202 m from the lane centre).
+      # The 5 m/s lap passes with it off.
+      race_combined_accel: false
+      min_speed_mps: 0.30
+      max_accel_mps2: 3.0
+      max_decel_mps2: 3.0
+      max_obstacle_decel_mps2: 3.0
+      max_lateral_accel_mps2: 3.0
+      # Race value: look 0.40 s ahead, at most 3.0 m. The 2 m/s profile's 0.6 m cap is 0.06 s at
+      # 10 m/s, under the steering's dead time plus one control period: the model leaves the track
+      # with it above 5 m/s. From the closed-loop model on race_original's lap (test_sim_speed
+      # DISABLED_RaceLookaheadSweep, 2026-12-14, log/scenario_checks/race_p2/model_sweep_table.txt),
+      # deviation max / 95 % in cm over 3 to 10 m/s: 0.40 s gives 9.8 / 4.6 with the drive as
+      # measured at 2 m/s, 10.6 / 4.3 with slower steering and 13.2 / 5.3 with a slower speed
+      # response. 0.20 and 0.30 s track closer with the drive as measured (1.8 / 4.2 cm) but weave
+      # off the track with the slower steering, and the steering was never measured at race speed.
+      lookahead_time_s: 0.40
+      lookahead_max_m: 3.0
+      latency_s: 0.05
+      speed_latency_s: 0.10
+      speed_hold_periods: 1.0
+      lateral_length_speed_mps: 0.30
+      stop_approach_m: 0.5
+      obstacle_stop_margin_m: 0.15
+      stop_run_on_s: 0.21
+      # Kept at the 2 m/s profile's 2.2 m: see the header (no stop for obstacles at race speed).
+      collision_check_length_m: 2.2
+      # Race value: off. The watch sees 2.5 m; at race speed a crossing object cannot be stopped for.
+      run_out_watch: false
+
+velocity_smoother:
+  ros__parameters:
+    # Race value: forward up to the profile's maximum (start_sim_session.sh writes V here too);
+    # angular 2.2 rad/s, px4_bringup's clamp in a race session (hairpin r 1.0 at 1.73 m/s = 1.73
+    # rad/s; PX4's RO_YAW_RATE_LIM 130 deg/s = 2.27 rad/s stays).
+    max_velocity: [10.0, 0.0, 2.2]
+    # 2 x the profile's 3.0 m/s^2, the 2 m/s profile's rule (the smoother never reshapes the
+    # profile). A 6 m/s^2 ramp from 10 to 5 m/s kept the heading in the PX4 re-step; a step did not
+    # (restep_summary.txt).
+    max_accel: [6.0, 0.0, 3.2]
+    max_decel: [-6.0, 0.0, -3.2]
+
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      # As nav2_params_sim_speed.yaml (low objects from the depth camera's cloud): the race profile
+      # keeps the simulator's perception as it is.
+      plugins: ["obstacle_layer", "low_obstacle_layer", "inflation_layer"]
+      low_obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: True
+        max_obstacle_height: 0.30
+        observation_sources: low_mark low_clear
+        low_mark:
+          topic: /camera/cloud
+          data_type: "PointCloud2"
+          marking: True
+          clearing: False
+          min_obstacle_height: 0.04
+          max_obstacle_height: 0.30
+          obstacle_max_range: 2.5
+          obstacle_min_range: 0.0
+        low_clear:
+          topic: /camera/cloud
+          data_type: "PointCloud2"
+          marking: False
+          clearing: True
+          min_obstacle_height: -0.20
+          max_obstacle_height: 0.30
+          raytrace_max_range: 3.0
+          raytrace_min_range: 0.0

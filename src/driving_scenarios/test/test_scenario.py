@@ -89,8 +89,9 @@ def test_package_scenario_loads(path):
     assert sc.session.lane_controller == 'frenet'
     # The six older ones are the regression set at the rover's 0.30 m/s, where their limits are
     # set; the lane-borrow scenarios and every new one drive at the simulator's speed (2.0 m/s,
-    # the general case).
-    assert sc.session.speed_profile == ('rover' if sc.name in ROVER_SPEED_SCENARIOS else 'sim')
+    # the general case). The race track's drive at the race profile.
+    assert sc.session.speed_profile == ('rover' if sc.name in ROVER_SPEED_SCENARIOS else
+                                        'race' if sc.name in RACE_SCENARIOS else 'sim')
     # These need the rover to come round the east half circle at speed: they start on it, where
     # the outer lane is the only route to their goals (test_routes.py).
     assert sc.init.position.place == ('check_one_b' if sc.name in ON_THE_HALF_CIRCLE else 'start')
@@ -112,7 +113,7 @@ def test_every_limit_says_where_it_comes_from(path):
     """Each line that sets a limit carries a comment, or the comment block just above it does."""
     limit_keys = ('along_m:', 'across_m:', 'yaw_deg:', 'max_m:', 'p95_m:', 'backward_m:', 'moved_m:',
                   'tilt_deg:', 'min_clearance_m:', 'error_code:', 'reason_contains:', 'duration_s:',
-                  'decel_mps2:', 'latency_s:', 'stop:', 'left_max_m:', 'right_max_m:', 'from_s:', 'to_s:')
+                  'decel_mps2:', 'latency_s:', 'stop:', 'left_max_m:', 'right_max_m:', 'from_s:', 'to_s:', 'min_share:')
     lines = open(path).read().splitlines()
     for i, line in enumerate(lines):
         s = line.strip()

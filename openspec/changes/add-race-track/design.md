@@ -5,7 +5,36 @@ Full design with numbers and sources: `artifacts/ai/race-track/design.md` (2026-
 ## Decisions
 
 - D1 Straights and arcs, no new piece type: Monza fits within 7.2 cm max (1.4 m full scale).
-- D2 One lane, no centre line; lane centre = road centre (race line out of scope).
+- D2 One lane, no centre line; lane centre = road centre. The race line is in scope, simulator
+  only: an offline minimum-curvature line inside +-0.10 m of the lane centre
+  (`tools/raceline_map.py`, `<course>_race_line.csv`), the route graph's nodes
+  on it (`course_race_line`), the lane map unchanged; place `finish` is the lap's one goal.
+- D2b Race sampling (`FollowLane.race_sampling`, off by default; `FrenetPlanner::planRace`):
+  128 sideways candidates round the race line, each with its own speed profile, within
+  +-0.147 m of the lane centre; cost = time + distance from the line + switch + jerk (weights
+  1.0 / 0.3 / 0.1 / 0.01: first values, not tuned).
+  The sample numbers are measured, not taken over (log/scenario_checks/race_sampling/final.md,
+  results_B1.md, results_B2.md): one sideways horizon of 0.75 s (the time a quintic across the
+  whole room needs at 3 m/s^2; calculated laps get no faster with a longer one; the 4 s of a
+  full-size car, arXiv 2602.08571, would be 57 track widths here), 8 lengths over 0.3 .. 0.75 s
+  (5 lengths miss the 1 % limit against a dense grid), 15 end offsets 0.021 m apart plus the
+  line (0.021 m: the rover's p95 tracking error at 5 m/s). The long view for braking is the
+  speed profile's own length, not this horizon.
+  The curvature comes from the race line's CSV, not from the route spline: the spline's false
+  curvature costs 3.6 s a lap at 5 m/s and 7.7 s at 10 m/s by calculation
+  (artifacts/ai/race-track/evidence/curvature/result.txt).
+  If no candidate is within the limits and free, the one of least violation that is free of
+  collisions is taken (TUM arXiv 2403.18643 II-E): room before reach, so one that stays in the
+  room wins. A rover inside the lane limit (0.197 m, `race_lane_limit_m`) takes none that passes
+  it while one that stays inside exists: if those are all blocked the plain plan stops for what
+  blocks them. If none can stay inside (close to the edge and heading out) the least excursion
+  is taken, as for a rover already beyond it; the plain plan is not bound to the limit and
+  comes back more slowly. The plain plan only if none is left, or in the last metre before the
+  goal.
+  `race_combined_accel` (3.0 m/s^2 shared between sideways and along, TUM arXiv 2403.18643
+  eq. 9) exists and is off: at 7 m/s, one run each, the lap with it aborted and the lap without
+  it finished (tasks 5.3). Measured at 5 m/s (R5b): plan mean 2.2 ms, max 11.0 ms (planRace
+  alone mean 1.0 ms, max 2.3 ms).
 - D3 `sim.track` with 2 m floor tiles near the lanes and barriers 0.30 m high, 0.5 m beyond
   the edge lines: one hall texture would be 15.7k x 27.2k px.
 - D4 Race profile separate file; 3.0 m/s^2 lateral; collision check 2.2 m kept and stated as
@@ -20,4 +49,44 @@ Full design with numbers and sources: `artifacts/ai/race-track/design.md` (2026-
   parameters across restarts. A race-wheels session fits no other scenario.
 - D6 Lane fits at 15 Hz; markers at braking zones; along drift checked with --sim-odom-drift.
 - D7 Simulator-only, refused outside a simulator session.
+- D8 Race off = nothing changes (user, 2026-12-14 and 2026-12-15): race-related changes must not
+  affect the existing scenarios or normal driving. Every race value sits behind `--race-speed`.
+  What holds it: the existing numeric tests of the planner and controller (unchanged, they pin
+  the hall's plans), test_plugin (every FollowLane default equals follow_lane.yaml, race off
+  there), the RaceOff tests (a race line given with sampling off changes nothing over a drive),
+  the tests that no race key is in a non-race Nav2 file and that a race session refuses every
+  other scenario, and a hall session with existing scenarios before a race commit (tasks 4.2,
+  4.5). Not covered by a test: a race value under an ordinary key in a hall file; that is what
+  the review of the diff is for.
 
+## Open problems (review of 2026-12-15)
+
+Measured in the laps of 2026-12-14 or read from the code; tasks section 6.
+
+- P0 The offline line is not bounded by the physical limits (user, 2026-12-15). It was held to
+  +-0.10 m of the lane centre where the body stays inside the painted lines up to +-0.197 m,
+  and it lies at that bound on 35 % of the lap. By calculation the full width gives a lap 0.7 %
+  (5 m/s), 1.1 % (7 m/s) and 1.2 % (10 m/s) shorter, +-0.147 m about half of that
+  (log/scenario_checks/race_width/). The method is minimum curvature, not minimum time: in the
+  hairpin its tightest metre has a mean radius of 1.03 m where the widest arc in +-0.10 m has
+  1.10 m. The 3.0 m/s^2 limits are the profile's, not the simulated rover's measured grip. How
+  much width the line may use is then set by the measured tracking error at that speed, not by
+  a round number.
+- P1 The online cost puts time first inside a wider room (0.147 m) than the offline line was
+  given (0.10 m), so the planner leaves the line to gain time: by up to 0.158 m in the 7 m/s lap
+  R7c (dev_split_R7c.txt). The references' costs pull to the race line and its speed and have no
+  time term (TUM arXiv 2403.18643 section II-F; arXiv 2602.08571, six terms). Their sampling was
+  taken over here, their cost was not.
+- P2 When the rover is too fast for a path, the speed profile starts at its ceiling, not at the
+  rover's speed (speed_profile.cpp, `v_[0]`), so the speed command drops at once. In R7b the
+  rover braked at up to 5.9 m/s^2 in a bend against the 3.0 limit (the velocity smoother
+  allows 6).
+- P3 The tracking error grows with speed: at most 0.05 m at 5 m/s, 0.08 to 0.20 m at 7 m/s; the
+  race line leaves 0.097 m to the lane limit. The line crosses its full width within 2.8 m at
+  four places and pure pursuit looks 2.8 m ahead at 7 m/s (that this is the cause is a
+  hypothesis). Not measured: the simulated rover's grip, its sideways tracking at speed.
+- P4 The route spline's false curvature is bypassed in planRace only; steering and the plain
+  plan still use it on a race line path. planRace also checks the curvature limit on the CSV's
+  curvature while the driven points come from the spline.
+- P5 7 m/s: 0 of 3 laps passed (R7, R7b, R7c); cause open. Every lap is a single run, and most
+  ran below a real-time factor of 0.40.

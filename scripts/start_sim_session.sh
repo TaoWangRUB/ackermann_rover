@@ -10,6 +10,7 @@
 #   ./scripts/start_sim_session.sh --lane-markings false # course position from markers only
 #   ./scripts/start_sim_session.sh --gui                 # with the Gazebo window
 #   ./scripts/start_sim_session.sh --rover-speed         # the real rover's speeds
+#   ./scripts/start_sim_session.sh --course race_original --race-speed 5   # race profile, 5 m/s
 #   ./scripts/start_sim_session.sh --drive-mode manual   # RoverManual, the rover's open-loop mode
 #   ./scripts/start_sim_session.sh --lane-borrow         # pass a blocked lane through the oncoming one
 #   ./scripts/start_sim_session.sh --lane-borrow --no-oncoming-traffic   # the course has no oncoming traffic
@@ -98,6 +99,29 @@
 #                       model's wheel joint limit raised to match. The lane
 #                       speed profile stays the one chosen. Not with
 #                       --rover-speed.
+#   --race-speed V      SIMULATOR ONLY (openspec change add-race-track): the race
+#                       speed profile, lane goals up to V m/s (0 < V <= 10;
+#                       ackermann_nav2_bringup config/nav2_params_sim_race.yaml
+#                       with its max_speed_mps set to V, 3.0 m/s^2 along and
+#                       sideways), with --race-wheels, the lane fits at 15 Hz
+#                       (robot_bringup lane_fit_rate_hz) and Rover Speed Rate's
+#                       yaw-rate clamp at 2.2 rad/s (px4_bringup
+#                       speed_rate_params:=config/sim_race_speed_rate.yaml).
+#                       SPEED_PROFILE=race and MAX_SPEED_MPS=V in session.env.
+#                       No stop for obstacles at this speed (see the profile's
+#                       header). Not with --rover-speed; speed_rate only.
+#                       A course with an offline race line (<course>_race_line.csv beside its
+#                       yaml, tools/raceline_map.py) is then driven along that line: the route
+#                       graph's nodes lie on it (robot_bringup course_race_line:=true) and
+#                       the frenet controller samples sideways round it (FollowLane.race_sampling,
+#                       race_half_room_m 0.147 in nav2_params_sim_race.yaml). RACE_LINE=true|false
+#                       in session.env.
+#   --race-combined-accel true|false
+#                       with --race-speed: FollowLane.race_combined_accel of the session's copy
+#                       of nav2_params_sim_race.yaml (the friction circle in the race speed
+#                       profiles; the file has false). For A/B runs. Needs a race line.
+#   --race-samples FILE with a race line: FILE (a path in the container) gets the candidates of
+#                       every 5th plan (FollowLane.race_samples_file).
 #   --spawn X,Y,YAW_DEG with --course none: where the rover is put in the
 #                       warehouse (world frame; default 0,0,0). The warehouse
 #                       is 30 x 50 m inside; 5,-23.5,90 faces 47 m of floor.
@@ -133,7 +157,7 @@
 # The ROS waits of a stage run as one call of scripts/lib/session_wait.py in
 # the container: one ROS node for all of them, not a ros2 command line call
 # per check. Once ready, the start writes the options it was started with
-# (SPEED_PROFILE=sim or rover, LANE_BORROW, ONCOMING_TRAFFIC and BAY_PARKING=true or false and DRIVE_MODE=speed_rate
+# (SPEED_PROFILE=sim, rover or race, MAX_SPEED_MPS, LANE_BORROW, ONCOMING_TRAFFIC and BAY_PARKING=true or false and DRIVE_MODE=speed_rate
 # or manual among them) to
 # ${XDG_RUNTIME_DIR:-/tmp}/sim_session_<domain>/session.env on the host and
 # /tmp/sim_session_<domain>/session.env in the container (run_scenario.sh and
@@ -169,7 +193,9 @@
 # mode only, px4_bringup drive_calibration:=config/sim_drive_calibration.yaml
 # (RoverManual's own full-throttle speed). --rover-speed leaves them out: the
 # real rover's values (lanes at 0.30 m/s, 1.155 m/s at full throttle), as
-# before. Free-space goals (MPPI) keep 0.5 m/s either way.
+# before. Free-space goals (MPPI) keep 0.5 m/s either way. --race-speed V replaces
+# the 2 m/s profile by the race profile (see the option); without it no race
+# value is set anywhere.
 #
 # Isolation: every process runs with ROS_DOMAIN_ID=<domain>,
 # ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST and no ROS_STATIC_PEERS (the laptop
@@ -197,8 +223,8 @@ SURVEY_ERROR=""
 ODOM_DRIFT=""
 LANE_CONTROLLER="frenet"
 # Speed profile (see Speed in the header): "sim" = the simulator's (default), "rover" = the
-# real rover's (--rover-speed). Written to session.env so that a scenario can say which speed
-# its limits are for.
+# real rover's (--rover-speed), "race" = the simulator's race profile (--race-speed V). Written
+# to session.env so that a scenario can say which speed its limits are for.
 SPEED_PROFILE="sim"
 # Lane borrowing of the frenet lane controller (--lane-borrow): "false" (default) or "true".
 # Written to session.env so that a scenario can say whether it needs it.
@@ -219,6 +245,14 @@ START_POSE_ERROR=""
 LANE_FRAME_DUMP=""
 GUI="false"
 RACE_WHEELS="false"
+# --race-speed V: the race profile's top speed (m/s); empty = no race profile.
+RACE_SPEED=""
+# --race-samples FILE (container path): the race sampling planner's candidates (race profile with a
+# race line only). RACE_LINE: "true" when the session drives the course's offline race line.
+RACE_SAMPLES=""
+RACE_COMBINED_ACCEL=""   # --race-combined-accel true|false; empty = as in the race file
+RACE_LINE="false"
+RACE_LINE_FILE=""
 SPAWN=""
 DOMAIN="78"
 STAGE_TIMEOUT="300"
@@ -252,6 +286,10 @@ while [[ $# -gt 0 ]]; do
         --gui)       GUI="true"; shift ;;
         --rover-speed) SPEED_PROFILE="rover"; shift ;;
         --race-wheels) RACE_WHEELS="true"; shift ;;
+        --race-speed)   need_value "$@"; RACE_SPEED="$2"; shift 2 ;;
+        --race-speed=*) RACE_SPEED="${1#--race-speed=}"; shift ;;
+        --race-samples) need_value "$@"; RACE_SAMPLES="$2"; shift 2 ;;
+        --race-combined-accel) need_value "$@"; RACE_COMBINED_ACCEL="$2"; shift 2 ;;
         --spawn)     need_value "$@"; SPAWN="$2"; shift 2 ;;
         --spawn=*)   SPAWN="${1#--spawn=}"; shift ;;
         --lane-borrow) LANE_BORROW="true"; shift ;;
@@ -303,6 +341,24 @@ if [[ "${BAY_PARKING}" == "true" ]]; then
 fi
 [[ -z "${START_POSE_ERROR}" || "${START_POSE_ERROR}" =~ ^${NUM},${NUM},${NUM}$ ]] \
     || { echo "ERROR: --start-pose-error must be ALONG,ACROSS,YAW_DEG, e.g. 0.10,0.08,8" >&2; exit 2; }
+if [[ -n "${RACE_SPEED}" ]]; then
+    [[ "${RACE_SPEED}" =~ ^[0-9]*\.?[0-9]+$ ]] && awk -v v="${RACE_SPEED}" 'BEGIN{exit !(v > 0 && v <= 10)}' \
+        || { echo "ERROR: --race-speed must be a speed in m/s above 0 and at most 10, e.g. 5" >&2; exit 2; }
+    [[ "${SPEED_PROFILE}" != "rover" ]] \
+        || { echo "ERROR: --race-speed is the simulator's race profile; not with --rover-speed" >&2; exit 2; }
+    SPEED_PROFILE="race"
+    RACE_WHEELS="true"
+fi
+[[ -z "${RACE_SPEED}" || "${LANE_BORROW}" != "true" ]] \
+    || { echo "ERROR: --race-speed drives the race line; not with --lane-borrow" >&2; exit 2; }
+[[ -z "${RACE_COMBINED_ACCEL}" || "${RACE_COMBINED_ACCEL}" == "true" || "${RACE_COMBINED_ACCEL}" == "false" ]] \
+    || { echo "ERROR: --race-combined-accel is true or false" >&2; exit 2; }
+[[ -z "${RACE_COMBINED_ACCEL}" || -n "${RACE_SPEED}" ]] \
+    || { echo "ERROR: --race-combined-accel needs --race-speed" >&2; exit 2; }
+[[ -z "${RACE_SAMPLES}" || "${COURSE}" != "none" ]] \
+    || { echo "ERROR: --race-samples needs a course with a race line; not --course none" >&2; exit 2; }
+[[ -z "${RACE_COMBINED_ACCEL}" || "${COURSE}" != "none" ]] \
+    || { echo "ERROR: --race-combined-accel needs a course with a race line; not --course none" >&2; exit 2; }
 [[ "${RACE_WHEELS}" != "true" || "${SPEED_PROFILE}" != "rover" ]] \
     || { echo "ERROR: --race-wheels is a simulator speed setting; not with --rover-speed" >&2; exit 2; }
 # RoverManual scales throttle by sim_drive_calibration.yaml (3.85 m/s at full
@@ -547,6 +603,25 @@ if [[ "${COURSE}" != "none" && -n "${COURSE}" ]]; then
         COURSE_LABEL+=" (start: the course's own)"
     fi
     COURSE_LABEL+=", lane markings ${LANE_MARKINGS}"
+    # Race profile on a course that has an offline race line (<course>_race_line.csv beside its
+    # yaml): the route runs along the line and the controller samples round it. SIMULATOR ONLY.
+    if [[ -n "${RACE_SPEED}" ]]; then
+        if [[ "${COURSE}" == */* || -f "${COURSE}" ]]; then
+            host_race="${host_path%.yaml}_race_line.csv"
+        else
+            host_race="${PROJECT_DIR}/src/course_map/config/courses/${COURSE%.yaml}_race_line.csv"
+        fi
+        if [[ -f "${host_race}" ]]; then
+            RACE_LINE="true"
+            RACE_LINE_FILE="/workspace/${host_race#"${PROJECT_DIR}/"}"
+            COURSE_ARGS+=" course_race_line:=true"
+            COURSE_LABEL+=", race line ${RACE_LINE_FILE##*/}"
+        fi
+    fi
+    [[ -z "${RACE_SAMPLES}" || "${RACE_LINE}" == "true" ]] \
+        || { echo "ERROR: --race-samples needs --race-speed on a course with a race line (${COURSE} has none beside it)" >&2; exit 2; }
+    [[ -z "${RACE_COMBINED_ACCEL}" || "${RACE_LINE}" == "true" ]] \
+        || { echo "ERROR: --race-combined-accel needs --race-speed on a course with a race line (${COURSE} has none beside it)" >&2; exit 2; }
     if [[ -n "${SURVEY_ERROR}" ]]; then
         COURSE_ARGS+=" course_marker_survey_error:=${SURVEY_ERROR}"
         COURSE_LABEL+=", TEST SETTING marker survey error ${SURVEY_ERROR}"
@@ -586,7 +661,22 @@ PX4_SITL_SPEED_ARGS=()
 # Wheel joint limit of the model in rad/s (robot_bringup wheel_velocity_limit;
 # the model's default is 100 rad/s = 3.85 m/s).
 WHEEL_VELOCITY_LIMIT=""
-if [[ "${SPEED_PROFILE}" == "sim" ]]; then
+# Race profile only (--race-speed): the installed race file, the copy with the step's top speed
+# that the session loads (written below, into the session's folder in the container), the lane
+# fit rate and Rover Speed Rate's parameter file. Empty otherwise: nothing of it is passed.
+RACE_SOURCE_FILE="/workspace/install/ackermann_nav2_bringup/share/ackermann_nav2_bringup/config/nav2_params_sim_race.yaml"
+RACE_SPEED_RATE_FILE=""
+LANE_FIT_RATE_HZ=""
+MAX_SPEED_MPS=""
+if [[ "${SPEED_PROFILE}" == "race" ]]; then
+    NAV2_SPEED_FILE="${CT_DIR}/nav2_params_sim_race.yaml"
+    PX4_SITL_SPEED_ARGS=(--race-wheels)
+    WHEEL_VELOCITY_LIMIT="400"
+    RACE_SPEED_RATE_FILE="/workspace/install/px4_bringup/share/px4_bringup/config/sim_race_speed_rate.yaml"
+    LANE_FIT_RATE_HZ="15"
+    MAX_SPEED_MPS="${RACE_SPEED}"
+    SPEED_LABEL="RACE profile (--race-speed, SIMULATOR ONLY): lanes up to ${RACE_SPEED} m/s, 3.0 m/s^2 along and sideways, no stop for obstacles above ~2.1 m/s; race wheels 12.5 m/s at full throttle, PX4 speed limit 10.5 m/s; lane fits 15 Hz; yaw-rate clamp 2.2 rad/s"
+elif [[ "${SPEED_PROFILE}" == "sim" ]]; then
     PX4_SITL_SPEED_ARGS=(--fast-wheels)
     SPEED_LABEL="simulator profile: lanes up to 2.0 m/s (0.30 m/s at least), 3.85 m/s at full throttle"
     if [[ "${RACE_WHEELS}" == "true" ]]; then
@@ -683,6 +773,10 @@ fi
 # The speed profile's files come from the install space: a build that
 # predates them fails here instead of in a launch pane. The drive calibration
 # is RoverManual's (manual mode only).
+if [[ "${SPEED_PROFILE}" == "race" ]]; then
+    in_ct "test -f '${RACE_SOURCE_FILE}' && test -f '${RACE_SPEED_RATE_FILE}' && grep -q \"'lane_fit_rate_hz'\" /workspace/install/robot_bringup/share/robot_bringup/launch/robot_bringup.launch.py && grep -q \"'speed_rate_params'\" /workspace/install/px4_bringup/share/px4_bringup/launch/px4_bringup.launch.py" \
+        || { echo "ERROR: the race profile is not installed (${RACE_SOURCE_FILE}, ${RACE_SPEED_RATE_FILE}, robot_bringup lane_fit_rate_hz, px4_bringup speed_rate_params: build ackermann_nav2_bringup, px4_bringup and robot_bringup)" >&2; exit 2; }
+fi
 if [[ "${SPEED_PROFILE}" == "sim" ]]; then
     NEEDED_FILES="test -f '${NAV2_SPEED_FILE}'"
     [[ "${DRIVE_MODE}" != "manual" ]] || NEEDED_FILES+=" && test -f '${DRIVE_CALIBRATION_FILE}'"
@@ -737,6 +831,30 @@ echo ""
 # Throwaway RTAB-Map database and the parameter file that points to it.
 in_ct "rm -rf '${CT_DIR}' && mkdir -p '${CT_DIR}' && printf '%s\n' '/**:' '  ros__parameters:' '    database_path: \"${CT_DIR}/rtabmap.db\"' > '${CT_DIR}/rtabmap_db.yaml'" \
     || fail "could not prepare ${CT_DIR} in the container"
+# Race profile: the installed file with the step's top speed (FollowLane max_speed_mps and the
+# velocity smoother's forward limit); every other value as installed.
+if [[ "${SPEED_PROFILE}" == "race" ]]; then
+    in_ct "python3 - '${RACE_SOURCE_FILE}' '${NAV2_SPEED_FILE}' '${RACE_SPEED}' '${RACE_LINE_FILE}' '${RACE_SAMPLES}' '${RACE_COMBINED_ACCEL}' <<'PYEOF'
+import sys, yaml
+src, dst, v = sys.argv[1], sys.argv[2], float(sys.argv[3])
+race_line, samples, combined = sys.argv[4], sys.argv[5], sys.argv[6]
+with open(src) as f:
+    d = yaml.safe_load(f)
+d['controller_server']['ros__parameters']['FollowLane']['max_speed_mps'] = v
+d['velocity_smoother']['ros__parameters']['max_velocity'][0] = v
+if combined:   # A/B runs of the friction circle in the race speed profiles
+    d['controller_server']['ros__parameters']['FollowLane']['race_combined_accel'] = combined == 'true'
+if race_line:   # sideways sampling round the course's offline race line
+    fl = d['controller_server']['ros__parameters']['FollowLane']
+    fl['race_sampling'] = True
+    fl['race_line_file'] = race_line
+    fl['race_samples_file'] = samples
+with open(dst, 'w') as f:
+    f.write('# Written by start_sim_session.sh --race-speed %g from %s (SIMULATOR ONLY)\n' % (v, src))
+    yaml.safe_dump(d, f, sort_keys=False)
+PYEOF
+" || fail "could not write the race profile ${NAV2_SPEED_FILE} in the container"
+fi
 
 tmux new-session -d -s "${NAME}" -n info \
     "echo 'Simulator session ${NAME}: windows agent, sim, px4 (pxh> shell), px4_bringup, monitor.'; echo 'Stop: ./scripts/stop_sim_session.sh --domain ${DOMAIN}'; sleep infinity"
@@ -791,7 +909,8 @@ SIM_CMD+=" lane_controller:=${LANE_CONTROLLER} drive_mode:=${DRIVE_MODE}"
 [[ "${LANE_BORROW}" != "true" ]] || SIM_CMD+=" lane_borrow:=true"
 [[ "${ONCOMING_TRAFFIC}" != "false" ]] || SIM_CMD+=" oncoming_traffic:=false"
 [[ "${BAY_PARKING}" != "true" ]] || SIM_CMD+=" bay_parking:=true"
-[[ "${SPEED_PROFILE}" != "sim" ]] || SIM_CMD+=" nav2_speed_params:=${NAV2_SPEED_FILE}"
+[[ "${SPEED_PROFILE}" != "sim" && "${SPEED_PROFILE}" != "race" ]] || SIM_CMD+=" nav2_speed_params:=${NAV2_SPEED_FILE}"
+[[ -z "${LANE_FIT_RATE_HZ}" ]] || SIM_CMD+=" lane_fit_rate_hz:=${LANE_FIT_RATE_HZ}"
 [[ -z "${ODOM_DRIFT}" ]] || SIM_CMD+=" sim_odom_drift:=${ODOM_DRIFT}"
 [[ -z "${WHEEL_VELOCITY_LIMIT}" ]] || SIM_CMD+=" wheel_velocity_limit:=${WHEEL_VELOCITY_LIMIT}"
 if [[ -n "${SPAWN}" ]]; then
@@ -845,6 +964,7 @@ PX4B_CMD+=" reversible_drive:=true auto_activate:=true use_sim_time:=true"
 if [[ "${SPEED_PROFILE}" == "sim" && "${DRIVE_MODE}" == "manual" ]]; then
     PX4B_CMD+=" drive_calibration:=${DRIVE_CALIBRATION_FILE}"
 fi
+[[ -z "${RACE_SPEED_RATE_FILE}" ]] || PX4B_CMD+=" speed_rate_params:=${RACE_SPEED_RATE_FILE}"
 new_window px4_bringup --ct "${PX4B_CMD}"
 # The announcement is latched (transient local): session_wait.py takes the
 # QoS from its publisher.
@@ -988,6 +1108,8 @@ SESSION_ENV_TEXT="$(
         "LANE_CONTROLLER=${LANE_CONTROLLER}" \
         "SPEED_PROFILE=${SPEED_PROFILE}" \
         "RACE_WHEELS=${RACE_WHEELS}" \
+        "RACE_LINE=${RACE_LINE}" \
+        "MAX_SPEED_MPS=${MAX_SPEED_MPS}" \
         "SPAWN=${SPAWN}" \
         "LANE_BORROW=${LANE_BORROW}" \
         "ONCOMING_TRAFFIC=${ONCOMING_TRAFFIC}" \

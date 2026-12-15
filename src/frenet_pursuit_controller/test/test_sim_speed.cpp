@@ -346,6 +346,148 @@ TEST_F(SimSpeed, DrivesOnWhenTheObstacleIsRemoved)
   }
 }
 
+// The race profile (openspec change add-race-track) on the race track race_original.
+namespace
+{
+
+// race_original's centre line from road station from_s to to_s (beyond its length: the next
+// round), one piece per straight or arc (course_map config/courses/race_original.yaml).
+std::vector<hall::Piece> raceRoute(double from_s, double to_s)
+{
+  struct P {double length; double radius; double angle;};   // length 0: an arc
+  static const std::vector<P> track = {
+    {60.0, 0, 0}, {0, 3.0, 90}, {6.0, 0, 0}, {0, 12.0, -40}, {0, 12.0, 40}, {3.573259, 0, 0},
+    {0, 5.0, 90}, {40.0, 0, 0}, {0, 1.5, -45}, {0, 1.5, 90}, {0, 1.5, -45}, {56.372139, 0, 0},
+    {0, 1.0, 180}, {6.0, 0, 0}, {0, 25.0, -90}, {0, 6.0, 90}};
+  std::vector<hall::Piece> out;
+  double s = 0.0, x = 0.0, y = 0.0, yaw = 0.0;
+  for (std::size_t i = 0; s < to_s - 1e-6; ++i) {
+    const P & p = track[i % track.size()];
+    const bool arc = p.length == 0.0;
+    const double len = arc ? p.radius * std::fabs(p.angle) * M_PI / 180.0 : p.length;
+    const hall::Segment whole{arc, x, y, yaw, len, arc ? std::copysign(1.0 / p.radius, p.angle) : 0.0};
+    const double a = std::max(from_s, s) - s;
+    const double b = std::min(to_s, s + len) - s;
+    if (b > a + 1e-6) {
+      hall::Segment cut = whole;
+      hall::segmentAt(whole, a, cut.x, cut.y, cut.yaw);
+      cut.length = b - a;
+      out.push_back({"track", false, {cut}});
+    }
+    hall::segmentAt(whole, len, x, y, yaw);
+    s += len;
+  }
+  return out;
+}
+
+// The model's lap in two legs: start (s 10.8) to mid (195.0, 5 m before the hairpin) to start.
+// (race_lap_original itself is one goal, start round the track to the place finish; the model keeps
+// the two legs of its earlier form, which together cover the same lap.)
+std::vector<Scenario> raceLap()
+{
+  std::vector<Scenario> out(2);
+  out[0].name = "race_original, start to mid";
+  out[0].route = raceRoute(10.8, 195.0);
+  out[1].name = "race_original, mid to start";
+  out[1].route = raceRoute(195.0, 257.82 + 10.8);
+  return out;
+}
+
+const std::vector<double> kRaceSpeeds = {3.0, 5.0, 7.0, 10.0};   // start_sim_session.sh --race-speed
+
+}  // namespace
+
+TEST_F(SimSpeed, RaceFileGivesTheAskedLimits)
+{
+  const FrenetPursuitParams race = pluginParams(kRaceFiles, "race_limits");
+  EXPECT_DOUBLE_EQ(race.planner.speed.v_max, 10.0);
+  EXPECT_DOUBLE_EQ(race.planner.speed.v_min, 0.30);
+  EXPECT_DOUBLE_EQ(race.planner.speed.accel_max, 3.0);
+  EXPECT_DOUBLE_EQ(race.planner.speed.decel_max, 3.0);
+  EXPECT_DOUBLE_EQ(race.planner.speed.lateral_accel_max, 3.0);
+  // Kept at the 2 m/s profile's length: no stop for obstacles at race speed (the file's header).
+  EXPECT_DOUBLE_EQ(race.planner.collision_check_length_m, 2.2);
+}
+
+// Every step of the race speed keeps the rover inside the track's lines in the model
+// (the model's limits: 0.197 m, the lane's own, and 95 % 0.10 m, a bound of this test), with the drive as measured at 2 m/s and with
+// slower steering (a look-ahead of 0.30 s leaves the track with that).
+TEST_F(SimSpeed, RaceLapWithinTheLane)
+{
+  FrenetPursuitParams race = pluginParams(kRaceFiles, "race_lap");
+  for (double v : kRaceSpeeds) {
+    race.planner.speed.v_max = v;
+    for (const auto & sc : raceLap()) {
+      for (double period : {0.04, 0.1}) {
+        SimConfig c = simConfig(race, period);
+        c.vehicle.steer_lag_s = 0.10;
+        c.vehicle.steer_delay_s *= 1.6;
+        c.vehicle.speed_delay_s *= 1.6;
+        const Result r = run(sc, c);
+        EXPECT_TRUE(r.finished) << v << " m/s, slower steering";
+        EXPECT_LE(r.all.max, 0.197) << v << " m/s, slower steering";
+        EXPECT_LE(r.all.p95, 0.10) << v << " m/s, slower steering";
+      }
+    }
+    const Worst w = runSet(race, raceLap(), {0.025, 0.05, 0.1}, {1u, 2u}, false);
+    std::printf("[race] %4.1f m/s: deviation max %.1f cm, 95 %% %.1f cm; stop along %.1f cm; "
+      "lowest top speed on a straight %.2f m/s\n", v, 100 * w.dev_max, 100 * w.dev_p95,
+      100 * w.stop_along, w.top_straight);
+    SCOPED_TRACE(v);
+    EXPECT_TRUE(w.all_finished);
+    EXPECT_LE(w.dev_max, 0.197);
+    EXPECT_LE(w.dev_p95, 0.10);
+    EXPECT_LE(w.stop_along, 0.10);
+    EXPECT_EQ(w.bad_cmds, 0);
+  }
+}
+
+// Not run by default: the look-ahead map behind nav2_params_sim_race.yaml (time down, cap across;
+// worst deviation max / 95 % in cm over the model lap's two legs), for the drive as measured and slower.
+TEST_F(SimSpeed, DISABLED_RaceLookaheadSweep)
+{
+  const FrenetPursuitParams base = pluginParams(kRaceFiles, "race_sweep");
+  struct Plant {const char * label; double steer_lag; double speed_lag; double delay;};
+  for (const Plant & pl : {Plant{"as measured", 0.03, 0.16, 1.0},
+    Plant{"steering lag 0.10, dead times x1.6", 0.10, 0.16, 1.6}, Plant{"speed lag 0.30", 0.03, 0.30, 1.0}})
+  {
+    for (double v : kRaceSpeeds) {
+      const std::vector<double> caps = {0.6, 1.0, 1.5, 2.0, 3.0};
+      std::printf("[race map] %s, %.0f m/s, cap across (m)\n%8s", pl.label, v, "time");
+      for (double cap : caps) {
+        std::printf(" %12.1f", cap);
+      }
+      std::printf("\n");
+      for (double la : {0.15, 0.2, 0.3, 0.4, 0.5, 0.8}) {
+        std::printf("%8.2f", la);
+        for (double cap : caps) {
+          FrenetPursuitParams p = base;
+          p.planner.speed.v_max = v;
+          p.pursuit.lookahead_time_s = la;
+          p.pursuit.lookahead_max_m = cap;
+          double mx = 0.0, p95 = 0.0;
+          bool done = true;
+          for (const auto & sc : raceLap()) {
+            for (double period : {0.04, 0.1}) {
+              SimConfig c = simConfig(p, period);
+              c.vehicle.steer_lag_s = pl.steer_lag;
+              c.vehicle.speed_lag_s = pl.speed_lag;
+              c.vehicle.steer_delay_s *= pl.delay;
+              c.vehicle.speed_delay_s *= pl.delay;
+              const Result r = run(sc, c);
+              mx = std::max(mx, r.all.max);
+              p95 = std::max(p95, r.all.p95);
+              done = done && r.finished;
+            }
+          }
+          std::printf("  %5.1f/%4.1f%s", 100 * mx, 100 * p95, done ? " " : "!");
+        }
+        std::printf("\n");
+      }
+    }
+  }
+}
+
 // Not run by default (--gtest_also_run_disabled_tests): the robustness map behind the tracking
 // values of nav2_params_sim_speed.yaml. Look-ahead time (or cap) against the steering latency, for
 // the drive as measured and for the plant variants; worst value over the scenarios, periods and two
