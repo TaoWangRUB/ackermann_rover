@@ -156,8 +156,10 @@
   With the transport profile of 6.8: laps T1 and T2 PASS, lane max 0.120 m (three passing laps
   with this cost: C1, T1, T2). The sample numbers and the other three weights were not
   rechecked: moved to 6.7.
-- [ ] 6.3 P2: the speed plan brakes from the rover's own speed at the limit, no step in the
+- [x] 6.3 P2: the speed plan brakes from the rover's own speed at the limit, no step in the
   command.
+  Closed 2026-12-16 by the third design below (design D14): the command, not the plan, is
+  held to a ramp where it follows a plan. The commands of zero stay steps: task 6.9.
   The step at station 77 to 80 m in the 5 and 6 m/s laps was not this one (7.2, design D9).
   State on 2026-12-15, before any change (10 m/s laps C1, T1, T2, scenario samples): the
   rover's speed falls by up to 3.2 to 3.3 m/s^2 over 1.0 s and 3.6 to 3.9 m/s^2 over 0.3 s
@@ -220,7 +222,8 @@
      ceiling starts at the start speed and falls at `race_shed_decel_mps2` until it meets
      today's profile; from there it is today's. Value 6.0 m/s^2, in the race file only: the
      highest ramp measured to be followed on the circle (6.4, item 3) and the race smoother's
-     own limit. Default 0 = today's profile, for every other configuration. The ceiling
+     own limit. (Corrected 2026-12-16: on the circle the ramp of 6 was driven without a spin
+     but reached only 4.7 to 5.5 m/s^2; the highest ramp followed there is 5.) Default 0 = today's profile, for every other configuration. The ceiling
      (`maxStartSpeed`), the reach rule and the choice of the plan do not change; at a stop
      on its grid the profile is at the minimum speed, as today.
   b. Unit tests: starts 0.05, 0.5 and 2.0 m/s above the ceiling, before a bend and inside
@@ -238,6 +241,83 @@
   e. Guard tests (the hall and rover files leave the value at 0) pass; simulator, PX4 Rover
      Speed Rate: hall lane keep as before, one 10 m/s lap PASS with its real-time factor.
   f. The diff reviewed by an agent that has not seen the work.
+  Result of the second design, 2026-12-16 (log/scenario_checks/shed/; not committed): built,
+  258 + 223 tests pass, no existing test edited; offline model: all 8 laps finish, lane max
+  unchanged (at most 0.130 m), 7 laps identical, in the eighth the largest fall of the command
+  between two cycles goes from 0.94 to 0.50 m/s. Point d is NOT met: falls of 0.32, 0.30 and
+  0.50 m/s against 0.284. The review (point f) and the code agree on why the design cannot
+  meet it: a new plan is anchored at the rover's station, but the command is read
+  `speed_latency_s` (0.10 s) plus one cycle ahead on it, so the first 0.144 s of a new profile
+  is never commanded and a slope limit in the profile does not limit the command; plans
+  within reach are not touched at all; and the falls of 0.30 to 0.32 m/s come from two
+  consecutive plans that differ just ahead (the same with the shed on and off). The review
+  also found a new step at the edge of the stop region and no test of the shipped value in
+  the planner. Point d stands as written, so the design changes.
+  Third design, 2026-12-16: the profile change is taken back; the command itself is limited.
+  a'. Change, race sessions only: where the controller follows a plan's profile, the speed
+     command falls between two cycles by at most `race_cmd_decel_mps2` x the cycle time
+     (simulated time). The stop branches (end of the path, hold for an obstacle or for the
+     view, stop point reached) command zero at once, as today. Value 6.0 m/s^2, in the race
+     file only: the race velocity smoother's limit for a falling command, which is paced on
+     wall time and therefore looser by 1 / real-time factor in a slowed simulator; ramps of
+     this size did not spin the rover (6.4, item 3), a step did. Default 0 = no limit, for
+     every other configuration. The speed profile, its ceiling, the reach rule and the planner
+     have no changed line against eb04043.
+  b'. Unit tests on the controller's core: with the limit, a new plan whose profile lies
+     2.0 m/s below the command in force brings the command down by at most 6.0 x the cycle
+     time per cycle until it meets the profile; without the limit in one step (today's
+     behaviour, pinned); a rising command and a fall slower than the limit pass unchanged; the
+     stop at the end of the path comes at the same cycle with and without the limit; after a
+     reset the first command is not held up by the last command of the run before. Guard
+     tests: 0 in the hall and rover files, 6.0 in the race file.
+  Points c, d, e and f as above, unchanged.
+  Result of the third design, 2026-12-16 (log/scenario_checks/cmdlimit/; simulator and offline
+  only, not tested on the rover). All points met.
+  a'. Read from the diff: the limit sits in the profile-following branch of
+     `FrenetPursuit::step` only, behind `race.enabled` and `race.cmd_decel > 0`; it only raises
+     the command (`max`), by the time since the last command on the node clock. The three stop
+     branches are not touched. A cycle that computes no command (no path, off path, needs
+     reversing) and `reset()` forget the last command. speed_profile.cpp/.hpp, race_planner.cpp
+     and test_race.cpp are equal to eb04043 (fix1/unchanged_four_files.txt, empty diff).
+  b'. test_cmd_limit, 9 tests, all pass. Each new behaviour has a test that fails when the
+     line is broken on purpose (mutations/, fix1/mutations/): no limit, limit on the stop,
+     no clearing at reset or after a cycle without a command, the control period instead of
+     the time passed, a limit on rises.
+  c. frenet_pursuit_controller 263 tests, ackermann_nav2_bringup 223, driving_scenarios 444:
+     0 failures (38 skipped in the first: the disabled model tests, as before). No existing
+     test edited; the guard asserts were added (0 in the hall, sim and rover files, 6.0 in the
+     race file).
+  d. Offline model (fix1/conditions.txt; 5, 6, 8, 10 m/s, plants measured and slow). With the
+     limit off: every column of before equal to shed/model_before/table.txt. With the limit
+     on: 8 of 8 laps finish; largest lane offset 0.117 to 0.130 m, at most 0.001 m above
+     before; largest fall of the command between two cycles under race plans 0.215 to
+     0.264 m/s against the bound 0.284 (before: 0.322, 0.297 and 0.939 in three laps); under
+     the plain plan 0.195 to 0.264 (before: up to 0.303). Lap times equal but one (45.06 s
+     against 45.14 s, the lap with the plan of least violation).
+  e. Simulator, PX4 Rover Speed Rate (sim/): hall lane keep (speed profile sim, 2 m/s) PASS,
+     lane max 0.0218 m (0.0236 and 0.0205 m before), real-time factor 0.54, parameter read
+     from the running node 0.0, doctor 0 FAIL. One lap of race_lap_original at 10 m/s (speed
+     profile race): PASS, 46.32 s, real-time factor 0.422, lane max 0.119 m, position
+     confirmed in 928 of 928 samples, 209 plans (0 of least violation, 8 plain), 15.2 lane
+     frames per simulated second, speed loss 3.31 m/s^2 over 1.0 s and 3.70 over 0.3 s (as
+     before, as expected in step 1), no tilt, parameter read from the running node 6.0.
+     The controller's command recorded in that lap (`/cmd_vel_nav`, 1042 messages, median
+     spacing 0.043 s; sim/cmd_falls.txt): largest fall between two messages 0.266 m/s; the
+     one larger fall is the stop at the lap's end (0.30 to 0 m/s). By the messages' own
+     stamps 4 of 304 falls are above 6.0 m/s^2 (up to 7.0, a pair 0.036 s apart); over two
+     consecutive steps the largest is 5.3 m/s^2. The limit uses the time of the call, the
+     stamp is set at publish (read from the code); that the excess is the jitter between the
+     two is a reading, not measured.
+  f. Reviewed by an agent that had not seen the work: a' to d met. Its findings, each checked
+     in the code and fixed (fix1/): a stale last command after a cycle without one; the mean
+     control period used where the time passed is meant; no test for a rising command that
+     would catch a limit on both sides; two comments; a model column that was always 0.
+  Known and left as it is: the command now falls in steps of about 0.26 m/s per cycle
+  (23 Hz), coarser than the ramps of 6.4 (0.12 m/s per step); bends above 4.5 m/s^2 sideways
+  were not measured with a ramp of 6; an obstacle stop that works through the profile is
+  ramped at 6.0 like any other plan (the hold branches still command zero at once). The
+  per-plan record still shows 34 of 209 plans starting below the rover's speed (at most
+  0.115 m/s): the profile is unchanged, the command no longer follows that drop at once.
 - [x] 6.4 P3: grip (skid pad, straight braking) and sideways tracking at 5, 7 and 10 m/s
   measured before any 10 m/s lap; the `feedforward_feedback` steering law tried at race speed.
   State 2026-12-15: the steering law is D10 (done); the sideways tracking per speed comes with
@@ -334,6 +414,15 @@
   only), and that test compares within reach. Still open (review): in its fixture the
   candidates within reach may all have the same excursion (the rover's own 0.25 m), in which
   case the comparison cannot fail; the spread was not measured.
+- [ ] 6.9 A command of zero at race speed is still a step (from 6.3 and 6.4): the
+  controller's stop branches (end of the path, hold for an obstacle or for the view, stop
+  point reached), Nav2's zero command after a controller failure and the zero at a
+  cancelled goal. Measured in 6.4, item 2: a step to zero from 5 and 8 m/s spins the
+  simulated rover (4 of 4 runs, upright), because PX4 goes to full reverse (`RO_DECEL_LIM`
+  -1; a limit of 3 was tried on 2026-12-11 and rejected, scripts/start_px4_sitl.sh). In
+  the laps so far the stop at the lap's end comes from 0.3 m/s. Open: which of these can
+  occur above about 2 m/s in a race session, and whether a stop should be a ramp there
+  (a longer stopping distance against a spin: the user decides for the obstacle stop).
 ## 7. From 5 m/s to 10 m/s in steps (user, 2026-12-15)
 Finish condition of a step V (5, 6, 7, 8, 9, 10 m/s): race_lap_original passes its judges at
 `--race-speed V` in Rover Speed Rate, at a real-time factor of at least 0.40, in two laps; the

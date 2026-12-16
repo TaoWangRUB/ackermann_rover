@@ -289,6 +289,9 @@ controller_server:
       race_w_line: 0.3              # at the target speed), mean squared distance from the race
       race_w_switch: 0.1            # line, change of the end offset, jerk (tie-breaker)
       race_w_jerk: 0.01
+      race_cmd_decel_mps2: 0.0      # m/s^2: the speed command falls by at most this per second of the
+                                    # node clock (simulated time in a simulator session) where it
+                                    # follows a plan; 0: no limit
       race_combined_accel: false    # the race speed profiles share the acceleration limit between
                                     # sideways and along (friction circle); the sim race file has
                                     # false too: not shown to help at 7 m/s (2026-12-14)

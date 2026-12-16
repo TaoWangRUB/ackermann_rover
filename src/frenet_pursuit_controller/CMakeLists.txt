@@ -90,6 +90,14 @@ if(BUILD_TESTING)
       RACE_LINE_CSV="${CMAKE_CURRENT_SOURCE_DIR}/../course_map/config/courses/race_original_race_line.csv")
   endif()
 
+  # race.cmd_decel on the same race line.
+  ament_add_gtest(test_cmd_limit test/test_cmd_limit.cpp TIMEOUT 300)
+  if(TARGET test_cmd_limit)
+    target_link_libraries(test_cmd_limit ${PROJECT_NAME}_core)
+    target_compile_definitions(test_cmd_limit PRIVATE
+      RACE_LINE_CSV="${CMAKE_CURRENT_SOURCE_DIR}/../course_map/config/courses/race_original_race_line.csv")
+  endif()
+
   # The closed-loop model at the simulator's speed profile, with the controller parameters read
   # by the plugin from the files a simulator session loads (ackermann_nav2_bringup's config,
   # beside this package in the source tree; skipped when that package is not there).

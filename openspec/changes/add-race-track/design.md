@@ -140,6 +140,33 @@ Full design with numbers and sources: `artifacts/ai/race-track/design.md` (2026-
   0.133 m, 3 % of the plans end off the race line (31 to 35 % with time first), the rover
   within 0.037 m of the race line above 3 m/s. A second lap ended on the start straight by
   P7, not by the planner.
+- D14 In a race session the speed command falls by a ramp where the controller follows a
+  plan (2026-12-16, task 6.3): `race_cmd_decel_mps2: 6.0` in the race file, default 0 = no
+  limit. The command of a cycle is at least the last command less 6.0 m/s^2 x the time since
+  it, on the node clock (simulated time in a session). It never lowers a command and does not
+  touch a rising one. The stop commands (end of the path, hold, stop point reached) stay
+  zero at once; a cycle without a command and a reset forget the last command. Controller
+  only (`FrenetPursuit::step`); the speed profile, its ceiling, the reach rule and the
+  planner are unchanged.
+  Why the command and not the profile: a new plan is anchored at the rover's station, but the
+  command is read `speed_latency_s` (0.10 s) plus one cycle ahead on it (read from the code),
+  so a slope limit at the profile's start is never commanded. Tried first as the second
+  design of 6.3 and measured in the offline model: falls of 0.30 to 0.50 m/s per cycle stayed
+  (log/scenario_checks/shed/).
+  Why a ramp: measured in the simulator (task 6.4, PX4 Rover Speed Rate), a step of the
+  command to zero spins the rover (PX4 goes to full reverse), a ramp does not: up to 7 m/s^2
+  straight; on a 4 m circle at 3.0 and at 4.5 m/s^2 sideways a ramp of 6 was driven without a
+  spin and reached 4.7 to 5.5 m/s^2.
+  Why 6.0: the race velocity smoother's limit for a falling command (`max_decel`), so the
+  value sets no new limit at a real-time factor of 1. The smoother is paced on wall time
+  (comment in nav2_params_sim_speed.yaml; the installed library holds a wall timer), so in a
+  slowed simulator it passes 1 / real-time factor more; the controller's limit counts
+  simulated time.
+  Result (log/scenario_checks/cmdlimit/): offline model, 8 laps: largest fall of the command
+  between two cycles under race plans 0.264 m/s (before 0.322, 0.297 and 0.939 in three laps),
+  lane offsets as before. Simulator, one 10 m/s lap at a real-time factor of 0.42: PASS, lane
+  max 0.119 m, largest fall between two commands 0.266 m/s apart from the stop at the end.
+  Not covered: the commands of zero (task 6.9); bends above 4.5 m/s^2 sideways; the rover.
 
 ## Open problems (review of 2026-12-15)
 
@@ -163,10 +190,13 @@ Measured in the laps of 2026-12-14 or read from the code; tasks section 6.
   rover's speed (speed_profile.cpp, `v_[0]`), so the speed command drops at once. In R7b the
   rover braked at up to 5.9 m/s^2 in a bend against the 3.0 limit (the velocity smoother
   allows 6).
+  2026-12-16: D14 holds the command to a ramp; the profile still starts at its ceiling.
 - P3 The tracking error grows with speed: at most 0.05 m at 5 m/s, 0.08 to 0.20 m at 7 m/s; the
   race line leaves 0.097 m to the lane limit. The line crosses its full width within 2.8 m at
   four places and pure pursuit looks 2.8 m ahead at 7 m/s (that this is the cause is a
   hypothesis). Not measured: the simulated rover's grip, its sideways tracking at speed.
+  2026-12-16: the grip is measured (task 6.4): the sideways limit lies between 6.5 and
+  7.0 m/s^2 on the plain warehouse floor.
 - P4 The route spline's false curvature is bypassed in planRace only; steering and the plain
   plan still use it on a race line path. planRace also checks the curvature limit on the CSV's
   curvature while the driven points come from the spline.
