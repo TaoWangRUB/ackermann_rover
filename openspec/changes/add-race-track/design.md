@@ -387,6 +387,11 @@ Full design with numbers and sources: `artifacts/ai/race-track/design.md` (2026-
   zones: without it the stop is 0.17 m short after 20 m of uncorrected drift.
   Not changed: the lane node's 0.15 m limit on a correction (it turns away wrong matches of
   0.16 to 0.34 m in laps without drift), and "confirmed", which looks at across and yaw only.
+  Also not changed (decided 2026-12-16, the user left it to me): hall, 2 m/s simulator and
+  rover sessions still fuse a lane pose with the matcher's position prior in its
+  covariance, so a straight makes the filter surer along the lane there too (0.092 m in
+  the balance, computed). No failure is measured there (hall lane keep 0.021 m), the hall
+  has a marker every few metres, and the change would reach every hall scenario.
   Not covered: a second lap, and a second scenario in the same session (every landmark is
   old then and no fit is made: the position rests on odometry and lines; RTAB-Map names a
   landmark it sees again, which could renew it); the rover's computer, which is not expected to run RTAB-Map
