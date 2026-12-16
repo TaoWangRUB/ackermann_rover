@@ -208,7 +208,37 @@
   spin): how hard the rover may brake there is the grip left beside the sideways load, which
   is not measured. So 6.4 (grip) comes first; then this task: shed the excess at the measured
   grip limit, less on a curved stretch.
-- [ ] 6.4 P3: grip (skid pad, straight braking) and sideways tracking at 5, 7 and 10 m/s
+  Second design, 2026-12-16, after 6.4. Measured there: a step of the speed command spins the
+  rover (PX4 goes to full reverse), a ramp does not, up to 7 m/s^2 straight and 6 m/s^2 on a
+  circle at 3.0 and at 4.5 m/s^2 sideways. Read from the configuration: the race session's
+  velocity smoother limits a falling command to 6.0 m/s^2, but on wall time, so at a real-time
+  factor of 0.4 a drop passes at about 15 m/s^2 of simulated time (that this made the spin of
+  lap L10 is a hypothesis: L10 has no record of the command). So the fall is bounded where
+  simulated time counts, in the plan's own profile.
+  Finish condition, fixed before the change:
+  a. Change, race build of the speed profile only: a profile whose start speed is above its
+     ceiling starts at the start speed and falls at `race_shed_decel_mps2` until it meets
+     today's profile; from there it is today's. Value 6.0 m/s^2, in the race file only: the
+     highest ramp measured to be followed on the circle (6.4, item 3) and the race smoother's
+     own limit. Default 0 = today's profile, for every other configuration. The ceiling
+     (`maxStartSpeed`), the reach rule and the choice of the plan do not change; at a stop
+     on its grid the profile is at the minimum speed, as today.
+  b. Unit tests: starts 0.05, 0.5 and 2.0 m/s above the ceiling, before a bend and inside
+     one: speed at the start = start speed; no fall between two stations beyond the shed
+     deceleration; equal to today's profile from where they meet; `maxStartSpeed` as today.
+     A start at or below the ceiling, and every start with the value 0: equal to today's
+     profile at every station. A profile that stops on its grid is at the minimum speed at
+     the stop for every start speed.
+  c. Every existing test passes unchanged. An existing test that fails is not edited: its
+     numbers go to the user.
+  d. Offline model at 5, 6, 8 and 10 m/s on both plants: all laps finish; largest lane offset
+     of a lap at most 0.190 m and at most 0.010 m above its value before; under race plans
+     (kinds race and least_violation) the command falls between two cycles by at most 6.0 x
+     the cycle time + 0.02 m/s; falls under the plain plan are reported beside it.
+  e. Guard tests (the hall and rover files leave the value at 0) pass; simulator, PX4 Rover
+     Speed Rate: hall lane keep as before, one 10 m/s lap PASS with its real-time factor.
+  f. The diff reviewed by an agent that has not seen the work.
+- [x] 6.4 P3: grip (skid pad, straight braking) and sideways tracking at 5, 7 and 10 m/s
   measured before any 10 m/s lap; the `feedforward_feedback` steering law tried at race speed.
   State 2026-12-15: the steering law is D10 (done); the sideways tracking per speed comes with
   the laps of section 7. Open: the grip. Read from the model (ackermann_rover.urdf, all four
@@ -225,6 +255,41 @@
   3. Each number twice; a result counts if the two agree within 10 % and the rover stays
      upright; otherwise it is reported as inconclusive. No limit or setting is changed by
      this task.
+  Measured 2026-12-16 (log/scenario_checks/grip/table.txt and NOTES.md; PX4 Rover Speed Rate,
+  race configuration `--race-speed 10`, commands on /cmd_vel, pose from Gazebo; real-time
+  factor 0.57 to 0.78; on the plain warehouse floor without a course, not on the race floor,
+  which like this one sets no friction of its own (read from the code, not measured)):
+  1. Skid pad. R 4.0 m: 6.5 m/s^2 sideways is held in both directions (two runs each: 6.50,
+     6.50, 6.50, 6.50; radius 4.00 m, slip 0.1 to 0.3 deg, steering at 8 % of its stop), 7.0
+     is not (five runs: 6.46 to 6.76 reached, radius 4.1 to 4.4 m, slip up to 26 deg,
+     steering not at its stop). R 1.0 m (tightest radius of the race line 0.988 m): the mode
+     node's yaw-rate limit of 2.2 rad/s widens the circle above 4.84 m/s^2; there 6.6 is held
+     (radius 1.37 m, three of four runs within 1 %) and 7.0 is not (6.55 to 6.81, four
+     runs). The same limit at both radii, so it is the tyres': between 6.5 and 7.0 m/s^2
+     (0.66 to 0.71 g). The 0.5 g read from the model's `mu` is refuted; why the simulator
+     gives more is not known. No tilt (roll and pitch below 0.02 deg).
+  2. Straight braking by a step to zero speed (PX4 sets no deceleration limit: `RO_DECEL_LIM`
+     -1; the throttle goes to full reverse): the rover SPINS in four of four runs (yaw change
+     49 to 347 deg, upright) and stops in 2.1 and 2.35 m from 5.1 m/s and in 5.0 m from
+     8.3 m/s. Mean deceleration from 90 to 10 % of the speed: 6.8 and 7.1 m/s^2 from 5 m/s
+     (counts); 7.6 and 9.1 from 8 m/s and every peak value: inconclusive (apart by more than
+     10 %; the spin distorts the speed at the rear axle).
+  So a step of the speed command to zero at race speed spins the rover, and the braking the
+  rover follows without a spin is not known from the step runs.
+  3. Braking by a ramp of the speed command (grip/table_ramps.txt, 29 runs, same session
+     settings, real-time factor 0.52 to 0.88): no spin in any run. Straight from 8.3 m/s,
+     ramps of 3, 4, 5, 6 and 7 m/s^2 (two or three runs each): followed (reached 2.99, 3.98,
+     4.96, 5.95, 6.89 m/s^2 between 90 and 10 % of the speed; yaw change at most 0.13 deg;
+     the speed up to 0.57 to 0.98 m/s behind its command; stopping distance 6 to 19 % above
+     v^2 / 2d). On the circle of 4.0 m, turning left, the yaw-rate command following the
+     speed command, ramps of 3, 4, 5 and 6 m/s^2 (two runs each) from 3.0 m/s^2 and from
+     4.5 m/s^2 sideways: yaw within 1.3 deg of the commanded one, slip at most 0.3 deg; the
+     reached deceleration follows up to 5 (4.8 to 4.9) and is 4.7 to 5.5 for the ramp of 6;
+     the circle driven widens with the ramp (mean radius 4.9 to 6.3 m). PX4's throttle
+     (17 runs with a log): -0.06 to -0.33, never the full reverse of the step runs.
+     Not measured: ramps above 7 (straight) and 6 (circle), a right-hand circle, a sideways
+     load above 4.5 m/s^2, the race floor. So the limit of braking by a ramp is above the
+     range driven; a step is what spins the rover.
 - [ ] 6.5 P4: the reference line on gently curving paths. A fix at the source touches hall
   code: the user decides.
 - [ ] 6.6 Plans over 10 ms: cause (R7c: max 26.3 ms, planRace alone 7.1 ms).
