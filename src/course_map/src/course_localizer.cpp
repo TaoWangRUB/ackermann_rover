@@ -21,7 +21,8 @@
  *       are the markers the transform rests on (0 and empty while not
  *       initialised); seen = known marker ids RTAB-Map has as landmarks,
  *       unknown = landmark ids that are not in the course file; rms_m,
- *       max_error_m and baseline_m describe the last fit attempt; x, y,
+ *       max_error_m and baseline_m describe the last fit taken (a message
+ *       without new information leaves them); x, y,
  *       yaw_deg (course -> map) only while initialised.
  *
  * Every RTAB-Map update is evaluated on its own: the state follows the
@@ -38,7 +39,8 @@
  * (geometry_msgs/PoseWithCovarianceStamped of base_frame in course_frame at
  * the image stamp: h(T) = T composed with odom -> base_frame at that stamp
  * from TF), gated on the Mahalanobis distance (chi-square, 3 dof,
- * lane_gate_chi2). course -> map is then that estimate composed with the
+ * lane_gate_chi2; lane_pose_prior_sigma_xy_m > 0 takes the matcher's position prior out of a lane
+ * pose's covariance first, race profile only). course -> map is then that estimate composed with the
  * newest odom -> map, so RTAB-Map's corrections of map -> odom do not move
  * the rover on the course while the lines hold it. When the fit is not
  * valid or the landmarks are gone the filter is dropped and the state is
@@ -50,7 +52,9 @@
  *   fused_minus_fit_along_m=..;fused_minus_fit_across_m=..;fused_minus_fit_yaw_deg=..
  * (innovation of the last lane pose, along and across the rover's heading;
  * marker_fit_weight = how much of the last marker fit the filter took, 0 to
- * 1; fused_minus_fit_along_m / _across_m = base_frame's position through the
+ * 1 (1.000 also says: a fit on new markers, taken as an independent measurement, which moves
+ * the state by the Kalman gain and not by the whole residual; new markers with a smaller
+ * weight: the gate of that update refused the fit); fused_minus_fit_along_m / _across_m = base_frame's position through the
  * fused course -> map minus its position through the marker fit, both with
  * the newest map -> odom -> base_frame, along and across the fused heading
  * of base_frame; empty without a valid fit or odom -> base_frame; x, y,
@@ -63,6 +67,36 @@
  * from the semantic_* parameters the generator writes; the marker rules are
  * in course_map/semantic_markers.hpp. Without those parameters, or with
  * semantic_map_topic empty, nothing is published there.
+ *
+ * marker_fit_radius_m (default 0 = off: the fit rests on all landmarks as above). With
+ * a radius > 0 and the filter, a fit rests only on the known markers whose landmark lies
+ * within it of the rover's position in the map (map -> odom composed with odom ->
+ * base_frame from TF; course_map/marker_selection.hpp). Why: with odometry drift RTAB-Map's
+ * map is bent, old and new landmarks disagree, and the fit by number of agreeing markers
+ * rests on the many old ones and pulls the position back (measured at 10 m/s with a drift,
+ * log/scenario_checks/drift_cause/). Near markers are newly seen, where the map is not yet
+ * bent. Fewer than min_markers in range (none included) is no new information, not an
+ * invalid fit: nothing is fused, the position tracker is not reset, the last fit's fields
+ * stay in the status, seen and unknown are updated. Where the rover's position in the map
+ * is not known (no map -> odom or odom -> base_frame yet) all markers are used and the
+ * detail says so. No landmarks at all (RTAB-Map reset) is not changed.
+ * A marker also has to be fresh: the rover has driven at most marker_fit_radius_m since its
+ * landmark id first appeared in the list (a pair seen a lap ago can come near again in a map
+ * the drift has bent by metres). A fit on the near and fresh markers that comes out invalid
+ * is no new information either (position kept, no reset). Radius 0 behaves as before.
+ * Once the position is confirmed, a fit on the near and fresh markers is fused as the position
+ * of the centre of its markers (sigma marker_sigma_xy_m), not as a transform: one pair is
+ * 1.25 m wide, 4.5 cm between its two landmarks is 2.2 deg (measured 2026-12-16, lap B at
+ * 10 m/s: taken as heading it put the rover 0.208 m off the lane); the heading stays with the
+ * lane lines and the odometry. The first fit (position not yet confirmed) is taken whole.
+ * A fit on markers of which none was in the last fused fit is an independent measurement (a
+ * Kalman update: covariance and measurement both whole, gated on its Mahalanobis distance,
+ * CourseMapFilter::update_point); later fits on the same markers repeat information and go
+ * through covariance intersection. Only the last fused fit is remembered: a marker is stale
+ * marker_fit_radius_m of driving after it first appeared, so an earlier pair does not come
+ * back within a lap (a second lap is not tested).
+ * Without the filter the radius is not applied: the node creates no TF buffer there (TF
+ * itself has odom -> base_frame).
  *
  * Start without markers (change add-marker-free-course-start). The filter
  * runs whenever lane poses are on, start_mode is not `markers` or
@@ -156,6 +190,7 @@
 #include "course_map/course_map_filter.hpp"
 #include "course_map/course_pose_file.hpp"
 #include "course_map/course_position_tracker.hpp"
+#include "course_map/marker_selection.hpp"
 #include "course_map/rigid_fit_2d.hpp"
 #include "course_map/semantic_markers.hpp"
 
@@ -239,6 +274,8 @@ public:
     // not touch it, so odometry and lines alone carry the position. For
     // measuring how far that goes without surveyed markers.
     ignore_fits_after_first_ = declare_parameter<bool>("test_ignore_marker_fits_after_first", false);
+    // Fit only on markers this close to the rover in the map (m); 0 = all (see the header).
+    marker_fit_radius_m_ = declare_parameter<double>("marker_fit_radius_m", 0.0);
     // Error of the marker fit as the rover's position on the course: in the
     // sim 0.05 to 0.15 m across the lane with exact odometry (landmarks and
     // the rover's pose from RTAB-Map's graph), so a lane pose with its
@@ -246,15 +283,20 @@ public:
     // A bound, not a per-update noise: repeated fits do not shrink it.
     const double marker_sigma_xy = declare_parameter<double>("marker_sigma_xy_m", 0.05);
     const double marker_sigma_yaw = declare_parameter<double>("marker_sigma_yaw_deg", 1.0) * M_PI / 180.0;
+    marker_sigma_xy_ = marker_sigma_xy;
     marker_R_ = {marker_sigma_xy * marker_sigma_xy, 0, 0, 0, marker_sigma_xy * marker_sigma_xy, 0,
       0, 0, marker_sigma_yaw * marker_sigma_yaw};
     FilterOptions fo;
     // Drift of course -> odom = drift of the odometry: a little with time
     // (only while the odometry moves: after standstill_s standing the time
     // term stops), mostly with the distance driven and where the
-    // rover is. The per-metre values cover a poor VIO (2 % scale, 0.3 deg
-    // per metre heading: the sim_odom_drift test setting); the T265 on the
-    // rover is not measured.
+    // rover is. The per-metre values are random walks (sigma grows with
+    // the root of the distance); a scale error s grows with the distance L
+    // itself and is covered only up to sigma^2 = s^2 L: along, the default
+    // 0.02 covers 2 % over 1 m and 1 % over 4 m between two corrections
+    // along the lane. Where the next correction along is tens of metres
+    // away the value has to follow (the simulator's race profile sets
+    // 0.053: 1 % over 28 m). The T265 on the rover is not measured.
     const double q_xy = declare_parameter<double>("process_sigma_xy_m_per_sqrt_s", 0.003);
     const double q_yaw = declare_parameter<double>("process_sigma_yaw_deg_per_sqrt_s", 0.05) * M_PI / 180.0;
     const double q_along = declare_parameter<double>("process_sigma_along_m_per_sqrt_m", 0.02);
@@ -268,6 +310,11 @@ public:
     // 3 degrees of freedom, 99 %.
     fo.gate_chi2 = declare_parameter<double>("lane_gate_chi2", 11.345);
     lane_tf_timeout_s_ = declare_parameter<double>("lane_tf_timeout_s", 0.05);
+    // Default 0 = off: a lane pose's covariance is used as it comes. > 0: the matcher's position
+    // prior is taken out of it (without_position_prior). It has to equal lane_marking_localizer's
+    // prior_sigma_xy_m, and that node's covariance_scale must not be below 1 (its default; below
+    // 1 a part of the prior would stay in); only the simulator's race profile sets it.
+    lane_pose_prior_sigma_xy_m_ = declare_parameter<double>("lane_pose_prior_sigma_xy_m", 0.0);
     declare_start_parameters(fo);
 
     if (ids.empty() || ids.size() != xs.size() || ids.size() != ys.size()) {
@@ -574,6 +621,12 @@ private:
         prior_base_.y, prior_base_.yaw * 180.0 / M_PI);
     }
     tracker_.odometry(ob, t);
+    // Metres driven (steps of odom -> base): the freshness of a marker, marker_fit_radius_m.
+    if (have_driven_anchor_) {
+      driven_m_ += std::hypot(ob.x - driven_anchor_.x, ob.y - driven_anchor_.y);
+    }
+    driven_anchor_ = ob;
+    have_driven_anchor_ = true;
     if (pose_file_tie_at_start_) {
       pose_file_tie_at_start_ = false;
       tracker_.pose_file_holds(ob);
@@ -788,13 +841,98 @@ private:
     std::vector<int> unknown;
     const auto points = match_known(known_, landmarks, &unknown);
 
-    fit_ = fit_course_to_map(points, options_);
+    // Markers near the rover, and seen while the rover drove at most the radius (filter mode,
+    // radius > 0). Where the radius is active the record of when each landmark id first
+    // appeared is kept; an id that is gone from the list (a reset) is forgotten.
+    std::vector<Correspondence> fit_points = points;
+    std::string radius_note;
+    bool fit_on_chosen = false;  // the fit rests on the near and fresh markers
+    // (Only in filter mode: the node creates no TF buffer otherwise, and TF has odom -> base.)
+    const bool radius_on = filter_mode_ && marker_fit_radius_m_ > 0.0;
+    if (radius_on) {
+      std::map<int, double> kept;
+      for (const auto & l : landmarks) {
+        const auto it = first_seen_m_.find(l.id);
+        kept[l.id] = it == first_seen_m_.end() ? driven_m_ : it->second;
+      }
+      first_seen_m_ = kept;
+    }
+    if (radius_on && !points.empty()) {
+      Transform2 ob;
+      const bool rover_known = have_map_odom_ && odom_base_latest(ob);
+      Point2 rover_map{0.0, 0.0};
+      if (rover_known) {
+        const Transform2 map_base = compose(map_odom_, ob);
+        rover_map = Point2{map_base.x, map_base.y};
+      }
+      const auto chosen = choose_fit_markers(
+        points, rover_known, rover_map, marker_fit_radius_m_, options_.min_markers,
+        first_seen_m_, driven_m_);
+      if (chosen.choice == FitChoice::kNoInformation) {
+        // No new information: the position keeps resting on the last fit. A valid fit of an
+        // earlier message that still waits to be fused stays (pending_fit_ is not touched).
+        seen_.clear();
+        for (const auto & p : points) {
+          seen_.push_back(p.id);
+        }
+        unknown_ = unknown;
+        detail_ = std::to_string(chosen.points.size()) + " of " + std::to_string(points.size()) +
+          " known landmarks near (within " + fixed(marker_fit_radius_m_, 1) +
+          " m of the rover, seen within " + fixed(marker_fit_radius_m_, 1) +
+          " m of driving) (marker_fit_radius_m): no new fit, position kept";
+        publish_status(false);
+        return;
+      }
+      fit_points = chosen.points;
+      fit_on_chosen = chosen.choice == FitChoice::kNearFresh;
+      if (chosen.choice == FitChoice::kNearFresh && fit_points.size() < points.size()) {
+        radius_note = " (" + std::to_string(fit_points.size()) + " of " + std::to_string(points.size()) +
+          " markers near and fresh within " + fixed(marker_fit_radius_m_, 1) +
+          " m; position only, heading kept)";
+      } else if (chosen.choice == FitChoice::kAll) {
+        radius_note = " (marker_fit_radius_m: the rover's position in the map is not known, all markers used)";
+      }
+    }
+
+    FitResult new_fit = fit_course_to_map(fit_points, options_);
+    const bool ignoring = filter_mode_ && lane_on_ && ignore_fits_after_first_ && marker_fit_taken_;
+    if (filter_mode_ && fit_on_chosen && !new_fit.valid && !ignoring) {
+      // A fit on the near and fresh markers that is invalid is no new information: one near
+      // landmark that is off must not end the lane goal by a reset. (The fit over all markers
+      // would have left it out.) fit_ and pending_fit_ stay: a valid fit that still waits to
+      // be fused in on_tf is not lost, and the status keeps describing the last fit.
+      seen_.clear();
+      for (const auto & p : points) {
+        seen_.push_back(p.id);
+      }
+      unknown_ = unknown;
+      detail_ = new_fit.reason + radius_note + ", position kept";
+      publish_status(false);
+      return;
+    }
+    fit_ = new_fit;
+    fit_near_ = fit_on_chosen && new_fit.valid;
+    if (fit_near_) {
+      double sx = 0.0, sy = 0.0;
+      int n = 0;
+      for (const auto & p : fit_points) {
+        if (std::find(new_fit.used_ids.begin(), new_fit.used_ids.end(), p.id) != new_fit.used_ids.end()) {
+          sx += p.map.x;
+          sy += p.map.y;
+          ++n;
+        }
+      }
+      fit_near_ = n > 0;
+      if (n > 0) {
+        fit_centre_map_ = Point2{sx / n, sy / n};
+      }
+    }
     seen_.clear();
     for (const auto & p : points) {
       seen_.push_back(p.id);
     }
     unknown_ = unknown;
-    detail_ = fit_.valid ? "fit valid" : fit_.reason;
+    detail_ = (fit_.valid ? "fit valid" : fit_.reason) + radius_note;
     if (filter_mode_) {
       if (lane_on_ && ignore_fits_after_first_ && marker_fit_taken_) {
         // TEST SETTING: odometry and lines alone from here on; the fit is
@@ -840,8 +978,28 @@ private:
           Transform2 ob;
           const bool have_ob = odom_base_latest(ob);
           // course -> odom = (course -> map) * (map -> odom)
-          marker_weight_ = 1.0 - tracker_.marker_fit(compose(fit_.transform, map_odom_), marker_R_, ob, have_ob,
-            now().seconds());
+          const Transform2 z = compose(fit_.transform, map_odom_);
+          if (fit_near_ && tracker_.confirmed() && tracker_.filter().initialised()) {
+            // A fit on the near markers says where their centre is, not which way the course is
+            // turned (one pair is 1.25 m wide): fused as the position of that centre
+            // (CourseMapFilter::update_point). Not for the first fit: an unconfirmed position is
+            // replaced by the fit as a whole, heading included (tracker marker_fit).
+            // The first fit on markers none of the last fused fit used is independent of
+            // everything in the filter (a Kalman update); a later fit on the same markers
+            // repeats information (covariance intersection).
+            bool independent = true;
+            for (const int id : fit_.used_ids) {
+              if (std::find(last_fused_ids_.begin(), last_fused_ids_.end(), id) != last_fused_ids_.end()) {
+                independent = false;
+              }
+            }
+            const Point2 centre_odom = inverse(map_odom_).apply(fit_centre_map_);
+            marker_weight_ = 1.0 - tracker_.marker_point(z.apply(centre_odom), centre_odom,
+                marker_sigma_xy_, ob, have_ob, now().seconds(), independent);
+          } else {
+            marker_weight_ = 1.0 - tracker_.marker_fit(z, marker_R_, ob, have_ob, now().seconds());
+          }
+          last_fused_ids_ = fit_.used_ids;
           have_marker_weight_ = true;
           marker_fit_taken_ = true;
           after_tracker();
@@ -896,7 +1054,9 @@ private:
     const auto & c = msg.pose.covariance;
     const Mat3 R{c[0], c[1], c[5], c[6], c[7], c[11], c[30], c[31], c[35]};
     // The motion noise comes with the odometry (on_odom_timer).
-    const auto up = tracker_.lane_pose(z, R, q, stamp.seconds());
+    const auto up = tracker_.lane_pose(
+      z, lane_pose_prior_sigma_xy_m_ > 0.0 ? without_position_prior(R, lane_pose_prior_sigma_xy_m_) : R, q,
+      stamp.seconds());
     (up.accepted ? lane_accepted_ : lane_rejected_)++;
     const double h = z.yaw;
     lane_m2_ = up.mahalanobis2;
@@ -915,6 +1075,7 @@ private:
     if (have_labels_ && (now() - last_labels_).seconds() > labels_timeout_s_) {
       have_labels_ = false;
       fit_ = FitResult{};
+      fit_near_ = false;
       seen_.clear();
       unknown_.clear();
       detail_ = "no RTAB-Map landmarks for " + fixed(labels_timeout_s_, 0) + " s";
@@ -1067,6 +1228,9 @@ private:
   double tf_future_dating_s_{0.2};
 
   FitResult fit_;
+  std::vector<int> last_fused_ids_;   // marker ids of the last fit that was fused
+  bool fit_near_{false};     // the fit in fit_ rests on the near and fresh markers
+  Point2 fit_centre_map_{};  // mean of the map positions of the markers that fit used
   bool initialised_{false};
   bool have_labels_{false};
   rclcpp::Time last_labels_;
@@ -1080,6 +1244,12 @@ private:
   std::string odom_frame_;
   double marker_tf_delay_s_{0.1};
   bool ignore_fits_after_first_{false};
+  double marker_sigma_xy_{0.05};      // marker_sigma_xy_m
+  double marker_fit_radius_m_{0.0};   // 0 = fit on all landmarks
+  double driven_m_{0.0};              // metres driven, from odom -> base
+  Transform2 driven_anchor_;
+  bool have_driven_anchor_{false};
+  std::map<int, double> first_seen_m_;  // landmark id -> driven_m_ when it first appeared
   bool marker_fit_taken_{false};      // a marker fit went into the tracker (test_ignore_marker_fits_after_first)
   int64_t support_min_points_{40};     // lane frames with at least this many points count for the support share
   bool pending_fit_{false};
@@ -1122,6 +1292,7 @@ private:
 
   Mat3 marker_R_{};
   double lane_tf_timeout_s_{0.05};
+  double lane_pose_prior_sigma_xy_m_{0.0};
   std::size_t lane_accepted_{0};
   std::size_t lane_rejected_{0};
   bool have_lane_innov_{false};

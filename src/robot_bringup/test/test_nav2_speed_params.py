@@ -16,7 +16,8 @@ LAUNCH_FILE = os.path.join(TEST_DIR, '..', 'launch', 'robot_bringup.launch.py')
 UNIT_DIR = os.path.join(TEST_DIR, '..', '..', '..', 'scripts', 'systemd')
 SIM_ONLY_ARGUMENTS = (
     'nav2_speed_params', 'speed_params', 'drive_calibration', '--fast-wheels', 'speed_rate_params',
-    'course_race_line', 'lane_fit_rate_hz', '--race-wheels')
+    'course_race_line', 'lane_fit_rate_hz', 'marker_fit_radius_m', 'course_sigma_along_m_per_sqrt_m',
+    'course_lane_prior_sigma_xy_m', '--race-wheels')
 
 
 def describe():
@@ -70,6 +71,16 @@ def test_nav2_gets_no_speed_profile_by_default():
 def test_nav2_gets_the_speed_profile_when_given():
     path = '/some/install/nav2_params_sim_speed.yaml'
     assert nav2_argument({'nav2_speed_params': path}, 'speed_params') == path
+
+
+def test_race_only_course_arguments_default_to_off():
+    # marker_fit_radius_m, course_sigma_along_m_per_sqrt_m and lane_fit_rate_hz: empty = the nodes' own
+    # values (rover, hall, 2 m/s sim)
+    defaults = {a.name: perform_substitutions(LaunchContext(), a.default_value)
+                for a in describe().entities if isinstance(a, DeclareLaunchArgument)}
+    assert defaults['marker_fit_radius_m'] == '' and defaults['lane_fit_rate_hz'] == ''
+    assert defaults['course_sigma_along_m_per_sqrt_m'] == ''
+    assert defaults['course_lane_prior_sigma_xy_m'] == ''
 
 
 def test_the_rover_boot_units_do_not_give_a_speed_profile():

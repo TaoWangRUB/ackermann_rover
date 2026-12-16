@@ -227,6 +227,35 @@ protected:
     map_odom_on_ = true;
   }
 
+  // How far 20 lane poses pull the rover along the lane: each 0.3 m ahead of where the marker fit
+  // has the rover, with the matcher's prior (0.5 m) as its sigma along, as a straight gives it.
+  // The rover drives 0.05 m between two poses, so each is a new view (same_view_xy_m).
+  double along_pull(const std::vector<std::string> & extra)
+  {
+    start(true, extra);
+    const Pose fit{0.5, -0.2, 10.0 * kDeg};
+    const Pose rover{2.0, 0.3, 0.0};
+    const Pose q = compose(inverse(fit), rover);   // base in map
+    const Pose map_odom{0.3, -0.1, 4.0 * kDeg};
+    tf2_ros::StaticTransformBroadcaster stb(helper_);
+    send_tf_tree(stb, map_odom, compose(inverse(map_odom), q));
+    spin_for(1.0);
+    send_labels(fit);
+    spin_for(5.0, [this]() {return status_.rfind("state=initialised", 0) == 0 && tf_count_ > 3;});
+    EXPECT_EQ(status_.rfind("state=initialised", 0), 0u) << status_;
+    for (int i = 1; i <= 20; ++i) {
+      const Pose at{rover.x + 0.05 * i, rover.y, rover.yaw};
+      stb.sendTransform(make_tf(odom_, base_, compose(inverse(map_odom), compose(inverse(fit), at))));
+      spin_for(0.05);
+      send_lane_pose(Pose{at.x + 0.3, at.y, at.yaw}, 0.5, 0.005, 0.2 * kDeg);
+      spin_for(0.1);
+    }
+    spin_for(1.0);
+    EXPECT_GE(std::stoi(value("lane_accepted")), 15) << status_;
+    EXPECT_LE(std::stoi(value("lane_same_view")), 2) << status_;
+    return std::stod(value("fused_minus_fit_along_m"));
+  }
+
   std::unique_ptr<tf2_ros::TransformBroadcaster> tfb_;
   Pose map_odom_{0, 0, 0};
   bool map_odom_on_{false};
@@ -324,6 +353,21 @@ TEST_F(LocalizerLane, OnConvergesToTheLinesAcrossAndTheGateRejects)
   EXPECT_EQ(value("lane_rejected"), "1") << status_;
   EXPECT_NEAR(tf_.y, before.y, 1e-6);
   EXPECT_GT(std::stod(value("lane_m2")), 1000.0);   // about (0.5 / 0.005)^2
+}
+
+// lane_pose_prior_sigma_xy_m: off, lane poses that carry only the matcher's prior along the lane
+// still pull a driving rover along it (0.054 m of the 0.3 m after 20 poses: the marker fit's
+// 0.05 m against 20 times 0.5 m, with the node's drift of 0.02 m per sqrt(m); 0.042 m with the
+// 15 poses the helper asks for at least, so 0.05 +- 0.015); on, the prior is taken out and they
+// do not.
+TEST_F(LocalizerLane, LanePosesAsTheyComePullTheRoverAlongTheLane)
+{
+  EXPECT_NEAR(along_pull({}), 0.05, 0.015) << status_;
+}
+
+TEST_F(LocalizerLane, LanePosePriorSettingTakesTheAlongPullOut)
+{
+  EXPECT_NEAR(along_pull({"-p", "lane_pose_prior_sigma_xy_m:=0.5"}), 0.0, 0.002) << status_;
 }
 
 TEST_F(LocalizerLane, FusedMinusFitIsTakenAtTheBase)

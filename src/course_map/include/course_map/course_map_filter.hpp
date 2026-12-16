@@ -59,6 +59,7 @@ struct FilterOptions
   double q_across_per_m{1e-4};   // m^2 per metre driven, across it
   double q_yaw_per_m{2.7e-5};    // rad^2 per metre driven
   double gate_chi2{11.345};   // 3 dof, 99 %
+  double point_gate_chi2{9.21};   // 2 dof, 99 %: a point taken as independent (update_point)
 };
 
 struct LaneUpdate
@@ -94,6 +95,31 @@ public:
   // Marker fit as course -> ref. Starts the filter when not yet started.
   // Returns the weight of the old state (omega in [0, 1]; 0 = z taken whole).
   double update_fit(const Transform2 & z, const Mat3 & R, double t);
+  // A point seen at a known place: p (ref frame) lies at z (course frame), sigma_m per axis.
+  // h(T) = T.apply(p), H = [I, d(R(yaw) p)/dyaw]. Covariance intersection as for a fit (RTAB-Map
+  // repeats the same landmarks with every update), in information form because the measurement
+  // has no yaw:  P'^-1 = w P^-1 + (1 - w) H^T H / sigma^2,
+  //              x' = x + P' (1 - w) H^T (z - h(x)) / sigma^2,
+  // w in (0, 1] for the smallest det P' (w = 1: the state is already the better one, nothing is
+  // taken). Why not a fit with the state's yaw through update_fit: its covariance sits at the
+  // ref origin, and far from it the filter answers a residual at the point with a rotation
+  // about the rover instead of moving it (modelled 2026-12-16: 0.003 to 0.020 m of 0.10 m at
+  // 60 m, lane tangential). Needs a started filter: returns 1 and does nothing otherwise.
+  // Returns the weight of the old state.
+  // independent: the first fit on new markers is an independent measurement (nothing in the
+  // filter rests on those markers): then a Kalman update, P'^-1 = P^-1 + H^T H / sigma^2,
+  // x' = x + P' H^T (z - h(x)) / sigma^2, and the return value 0 means "taken as an
+  // independent measurement". Later fits on the same markers repeat information: independent
+  // false (covariance intersection as above).
+  // Gate: taken as independent only while d2 = r^T (H P H^T + sigma^2 I)^-1 r, r = z - h(x),
+  // is at most point_gate_chi2. Above it the point goes through covariance intersection as
+  // with independent false, so a wrong fit moves a sure filter no more than before the flag
+  // existed (probe 2026-12-16, fit 0.5 m wrong along the lane at a filter sigma of 0.055 m:
+  // 0.27 m without the gate, 0.00 m through covariance intersection). Largest d2 of a first
+  // fit in the laps recorded 2026-12-16: 5.4 along the lane (96 fits in 8 laps at 10 m/s,
+  // 6 of the laps with 1 % odometry drift).
+  double update_point(
+    const Point2 & z, const Point2 & p, double sigma_m, double t, bool independent = false);
   // Lane pose z (base in course) with q = ref -> base at the pose's stamp.
   // same_view: the same view as an earlier lane pose (after the gate the
   // same-view fusion above instead of the Kalman update).
@@ -158,5 +184,15 @@ RoverSigmas rover_sigmas(const Mat3 & cov, double heading);
 // Course-frame covariance from standard deviations along / across a heading
 // and of the yaw (no correlations in the rover frame).
 Mat3 cov_from_rover_sigmas(double sigma_along, double sigma_across, double sigma_yaw, double heading);
+
+// A lane pose's covariance R (x, y, yaw; row-major) without the weak position prior of
+// lane_marking_localizer (prior_sigma_xy_m), which is in it as (data + prior)^-1. On a straight
+// the lines say nothing along the lane, so the covariance along is the prior's, the pose's
+// along value is the filter's own estimate handed back, and fusing it as a new measurement holds
+// the filter's sigma along at a fixed value whatever the odometry does. The prior is taken out of
+// the information (the yaw prior stays: 10 deg against the lines' 0.3 deg); a direction the lines
+// say nothing about (also one the lane node widened) gets none_sigma. prior_sigma_xy_m <= 0, a
+// covariance that is not finite or cannot be inverted: R unchanged.
+Mat3 without_position_prior(const Mat3 & R, double prior_sigma_xy_m, double none_sigma = 100.0);
 
 }  // namespace course_map

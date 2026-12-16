@@ -29,14 +29,22 @@ sim:
 
 markers:
   dictionary: DICT_APRILTAG_36h11
-  size_m: 0.20
-  max_range_m: 2.0
+  size_m: 0.25
+  max_range_m: 2.5
   # Pairs (0.5 m baseline at least): one marker each side of the track at station s,
   # 0.3 m beyond the edge line, both facing the camera of a rover on the lane 1.2 m
   # before s (log/scenario_checks/race/tools/race_markers.py; geometry.visible_markers
-  # sees both from there, test_course_lanes.py). Braking-zone pairs about 20 m before
-  # T1, the chicane and the hairpin (places view_t1, view_chicane, view_hairpin); the
-  # others every 25 m or so.
+  # sees both from there, test_course_lanes.py). Range = 10 x size (the rule measured in openspec
+  # add-course-localization, design D4, for 0.15 and 0.20 m markers; for 0.25 m it is carried
+  # over, not measured). With 0.25 m markers both of a pair are in view over at least 1.22 m of
+  # track (0.74 m with 0.20 m), more than the 0.99 m between two RTAB-Map updates at 10 m/s;
+  # 0.26 m and more do not fit between the edge line and the barrier. A pair is in view from
+  # 1.5 m before it.
+  # Braking-zone pairs about 20 m before T1, the chicane and the hairpin (places view_t1,
+  # view_chicane, view_hairpin); the others every 25 m or so. A last pair before the finish
+  # place (s 7.0): the pair before it
+  # is 20 m away and 1 % of drift over 20 m (0.2 m) is not corrected (a first drift lap
+  # stopped 0.17 m short).
   list:
     # main straight, s 12
     - {id: 1, x: 12.0, y: 0.625, z: 0.25, facing_deg: -148.8}
@@ -73,6 +81,9 @@ markers:
     - {id: 22, x: -12.928, y: 22.357, z: 0.25, facing_deg: 100.3}
     - {id: 23, x: -5.61, y: 9.465, z: 0.25, facing_deg: 129.8}
     - {id: 24, x: -6.849, y: 9.296, z: 0.25, facing_deg: 65.9}
+    # before the finish, s 4
+    - {id: 25, x: 4.0, y: 0.625, z: 0.25, facing_deg: -148.8}
+    - {id: 26, x: 4.0, y: -0.625, z: 0.25, facing_deg: 147.3}
 
 roads:
   - id: track

@@ -112,6 +112,25 @@ double CoursePositionTracker::marker_fit(
   return w;
 }
 
+double CoursePositionTracker::marker_point(
+  const Point2 & z, const Point2 & p, double sigma_m, const Transform2 & q, bool have_q, double t,
+  bool independent)
+{
+  if (!confirmed() || !filter_.initialised()) {
+    return 1.0;
+  }
+  last_fit_t_ = std::max(last_fit_t_, t);
+  if (have_q) {
+    motion_to(q, t);
+  }
+  const double w = filter_.update_point(z, p, sigma_m, t, independent);
+  distance_since_support_ = 0.0;
+  awaiting_support_ = false;
+  fallback_.clear();
+  set_position(Position::kConfirmed, "confirmed by a marker fit");
+  return w;
+}
+
 void CoursePositionTracker::reset(const std::string & detail)
 {
   filter_.reset();

@@ -259,6 +259,130 @@ double CourseMapFilter::intersect(const Transform2 & z, const Mat3 & R)
   return w;
 }
 
+double CourseMapFilter::update_point(
+  const Point2 & z, const Point2 & p, double sigma_m, double t, bool independent)
+{
+  if (!initialised_ || !(sigma_m > 0.0)) {
+    return 1.0;
+  }
+  // A measurement that is not a number is none (it would leave a state that is not one).
+  if (!std::isfinite(z.x) || !std::isfinite(z.y) || !std::isfinite(p.x) || !std::isfinite(p.y)) {
+    return 1.0;
+  }
+  predict(t);
+  double Pi[9];
+  if (!inverse3m(P_.data(), Pi)) {
+    return 1.0;
+  }
+  const double c = std::cos(x_.yaw), s = std::sin(x_.yaw);
+  const double H[2][3] = {{1.0, 0.0, -s * p.x - c * p.y}, {0.0, 1.0, c * p.x - s * p.y}};
+  const double r[2] = {z.x - (x_.x + c * p.x - s * p.y), z.y - (x_.y + s * p.x + c * p.y)};
+  const double k = 1.0 / (sigma_m * sigma_m);
+  double Ii[9], iv[3];
+  for (int i = 0; i < 3; ++i) {
+    iv[i] = k * (H[0][i] * r[0] + H[1][i] * r[1]);
+    for (int j = 0; j < 3; ++j) {
+      Ii[3 * i + j] = k * (H[0][i] * H[0][j] + H[1][i] * H[1][j]);
+    }
+  }
+  auto info = [&](double w, double out[9]) {
+      for (int i = 0; i < 9; ++i) {
+        out[i] = w * Pi[i] + (1.0 - w) * Ii[i];
+      }
+    };
+  if (independent) {
+    // Plausible for what the filter states? d2 = r^T (H P H^T + sigma^2 I)^-1 r. If not (a
+    // wrong fit, or a filter that is too sure), the point is not taken whole: covariance
+    // intersection below, as for a fit on markers the filter already rests on.
+    double HP[2][3];
+    for (int i = 0; i < 2; ++i) {
+      for (int j = 0; j < 3; ++j) {
+        HP[i][j] = 0.0;
+        for (int l = 0; l < 3; ++l) {
+          HP[i][j] += H[i][l] * P_[static_cast<std::size_t>(3 * l + j)];
+        }
+      }
+    }
+    const double var = sigma_m * sigma_m;
+    const double s00 = HP[0][0] * H[0][0] + HP[0][1] * H[0][1] + HP[0][2] * H[0][2] + var;
+    const double s01 = HP[0][0] * H[1][0] + HP[0][1] * H[1][1] + HP[0][2] * H[1][2];
+    const double s11 = HP[1][0] * H[1][0] + HP[1][1] * H[1][1] + HP[1][2] * H[1][2] + var;
+    const double det = s00 * s11 - s01 * s01;
+    const double d2 = (s11 * r[0] * r[0] - 2.0 * s01 * r[0] * r[1] + s00 * r[1] * r[1]) / det;
+    independent = det > 0.0 && d2 <= options_.point_gate_chi2;
+  }
+  if (independent) {
+    // Nothing in the filter rests on these markers: both informations whole (Kalman update).
+    double I[9], Pn[9];
+    for (int i = 0; i < 9; ++i) {
+      I[i] = Pi[i] + Ii[i];
+    }
+    if (!inverse3m(I, Pn)) {
+      return 1.0;
+    }
+    x_.x += Pn[0] * iv[0] + Pn[1] * iv[1] + Pn[2] * iv[2];
+    x_.y += Pn[3] * iv[0] + Pn[4] * iv[1] + Pn[5] * iv[2];
+    x_.yaw = wrap(x_.yaw + Pn[6] * iv[0] + Pn[7] * iv[1] + Pn[8] * iv[2]);
+    for (int i = 0; i < 9; ++i) {
+      P_[static_cast<std::size_t>(i)] = Pn[i];
+    }
+    P_[1] = P_[3] = 0.5 * (P_[1] + P_[3]);
+    P_[2] = P_[6] = 0.5 * (P_[2] + P_[6]);
+    P_[5] = P_[7] = 0.5 * (P_[5] + P_[7]);
+    return 0.0;
+  }
+  auto cost = [&](double w) {
+      double I[9];
+      info(w, I);
+      return -log_det(I);
+    };
+  const double g = 0.5 * (std::sqrt(5.0) - 1.0);
+  double a = 0.0, b = 1.0;
+  double cc = b - g * (b - a), d = a + g * (b - a);
+  double fc = cost(cc), fd = cost(d);
+  for (int it = 0; it < 40; ++it) {
+    if (fc < fd) {
+      b = d;
+      d = cc;
+      fd = fc;
+      cc = b - g * (b - a);
+      fc = cost(cc);
+    } else {
+      a = cc;
+      cc = d;
+      fc = fd;
+      d = a + g * (b - a);
+      fd = cost(d);
+    }
+  }
+  double w = 0.5 * (a + b);
+  if (cost(0.0) <= cost(w)) {
+    w = 0.0;
+  }
+  if (cost(1.0) <= cost(w)) {
+    w = 1.0;
+  }
+  if (w >= 1.0) {
+    return 1.0;
+  }
+  double I[9], Pn[9];
+  info(w, I);
+  if (!inverse3m(I, Pn)) {
+    return 1.0;
+  }
+  const double f = 1.0 - w;
+  x_.x += f * (Pn[0] * iv[0] + Pn[1] * iv[1] + Pn[2] * iv[2]);
+  x_.y += f * (Pn[3] * iv[0] + Pn[4] * iv[1] + Pn[5] * iv[2]);
+  x_.yaw = wrap(x_.yaw + f * (Pn[6] * iv[0] + Pn[7] * iv[1] + Pn[8] * iv[2]));
+  for (int i = 0; i < 9; ++i) {
+    P_[static_cast<std::size_t>(i)] = Pn[i];
+  }
+  P_[1] = P_[3] = 0.5 * (P_[1] + P_[3]);
+  P_[2] = P_[6] = 0.5 * (P_[2] + P_[6]);
+  P_[5] = P_[7] = 0.5 * (P_[5] + P_[7]);
+  return w;
+}
+
 namespace
 {
 
@@ -336,6 +460,58 @@ bool cholesky3(const double A[9], double L[9])
 }
 
 }  // namespace
+
+Mat3 without_position_prior(const Mat3 & R, double prior_sigma_xy_m, double none_sigma)
+{
+  if (!(prior_sigma_xy_m > 0.0)) {
+    return R;
+  }
+  for (double r : R) {
+    if (!std::isfinite(r)) {
+      return R;
+    }
+  }
+  // Inverse by cofactors.
+  const double c0 = R[4] * R[8] - R[5] * R[7];
+  const double c1 = R[5] * R[6] - R[3] * R[8];
+  const double c2 = R[3] * R[7] - R[4] * R[6];
+  const double det = R[0] * c0 + R[1] * c1 + R[2] * c2;
+  if (!(std::abs(det) > 0.0) || !std::isfinite(det)) {
+    return R;
+  }
+  double I[9] = {
+    c0 / det, (R[2] * R[7] - R[1] * R[8]) / det, (R[1] * R[5] - R[2] * R[4]) / det,
+    c1 / det, (R[0] * R[8] - R[2] * R[6]) / det, (R[2] * R[3] - R[0] * R[5]) / det,
+    c2 / det, (R[1] * R[6] - R[0] * R[7]) / det, (R[0] * R[4] - R[1] * R[3]) / det};
+  const double prior_info = 1.0 / (prior_sigma_xy_m * prior_sigma_xy_m);
+  I[0] -= prior_info;
+  I[4] -= prior_info;
+  for (int i = 0; i < 3; ++i) {
+    for (int j = i + 1; j < 3; ++j) {
+      I[3 * i + j] = I[3 * j + i] = 0.5 * (I[3 * i + j] + I[3 * j + i]);
+    }
+  }
+  double d[3], V[9];
+  eigen_sym3(I, d, V);
+  const double floor_info = 1.0 / (none_sigma * none_sigma);
+  Mat3 out{};
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      double sum = 0.0;
+      for (int k = 0; k < 3; ++k) {
+        sum += V[3 * i + k] * V[3 * j + k] / std::max(d[k], floor_info);
+      }
+      out[static_cast<std::size_t>(3 * i + j)] = sum;
+    }
+  }
+  for (int i = 0; i < 3; ++i) {
+    for (int j = i + 1; j < 3; ++j) {
+      const auto a = static_cast<std::size_t>(3 * i + j), b = static_cast<std::size_t>(3 * j + i);
+      out[a] = out[b] = 0.5 * (out[a] + out[b]);
+    }
+  }
+  return out;
+}
 
 int CourseMapFilter::fuse_same_view(const Transform2 & z, const Mat3 & R)
 {

@@ -20,7 +20,7 @@ from course_map.course import CourseError, load_course, parse_course  # noqa: E4
 
 # Braking-zone marker pairs and their viewpoints (race_original.yaml).
 BRAKING_PAIRS = {'start': [1, 2], 'view_t1': [3, 4], 'view_chicane': [11, 12], 'view_hairpin': [17, 18]}
-PAIR_STATIONS = [12, 40, 68, 89, 105, 119, 137, 155, 180, 206, 230, 245]
+PAIR_STATIONS = [12, 40, 68, 89, 105, 119, 137, 155, 180, 206, 230, 245, 4]
 
 
 def race_dict():
@@ -214,16 +214,26 @@ def test_race_marker_pairs_visible(race):
         seen = sorted(i for i, _ in geo.visible_markers(c, *places[view]))
         assert seen == ids, (view, seen)
         assert geo.localisable(c, geo.visible_markers(c, *places[view]))
-    # Every pair (ids 2k+1, 2k+2 at PAIR_STATIONS[k]) from 1.2 m before it on the lane; the pair
-    # stands 0.3 m beyond the edge lines.
+    # Every pair (ids 2k+1, 2k+2 at PAIR_STATIONS[k]; the last, s 4, is the one before the finish) from
+    # 1.5 m before it on the lane (with 0.25 m markers the stretch where both are in view ends about
+    # 1.2 m before the pair); the pair stands 0.3 m beyond the edge lines.
     ref = race.refs['track']
     assert len(c.markers) == 2 * len(PAIR_STATIONS)
     for k, s in enumerate(PAIR_STATIONS):
         for m, d in ((2 * k + 1, 0.625), (2 * k + 2, -0.625)):
             mk = next(x for x in c.markers if x.id == m)
             assert (mk.x, mk.y) == pytest.approx(ref.pose(s, d)[:2], abs=0.001)
-        seen = sorted(i for i, _ in geo.visible_markers(c, *ref.pose(s - 1.2)))
+        seen = sorted(i for i, _ in geo.visible_markers(c, *ref.pose(s - 1.5)))
         assert seen == [2 * k + 1, 2 * k + 2], (k, s, seen)
+        # The stretch where both are in view, on the lane centre and 0.10 m to either side: at least the
+        # 0.99 m between two RTAB-Map updates at 10 m/s with a tenth to spare.
+        for d in (0.0, 0.10, -0.10):
+            run = best = 0
+            for i in range(451):
+                ids = {m for m, _ in geo.visible_markers(c, *ref.pose((s - i * 0.01) % ref.length, d))}
+                run = run + 1 if {2 * k + 1, 2 * k + 2} <= ids else 0
+                best = max(best, run)
+            assert (best - 1) * 0.01 >= 1.1, (k, s, d, (best - 1) * 0.01)
 
 
 # ---------------------------------------------------------------------------
@@ -247,7 +257,7 @@ def test_race_world_generated(race, race_world):
     assert world.get('name') == 'warehouse'
     names = [m.get('name') for m in world.findall('model')]
     assert 'course_track' in names
-    assert sum(n.startswith('course_marker_') for n in names) == 24
+    assert sum(n.startswith('course_marker_') for n in names) == 26
     track = next(m for m in world.findall('model') if m.get('name') == 'course_track')
     cols = [c.get('name') for c in track.iter('collision')]
     assert sum(n.startswith('barrier_') for n in cols) == len(race.barriers)
