@@ -44,6 +44,18 @@
 #                       YAW_DEG_PER_M more per metre driven, for TF, Nav2,
 #                       RTAB-Map and PX4 alike (robot_bringup sim_odom_drift).
 #                       Default off (exact odometry).
+#   --rtabmap-detection-rate HZ
+#                       RTAB-Map's Rtabmap/DetectionRate, set through the session's extra
+#                       RTAB-Map parameter file. Default: the launch file's 1 Hz; a race
+#                       session (--race-speed) uses 12 Hz unless this option is given (at
+#                       10 m/s a marker pair is in view over 0.8 m of track, one RTAB-Map
+#                       update per second misses it; measured in
+#                       log/scenario_checks/drift_cause/). RTAB-Map takes a camera frame
+#                       only if its stamp is at least 1/rate after the last one it took,
+#                       and the simulated camera's frames are 0.033 s apart: 12 gives every
+#                       third frame (0.099 s, about 10 updates per simulated second); 10
+#                       skipped the third frame and gave every fourth (7.2 per second,
+#                       log/scenario_checks/stop_ramp/extras_B.txt). The option overrides it.
 #   --lane-controller frenet|mppi
 #                       controller of the lane goals (robot_bringup
 #                       lane_controller): frenet (default; FollowLane: Frenet
@@ -105,8 +117,17 @@
 #                       with its max_speed_mps set to V, 3.0 m/s^2 along and
 #                       sideways), with --race-wheels, the lane fits at 15 Hz
 #                       (robot_bringup lane_fit_rate_hz) and Rover Speed Rate's
-#                       yaw-rate clamp at 2.2 rad/s (px4_bringup
-#                       speed_rate_params:=config/sim_race_speed_rate.yaml).
+#                       yaw-rate clamp at 2.2 rad/s and its limit on how fast the speed
+#                       setpoint falls, 6.0 m/s^2 on /clock time (px4_bringup
+#                       speed_rate_params:=config/sim_race_speed_rate.yaml); the marker
+#                       fit rests only on near and fresh markers (within 5.0 m of the rover, first
+#                       seen within 5.0 m of driving) and gives the position only (robot_bringup
+#                       marker_fit_radius_m), the course filter allows for 0.053 m per sqrt(m) of
+#                       odometry drift along the lane (1 % over the 28 m between marker pairs;
+#                       robot_bringup course_sigma_along_m_per_sqrt_m), the lane poses' covariance
+#                       is taken without the matcher's 0.5 m position prior (robot_bringup
+#                       course_lane_prior_sigma_xy_m) and RTAB-Map detects at
+#                       12 Hz (see --rtabmap-detection-rate).
 #                       SPEED_PROFILE=race and MAX_SPEED_MPS=V in session.env.
 #                       No stop for obstacles at this speed (see the profile's
 #                       header). Not with --rover-speed; speed_rate only.
@@ -221,6 +242,7 @@ START_PLACE=""
 LANE_MARKINGS="true"
 SURVEY_ERROR=""
 ODOM_DRIFT=""
+RTABMAP_DETECTION_RATE=""
 LANE_CONTROLLER="frenet"
 # Speed profile (see Speed in the header): "sim" = the simulator's (default), "rover" = the
 # real rover's (--rover-speed), "race" = the simulator's race profile (--race-speed V). Written
@@ -271,6 +293,8 @@ while [[ $# -gt 0 ]]; do
         --markers-first-only) MARKERS_FIRST_ONLY="true"; shift ;;
         --sim-odom-drift)   need_value "$@"; ODOM_DRIFT="$2"; shift 2 ;;
         --sim-odom-drift=*) ODOM_DRIFT="${1#--sim-odom-drift=}"; shift ;;
+        --rtabmap-detection-rate)   need_value "$@"; RTABMAP_DETECTION_RATE="$2"; shift 2 ;;
+        --rtabmap-detection-rate=*) RTABMAP_DETECTION_RATE="${1#--rtabmap-detection-rate=}"; shift ;;
         --lane-controller)   need_value "$@"; LANE_CONTROLLER="$2"; shift 2 ;;
         --lane-controller=*) LANE_CONTROLLER="${1#--lane-controller=}"; shift ;;
         --course-start)   need_value "$@"; COURSE_START="$2"; shift 2 ;;
@@ -314,6 +338,8 @@ done
     || { echo "ERROR: --marker-survey-error must be SIGMA[,SEED], e.g. 0.03,7" >&2; exit 2; }
 [[ -z "${ODOM_DRIFT}" || "${ODOM_DRIFT}" =~ ^[0-9]*\.?[0-9]+,-?[0-9]*\.?[0-9]+$ ]] \
     || { echo "ERROR: --sim-odom-drift must be SCALE,YAW_DEG_PER_M, e.g. 1.02,0.3" >&2; exit 2; }
+[[ -z "${RTABMAP_DETECTION_RATE}" || "${RTABMAP_DETECTION_RATE}" =~ ^[0-9]*\.?[0-9]+$ ]] \
+    || { echo "ERROR: --rtabmap-detection-rate must be a number in Hz, e.g. 15" >&2; exit 2; }
 [[ "${LANE_CONTROLLER}" == "mppi" || "${LANE_CONTROLLER}" == "frenet" ]] \
     || { echo "ERROR: --lane-controller must be mppi or frenet" >&2; exit 2; }
 NUM='-?[0-9]*\.?[0-9]+'
@@ -631,6 +657,10 @@ if [[ "${COURSE}" != "none" && -n "${COURSE}" ]]; then
     fi
     [[ -z "${RACE_SAMPLES}" || "${RACE_LINE}" == "true" ]] \
         || { echo "ERROR: --race-samples needs --race-speed on a course with a race line (${COURSE} has none beside it)" >&2; exit 2; }
+    # The record is written inside the control cycle (openspec add-race-track, task 6.6: a plan
+    # that writes it takes 6 to 9 ms longer), so a lap with it is not a lap that proves something.
+    [[ -z "${RACE_SAMPLES}" ]] \
+        || echo "NOTE: --race-samples: the candidate record is written inside the control cycle (plans take longer). Laps of this session are for diagnosis and plots, not for a proof."
     [[ -z "${RACE_COMBINED_ACCEL}" || "${RACE_LINE}" == "true" ]] \
         || { echo "ERROR: --race-combined-accel needs --race-speed on a course with a race line (${COURSE} has none beside it)" >&2; exit 2; }
     if [[ -n "${SURVEY_ERROR}" ]]; then
@@ -678,6 +708,9 @@ WHEEL_VELOCITY_LIMIT=""
 RACE_SOURCE_FILE="/workspace/install/ackermann_nav2_bringup/share/ackermann_nav2_bringup/config/nav2_params_sim_race.yaml"
 RACE_SPEED_RATE_FILE=""
 LANE_FIT_RATE_HZ=""
+MARKER_FIT_RADIUS_M=""
+COURSE_SIGMA_ALONG=""
+COURSE_LANE_PRIOR_SIGMA=""
 MAX_SPEED_MPS=""
 if [[ "${SPEED_PROFILE}" == "race" ]]; then
     NAV2_SPEED_FILE="${CT_DIR}/nav2_params_sim_race.yaml"
@@ -685,8 +718,17 @@ if [[ "${SPEED_PROFILE}" == "race" ]]; then
     WHEEL_VELOCITY_LIMIT="400"
     RACE_SPEED_RATE_FILE="/workspace/install/px4_bringup/share/px4_bringup/config/sim_race_speed_rate.yaml"
     LANE_FIT_RATE_HZ="15"
+    MARKER_FIT_RADIUS_M="5.0"
+    # 1 % of scale error over the 28 m between two marker pairs of race_original, as a random walk:
+    # 0.01 * sqrt(28). The node's own 0.02 states 0.03 to 0.09 m where a drift lap had 0.03 to 0.27 m
+    # (openspec add-race-track, design D16).
+    COURSE_SIGMA_ALONG="0.053"
+    # lane_marking_localizer's prior_sigma_xy_m; taken out of the lane poses' covariance so that a
+    # straight does not make the filter surer along the lane.
+    COURSE_LANE_PRIOR_SIGMA="0.5"
+    [[ -n "${RTABMAP_DETECTION_RATE}" ]] || RTABMAP_DETECTION_RATE="12"
     MAX_SPEED_MPS="${RACE_SPEED}"
-    SPEED_LABEL="RACE profile (--race-speed, SIMULATOR ONLY): lanes up to ${RACE_SPEED} m/s, 3.0 m/s^2 along and sideways, no stop for obstacles above ~2.1 m/s; race wheels 12.5 m/s at full throttle, PX4 speed limit 10.5 m/s; lane fits 15 Hz; yaw-rate clamp 2.2 rad/s"
+    SPEED_LABEL="RACE profile (--race-speed, SIMULATOR ONLY): lanes up to ${RACE_SPEED} m/s, 3.0 m/s^2 along and sideways, no stop for obstacles above ~2.1 m/s; race wheels 12.5 m/s at full throttle, PX4 speed limit 10.5 m/s; lane fits 15 Hz; yaw-rate clamp 2.2 rad/s; speed fall limit 6.0 m/s^2; lane poses without the matcher's 0.5 m prior; marker fit on near and fresh markers (5.0 m), position only; drift along the lane 0.053 m/sqrt(m); RTAB-Map detection ${RTABMAP_DETECTION_RATE} Hz"
 elif [[ "${SPEED_PROFILE}" == "sim" ]]; then
     PX4_SITL_SPEED_ARGS=(--fast-wheels)
     SPEED_LABEL="simulator profile: lanes up to 2.0 m/s (0.30 m/s at least), 3.85 m/s at full throttle"
@@ -785,8 +827,8 @@ fi
 # predates them fails here instead of in a launch pane. The drive calibration
 # is RoverManual's (manual mode only).
 if [[ "${SPEED_PROFILE}" == "race" ]]; then
-    in_ct "test -f '${RACE_SOURCE_FILE}' && test -f '${RACE_SPEED_RATE_FILE}' && grep -q \"'lane_fit_rate_hz'\" /workspace/install/robot_bringup/share/robot_bringup/launch/robot_bringup.launch.py && grep -q \"'speed_rate_params'\" /workspace/install/px4_bringup/share/px4_bringup/launch/px4_bringup.launch.py" \
-        || { echo "ERROR: the race profile is not installed (${RACE_SOURCE_FILE}, ${RACE_SPEED_RATE_FILE}, robot_bringup lane_fit_rate_hz, px4_bringup speed_rate_params: build ackermann_nav2_bringup, px4_bringup and robot_bringup)" >&2; exit 2; }
+    in_ct "test -f '${RACE_SOURCE_FILE}' && test -f '${RACE_SPEED_RATE_FILE}' && grep -q \"'lane_fit_rate_hz'\" /workspace/install/robot_bringup/share/robot_bringup/launch/robot_bringup.launch.py && grep -q \"'marker_fit_radius_m'\" /workspace/install/robot_bringup/share/robot_bringup/launch/robot_bringup.launch.py && grep -q \"'course_sigma_along_m_per_sqrt_m'\" /workspace/install/robot_bringup/share/robot_bringup/launch/robot_bringup.launch.py && grep -q \"'course_lane_prior_sigma_xy_m'\" /workspace/install/robot_bringup/share/robot_bringup/launch/robot_bringup.launch.py && grep -q \"'speed_rate_params'\" /workspace/install/px4_bringup/share/px4_bringup/launch/px4_bringup.launch.py" \
+        || { echo "ERROR: the race profile is not installed (${RACE_SOURCE_FILE}, ${RACE_SPEED_RATE_FILE}, robot_bringup lane_fit_rate_hz, marker_fit_radius_m, course_sigma_along_m_per_sqrt_m and course_lane_prior_sigma_xy_m, px4_bringup speed_rate_params: build ackermann_nav2_bringup, px4_bringup and robot_bringup)" >&2; exit 2; }
 fi
 if [[ "${SPEED_PROFILE}" == "sim" ]]; then
     NEEDED_FILES="test -f '${NAV2_SPEED_FILE}'"
@@ -840,7 +882,9 @@ echo "  tmux session:  ${NAME}    logs: ${STATE_DIR}"
 echo ""
 
 # Throwaway RTAB-Map database and the parameter file that points to it.
-in_ct "rm -rf '${CT_DIR}' && mkdir -p '${CT_DIR}' && printf '%s\n' '/**:' '  ros__parameters:' '    database_path: \"${CT_DIR}/rtabmap.db\"' > '${CT_DIR}/rtabmap_db.yaml'" \
+RTABMAP_RATE_LINE=""
+[[ -z "${RTABMAP_DETECTION_RATE}" ]] || RTABMAP_RATE_LINE="    Rtabmap/DetectionRate: \"${RTABMAP_DETECTION_RATE}\""
+in_ct "rm -rf '${CT_DIR}' && mkdir -p '${CT_DIR}' && printf '%s\n' '/**:' '  ros__parameters:' '    database_path: \"${CT_DIR}/rtabmap.db\"' '${RTABMAP_RATE_LINE}' > '${CT_DIR}/rtabmap_db.yaml'" \
     || fail "could not prepare ${CT_DIR} in the container"
 # Race profile: the installed file with the step's top speed (FollowLane max_speed_mps and the
 # velocity smoother's forward limit); every other value as installed.
@@ -922,6 +966,9 @@ SIM_CMD+=" lane_controller:=${LANE_CONTROLLER} drive_mode:=${DRIVE_MODE}"
 [[ "${BAY_PARKING}" != "true" ]] || SIM_CMD+=" bay_parking:=true"
 [[ "${SPEED_PROFILE}" != "sim" && "${SPEED_PROFILE}" != "race" ]] || SIM_CMD+=" nav2_speed_params:=${NAV2_SPEED_FILE}"
 [[ -z "${LANE_FIT_RATE_HZ}" ]] || SIM_CMD+=" lane_fit_rate_hz:=${LANE_FIT_RATE_HZ}"
+[[ -z "${MARKER_FIT_RADIUS_M}" ]] || SIM_CMD+=" marker_fit_radius_m:=${MARKER_FIT_RADIUS_M}"
+[[ -z "${COURSE_SIGMA_ALONG}" ]] || SIM_CMD+=" course_sigma_along_m_per_sqrt_m:=${COURSE_SIGMA_ALONG}"
+[[ -z "${COURSE_LANE_PRIOR_SIGMA}" ]] || SIM_CMD+=" course_lane_prior_sigma_xy_m:=${COURSE_LANE_PRIOR_SIGMA}"
 [[ -z "${ODOM_DRIFT}" ]] || SIM_CMD+=" sim_odom_drift:=${ODOM_DRIFT}"
 [[ -z "${WHEEL_VELOCITY_LIMIT}" ]] || SIM_CMD+=" wheel_velocity_limit:=${WHEEL_VELOCITY_LIMIT}"
 if [[ -n "${SPAWN}" ]]; then

@@ -137,7 +137,7 @@ def launch_lines(*args):
     script = ('set -euo pipefail\nset -- ' + ' '.join(args) + '\n' + options + speed +
               'CT_DIR=/tmp/s COURSE_ARGS=course:=x GAZEBO_ARGS=-s\n' + sim + '\n' + px4b +
               '\necho "SIM $SIM_CMD"\necho "PX4 ${PX4_SITL_SPEED_ARGS[*]-}"\necho "PX4B $PX4B_CMD"\n'
-              'echo "MAX ${MAX_SPEED_MPS}"\n')
+              'echo "MAX ${MAX_SPEED_MPS}"\necho "RATE ${RTABMAP_DETECTION_RATE}"\n')
     r = subprocess.run(['bash', '-c', 'CT_DIR=/tmp/s\n' + script], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     return dict(line.split(' ', 1) for line in r.stdout.splitlines())
@@ -147,17 +147,26 @@ def launch_lines(*args):
                          ids=lambda a: ' '.join(a) or 'default')
 def test_without_the_race_switch_no_race_value(args):
     out = launch_lines(*args)
-    for what in ('race', 'lane_fit_rate_hz', 'speed_rate_params', 'wheel_velocity_limit'):
+    for what in ('race', 'lane_fit_rate_hz', 'marker_fit_radius_m', 'course_sigma_along_m_per_sqrt_m',
+                 'course_lane_prior_sigma_xy_m', 'speed_rate_params', 'wheel_velocity_limit'):
         assert what not in ''.join(out.values())
     assert out['PX4'] == ('' if '--rover-speed' in args else '--fast-wheels') and out['MAX'] == ''
+    assert out['RATE'] == ''   # RTAB-Map's own 1 Hz
+
+
+def test_race_detection_rate_option_overrides_the_default():
+    assert launch_lines('--race-speed', '5', '--rtabmap-detection-rate', '15')['RATE'] == '15'
+    assert launch_lines('--rtabmap-detection-rate', '15')['RATE'] == '15'
 
 
 def test_race_speed_launch_lines():
     out = launch_lines('--race-speed', '5')
     assert out['PX4'] == '--race-wheels' and out['MAX'] == '5'
     for arg in ('nav2_speed_params:=/tmp/s/nav2_params_sim_race.yaml', 'lane_fit_rate_hz:=15',
-                'wheel_velocity_limit:=400'):
+                'wheel_velocity_limit:=400', 'marker_fit_radius_m:=5.0',
+                'course_sigma_along_m_per_sqrt_m:=0.053', 'course_lane_prior_sigma_xy_m:=0.5'):
         assert f' {arg}' in out['SIM']
+    assert out['RATE'] == '12'   # every third simulated camera frame (0.099 s); 10 gave every fourth
     assert 'lane_borrow:=true' not in out['SIM']
     assert out['PX4B'].endswith('config/sim_race_speed_rate.yaml')
 

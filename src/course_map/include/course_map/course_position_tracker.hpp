@@ -191,6 +191,15 @@ public:
   // Returns the weight of the old state (covariance intersection), 0 when the
   // fit replaced the state (the position was not confirmed).
   double marker_fit(const Transform2 & z, const Mat3 & R, const Transform2 & q, bool have_q, double t);
+  // A marker fit on near markers, taken as the position of their centre only (no heading): p =
+  // the centre in the ref frame, z = where the fit puts it on the course, sigma_m per axis; q =
+  // ref -> base now (motion noise; have_q false when unknown). Only for a confirmed position
+  // with a started filter: returns 1 and does nothing otherwise (the caller sends such a fit
+  // through marker_fit, which replaces the state). Returns the weight of the old state.
+  // independent: the first fit on new markers (CourseMapFilter::update_point).
+  double marker_point(
+    const Point2 & z, const Point2 & p, double sigma_m, const Transform2 & q, bool have_q, double t,
+    bool independent = false);
   // Drop everything: position unknown; detail says why.
   void reset(const std::string & detail);
   // A lane pose (base in course at the image stamp) with q = ref -> base at

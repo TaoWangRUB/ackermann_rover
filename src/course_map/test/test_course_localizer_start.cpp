@@ -194,16 +194,18 @@ protected:
     return value(key) == v;
   }
 
-  void send_labels(const Pose & T)
+  // scale: the markers that much farther apart than the course has them (1 = as the course).
+  // id_offset: the markers' ids that much higher (the course has ids 1 to 3 and 4 to 6 here).
+  void send_labels(const Pose & T, double scale = 1.0, int id_offset = 0)
   {
     const Pose Ti = inverse(T);
     visualization_msgs::msg::MarkerArray a;
-    const double xs[3] = {0.0, 1.0, 0.0}, ys[3] = {0.0, 0.0, 1.0};
+    const double xs[3] = {0.0, scale, 0.0}, ys[3] = {0.0, 0.0, scale};
     for (int i = 0; i < 3; ++i) {
       visualization_msgs::msg::Marker m;
       m.header.frame_id = map_;
       m.ns = "landmarks";
-      m.id = -(i + 1);
+      m.id = -(i + 1 + id_offset);
       const Pose p = compose(Ti, Pose{xs[i], ys[i], 0.0});
       m.pose.position.x = p.x;
       m.pose.position.y = p.y;
@@ -858,6 +860,132 @@ TEST_F(LocalizerStart, MarkerFitsBackThePositionWhileTheLaneNodeIsSilent)
   EXPECT_NE(status_.find(";detail=no longer backed: no lane frame and no marker fit for "), std::string::npos)
     << status_;
   EXPECT_NE(status_.find(" s (lane camera or lane node silent)"), std::string::npos) << status_;
+}
+
+TEST_F(LocalizerStart, NearMarkerFitKeepsTheHeadingOnceConfirmedAndFarMarkersChangeNothing)
+{
+  // Marker sigmas far below the state's: the filter then takes what it is handed (covariance
+  // intersection, weight near 0 for the old state), so the test sees whether that was the
+  // turned fit or the position of its markers' centre. With the default sigmas it takes
+  // nothing from a fit in this fixture, turned or not.
+  start(true, kPlaceStart + std::vector<std::string>{"-p", "marker_fit_radius_m:=5.0",
+      "-p", "marker_sigma_xy_m:=0.001", "-p", "marker_sigma_yaw_deg:=0.01"});
+  ASSERT_TRUE(wait_value("position", "unconfirmed", 5.0)) << status_;
+  for (int i = 0; i < 6; ++i) {
+    send_lane_pose(kRover);
+    spin_for(0.1);
+  }
+  ASSERT_TRUE(wait_value("position", "confirmed", 3.0)) << status_;
+  spin_for(0.3);
+  const double x0 = std::stod(value("x")), y0 = std::stod(value("y")), yaw0 = std::stod(value("yaw_deg"));
+
+  // (a) The markers near the rover, turned by 3 deg about their centre: a valid fit with 3 deg
+  // more yaw. Taken as a transform it would turn the estimate by 3 deg (and move course -> map
+  // with it). Fused as the position of its centre: the centre is where the estimate has it, nothing moves.
+  const Pose ti = inverse(course_map_truth());
+  const Pose centre = compose(ti, Pose{1.0 / 3.0, 1.0 / 3.0, 0.0});
+  const double c = std::cos(3.0 * kDeg), s = std::sin(3.0 * kDeg);
+  const double dx = ti.x - centre.x, dy = ti.y - centre.y;
+  send_labels(inverse(Pose{centre.x + c * dx - s * dy, centre.y + s * dx + c * dy, ti.yaw + 3.0 * kDeg}));
+  spin_for(0.5);
+  ASSERT_EQ(value("markers_used"), "3") << status_;
+  EXPECT_GT(std::stod(value("marker_fit_weight")), 0.5) << status_;   // fused as the position of its centre
+  EXPECT_NEAR(std::fabs(std::stod(value("fused_minus_fit_yaw_deg"))), 3.0, 0.1) << status_;
+  EXPECT_NEAR(std::stod(value("yaw_deg")), yaw0, 0.05) << status_;
+  EXPECT_NEAR(std::stod(value("x")), x0, 0.005) << status_;
+  EXPECT_NEAR(std::stod(value("y")), y0, 0.005) << status_;
+
+  // (b) Landmarks more than 5 m from the rover: no new fit, the position stays.
+  const std::string x = value("x"), y = value("y"), yaw = value("yaw_deg");
+  const Pose truth = course_map_truth();
+  send_labels(Pose{truth.x + 10.0, truth.y, truth.yaw});
+  spin_for(1.0);
+  const std::string tail = "no new fit, position kept";
+  ASSERT_GE(status_.size(), tail.size()) << status_;
+  EXPECT_EQ(status_.compare(status_.size() - tail.size(), tail.size(), tail), 0) << status_;
+  EXPECT_EQ(value("state"), "initialised") << status_;
+  EXPECT_EQ(value("x"), x);
+  EXPECT_EQ(value("y"), y);
+  EXPECT_EQ(value("yaw_deg"), yaw);
+}
+
+TEST_F(LocalizerStart, NearMarkerFitStartsThePositionWholeAndAnInvalidOneKeepsIt)
+{
+  // With the radius on, a position that is not confirmed still takes the fit as a whole,
+  // heading included (a position measurement needs a state to correct): the race start by
+  // the markers in view.
+  start(true, {"-p", "marker_fit_radius_m:=5.0"});
+  spin_for(1.0);
+  const Pose truth = course_map_truth();
+  send_labels(truth);
+  ASSERT_TRUE(wait_value("position", "confirmed", 5.0)) << status_;
+  spin_for(0.6);
+  EXPECT_EQ(value("source"), "markers");
+  EXPECT_NEAR(std::stod(value("x")), truth.x, 0.005) << status_;
+  EXPECT_NEAR(std::stod(value("y")), truth.y, 0.005) << status_;
+  EXPECT_NEAR(std::stod(value("yaw_deg")), truth.yaw / kDeg, 0.05) << status_;
+
+  // The same markers 1.5 times as far apart: no valid fit on them. The position is kept; a
+  // marker position without the radius is dropped by an invalid fit.
+  const std::string x = value("x"), y = value("y"), yaw = value("yaw_deg");
+  send_labels(truth, 1.5);
+  spin_for(1.0);
+  const std::string tail = ", position kept";
+  ASSERT_GE(status_.size(), tail.size()) << status_;
+  EXPECT_EQ(status_.compare(status_.size() - tail.size(), tail.size(), tail), 0) << status_;
+  EXPECT_EQ(value("state"), "initialised") << status_;
+  EXPECT_EQ(value("position"), "confirmed") << status_;
+  EXPECT_EQ(value("x"), x);
+  EXPECT_EQ(value("y"), y);
+  EXPECT_EQ(value("yaw_deg"), yaw);
+}
+
+TEST_F(LocalizerStart, TheStartFitsOwnMarkersAgainAreNotAnIndependentMeasurement)
+{
+  // The position rests on the markers of the start fit (taken as a whole transform): the
+  // same markers again are no new information, their ids are remembered from that fit too.
+  start(true, {"-p", "marker_fit_radius_m:=5.0"});
+  spin_for(1.0);
+  const Pose truth = course_map_truth();
+  send_labels(truth);
+  ASSERT_TRUE(wait_value("position", "confirmed", 5.0)) << status_;
+  spin_for(0.6);
+  EXPECT_EQ(value("marker_fit_weight"), "1.000") << status_;   // the start fit, taken whole
+  send_labels(truth);
+  spin_for(0.8);
+  std::printf("start markers again: weight %s\n", value("marker_fit_weight").c_str());
+  EXPECT_NE(value("marker_fit_weight"), "1.000") << status_;
+}
+
+TEST_F(LocalizerStart, NewMarkersAreAnIndependentMeasurementAndTheSameOnesAgainAreNot)
+{
+  // Second set of markers (ids 4 to 6, same places). The first fit confirms the position; a fit
+  // on other ids is new information (weight 1.000, a Kalman update); the same ids again repeat
+  // it (covariance intersection).
+  start(true, {"-p", "marker_fit_radius_m:=5.0", "-p", "marker_ids:=[1, 2, 3, 4, 5, 6]",
+      "-p", "marker_x:=[0.0, 1.0, 0.0, 0.0, 1.0, 0.0]", "-p", "marker_y:=[0.0, 0.0, 1.0, 0.0, 0.0, 1.0]"});
+  spin_for(1.0);
+  const Pose truth = course_map_truth();
+  send_labels(truth);
+  ASSERT_TRUE(wait_value("position", "confirmed", 5.0)) << status_;
+  spin_for(0.6);
+  const double x0 = std::stod(value("x"));
+  const Pose shifted{truth.x + 0.10, truth.y, truth.yaw};
+  send_labels(shifted, 1.0, 3);
+  spin_for(0.8);
+  const double x1 = std::stod(value("x"));
+  const std::string w1 = value("marker_fit_weight");
+  send_labels(shifted, 1.0, 3);
+  spin_for(0.8);
+  const double x2 = std::stod(value("x"));
+  const std::string w2 = value("marker_fit_weight");
+  std::printf("new ids: moved %.5f m of 0.10, weight %s; same ids again: moved %.5f m, weight %s\n",
+    x1 - x0, w1.c_str(), x2 - x1, w2.c_str());
+  EXPECT_EQ(w1, "1.000") << status_;
+  // 0.05 m: a 0.05 m state (the start fit) against a 0.05 m marker position.
+  EXPECT_NEAR(x1 - x0, 0.05, 0.005) << status_;
+  EXPECT_NEAR(x2, x1, 0.002) << status_;
+  EXPECT_NE(w2, "1.000") << status_;
 }
 
 }  // namespace

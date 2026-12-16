@@ -437,6 +437,32 @@ ARGUMENTS = [
                     '--race-speed: 0.67 m between fits at 10 m/s instead of 2.0 m).',
     ),
     DeclareLaunchArgument(
+        'marker_fit_radius_m',
+        default_value='',
+        description='Empty (default) = course_localizer\'s marker fit rests on all landmarks (its own '
+                    'marker_fit_radius_m 0). Only the simulator\'s race speed profile sets it (5.0, '
+                    'start_sim_session.sh --race-speed): the fit then rests only on markers within this '
+                    'distance of the rover AND first seen within this distance of driving, where the map '
+                    'is not yet bent by odometry drift; such a fit gives the position, not the heading.',
+    ),
+    DeclareLaunchArgument(
+        'course_lane_prior_sigma_xy_m',
+        default_value='',
+        description='Empty (default) = course_localizer\'s own lane_pose_prior_sigma_xy_m (0 = off: a lane '
+                    'pose\'s covariance is used as it comes). Only the simulator\'s race speed profile sets it '
+                    '(0.5, start_sim_session.sh --race-speed): the matcher\'s position prior is taken out of '
+                    'the lane poses\' covariance, so a straight does not make the filter surer along the '
+                    'lane. Also the lane_marking_localizer\'s prior_sigma_xy_m, so both use one number.',
+    ),
+    DeclareLaunchArgument(
+        'course_sigma_along_m_per_sqrt_m',
+        default_value='',
+        description='Empty (default) = course_localizer\'s own process_sigma_along_m_per_sqrt_m (0.02). Only '
+                    'the simulator\'s race speed profile sets it (0.053, start_sim_session.sh --race-speed): '
+                    'the odometry drift along the lane the filter allows for, as a random walk that covers '
+                    'a scale error of 1 % over the 28 m between two marker pairs of the race course.',
+    ),
+    DeclareLaunchArgument(
         'lane_frame_dump',
         default_value='',
         description='DIAGNOSIS, empty = off. A path (in the container): lane_marking_localizer appends every '
@@ -661,6 +687,24 @@ def _course_setup(context):
                                        f'{mid}: ({dx:+.3f}, {dy:+.3f})' for mid, (dx, dy)
                                        in sorted(shifted['shifts'].items())) + ' m; the world keeps them true'))
 
+    # The radius of the marker fit and the drift along the lane only when the launch names them (the race
+    # profile); else the node's own.
+    fit_radius = LaunchConfiguration('marker_fit_radius_m').perform(context).strip()
+    if fit_radius:
+        localizer_overrides.update(marker_fit_radius_m=float(fit_radius))
+        actions.append(LogInfo(msg=f'course: marker fit on markers within {float(fit_radius):g} m of the '
+                                   'rover (marker_fit_radius_m)'))
+    sigma_along = LaunchConfiguration('course_sigma_along_m_per_sqrt_m').perform(context).strip()
+    if sigma_along:
+        localizer_overrides.update(process_sigma_along_m_per_sqrt_m=float(sigma_along))
+        actions.append(LogInfo(msg=f'course: odometry drift along the lane {float(sigma_along):g} m per '
+                                   'sqrt(m) (process_sigma_along_m_per_sqrt_m)'))
+    lane_prior = LaunchConfiguration('course_lane_prior_sigma_xy_m').perform(context).strip()
+    if lane_prior:
+        localizer_overrides.update(lane_pose_prior_sigma_xy_m=float(lane_prior))
+        actions.append(LogInfo(msg=f'course: the matcher\'s position prior ({float(lane_prior):g} m) taken '
+                                   'out of the lane poses\' covariance (lane_pose_prior_sigma_xy_m)'))
+
     # Lane markings: with painted lines in the course and lane_markings:=true.
     lines = 0
     if 'lane_map' in files:
@@ -687,6 +731,8 @@ def _course_setup(context):
         # The fit rate only when the launch names one (the race profile); else the node's own.
         rate = LaunchConfiguration('lane_fit_rate_hz').perform(context).strip()
         lane_rate = {'max_rate_hz': float(rate)} if rate else {}
+        if lane_prior:   # the same number as course_localizer's lane_pose_prior_sigma_xy_m
+            lane_rate['prior_sigma_xy_m'] = float(lane_prior)
         if rate:
             actions.append(LogInfo(msg=f'course: lane fits at most {float(rate):g} Hz (lane_fit_rate_hz)'))
         actions.append(Node(

@@ -7,6 +7,8 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
+#include <string>
 
 #include "course_map/course_map_filter.hpp"
 
@@ -14,6 +16,7 @@ using course_map::compose;
 using course_map::CourseMapFilter;
 using course_map::FilterOptions;
 using course_map::Mat3;
+using course_map::Point2;
 using course_map::Transform2;
 
 namespace
@@ -382,4 +385,365 @@ TEST(CourseMapFilter, TimeDriftOffAddsNothingAndKeepsTheClock)
   EXPECT_DOUBLE_EQ(a.state().x, b.state().x);
   EXPECT_DOUBLE_EQ(a.state().y, b.state().y);
   EXPECT_DOUBLE_EQ(a.state().yaw, b.state().yaw);
+}
+
+namespace
+{
+
+// The rover at q = (60, 0) in the ref frame, true transform identity; its covariance in rover
+// terms (along u, across, yaw) as the transform's: P = J S J^T, J = [[I, -perp(q)], [0, 1]].
+struct PointCase
+{
+  // turn (rad): the same case with the course frame turned about its origin.
+  PointCase(double ux, double uy, double sigma_along, double turn_rad = 0.0)
+  : u{ux, uy}, turn(turn_rad)
+  {
+    const double a2 = sigma_along * sigma_along, c2 = 0.004 * 0.004, y2 = std::pow(0.28 * kDeg, 2);
+    const double S[9] = {a2 * ux * ux + c2 * uy * uy, (a2 - c2) * ux * uy, 0,
+      (a2 - c2) * ux * uy, a2 * uy * uy + c2 * ux * ux, 0, 0, 0, y2};
+    const double J[9] = {1, 0, 0, 0, 1, -60.0, 0, 0, 1};   // -perp(q) = (0, -60)
+    double P[9] = {};
+    for (int i = 0; i < 3; ++i) {
+      for (int j = 0; j < 3; ++j) {
+        for (int k = 0; k < 3; ++k) {
+          for (int l = 0; l < 3; ++l) {
+            P[3 * i + j] += J[3 * i + k] * S[3 * k + l] * J[3 * j + l];
+          }
+        }
+      }
+    }
+    // In the turned frame: state (0, 0, turn), covariance G P G^T with G = diag(R(turn), 1).
+    const double c = std::cos(turn), s = std::sin(turn);
+    const double G[9] = {c, -s, 0, s, c, 0, 0, 0, 1};
+    double Pt[9] = {};
+    for (int i = 0; i < 3; ++i) {
+      for (int j = 0; j < 3; ++j) {
+        for (int k = 0; k < 3; ++k) {
+          for (int l = 0; l < 3; ++l) {
+            Pt[3 * i + j] += G[3 * i + k] * P[3 * k + l] * G[3 * j + l];
+          }
+        }
+      }
+    }
+    f.init(Transform2{0, 0, turn}, Mat3{Pt[0], Pt[1], Pt[2], Pt[3], Pt[4], Pt[5], Pt[6], Pt[7], Pt[8]}, 0.0);
+    p = Point2{60.0 + 2.0 * ux, 2.0 * uy};
+    const Point2 zu{p.x + 0.10 * ux, p.y + 0.10 * uy};
+    z = Point2{c * zu.x - s * zu.y, s * zu.x + c * zu.y};
+  }
+  // How far the rover's position (state applied to q = (60, 0)) moved, in the unturned frame.
+  Point2 rover() const
+  {
+    const auto & x = f.state();
+    const double c = std::cos(turn), s = std::sin(turn);
+    const double dx = x.x + std::cos(x.yaw) * 60.0 - c * 60.0, dy = x.y + std::sin(x.yaw) * 60.0 - s * 60.0;
+    return {c * dx + s * dy, -s * dx + c * dy};
+  }
+  double along() const {return rover().x * u[0] + rover().y * u[1];}
+  double across() const {return -rover().x * u[1] + rover().y * u[0];}
+  double yaw_change() const {return f.state().yaw - turn;}
+  // u^T of the rover position's covariance: position = translation + R q, d/dyaw along u = 60 u_y.
+  double along_var() const
+  {
+    const double c = std::cos(turn), s = std::sin(turn);
+    const double v[3] = {c * u[0] - s * u[1], s * u[0] + c * u[1], 60.0 * u[1]};
+    double var = 0.0;
+    for (int i = 0; i < 3; ++i) {
+      for (int j = 0; j < 3; ++j) {
+        var += v[i] * f.covariance()[static_cast<std::size_t>(3 * i + j)] * v[j];
+      }
+    }
+    return var;
+  }
+  CourseMapFilter f;
+  double u[2];
+  double turn;
+  Point2 p, z;
+};
+
+}  // namespace
+
+TEST(CourseMapFilter, PointMeasurementMovesTheRoverTheSameOnEveryLane)
+{
+  PointCase radial(1, 0, 0.15), tangential(0, 1, 0.15);
+  radial.f.update_point(radial.z, radial.p, 0.05, 0.0);
+  tangential.f.update_point(tangential.z, tangential.p, 0.05, 0.0);
+  RecordProperty("along_radial", std::to_string(radial.along()));
+  RecordProperty("along_tangential", std::to_string(tangential.along()));
+  for (const PointCase * c : {&radial, &tangential}) {
+    EXPECT_GE(c->along(), 0.05);
+    EXPECT_LT(std::abs(c->across()), 0.002);
+    EXPECT_LT(std::abs(c->f.state().yaw) / kDeg, 0.01);
+  }
+  EXPECT_NEAR(radial.along(), tangential.along(), 0.002);
+  // The same measurement again is not new information: the rover stays where the first one
+  // put it (short of the measurement) and the variance stays above the marker's.
+  const double first = tangential.along();
+  for (int i = 0; i < 20; ++i) {
+    tangential.f.update_point(tangential.z, tangential.p, 0.05, 0.0);
+  }
+  EXPECT_NEAR(tangential.along(), first, 1e-4);
+  EXPECT_LT(tangential.along(), 0.10);
+  EXPECT_GE(tangential.along_var(), std::pow(0.05, 2));
+}
+
+// What is taken follows the sigma the filter states at the marker: nothing while its
+// variance there (along plus across) is at most 3 marker variances; with the few millimetres
+// across of a rover on its lane that is 0.087 m along, and above it (r - 3) / (r - 1) of the
+// residual, r = (sigma along / marker sigma)^2. So the drift setting along has to be honest:
+// a 1 % drift over 25 m is 0.25 m.
+TEST(CourseMapFilter, PointMeasurementShareFollowsTheStatedSigmaAlong)
+{
+  PointCase low(0, 1, 0.08), honest(0, 1, 0.25);
+  EXPECT_EQ(low.f.update_point(low.z, low.p, 0.05, 0.0), 1.0);
+  EXPECT_LT(honest.f.update_point(honest.z, honest.p, 0.05, 0.0), 1.0);
+  EXPECT_NEAR(honest.along(), 0.10 * 22.0 / 24.0, 0.005);
+  EXPECT_LT(std::abs(honest.f.state().yaw) / kDeg, 0.01);
+}
+
+TEST(CourseMapFilter, PointMeasurementTakesNothingFromAWorseMarker)
+{
+  PointCase c(0, 1, 0.02);
+  const Transform2 x = c.f.state();
+  const Mat3 P = c.f.covariance();
+  EXPECT_EQ(c.f.update_point(c.z, c.p, 0.05, 0.0), 1.0);
+  EXPECT_EQ(c.f.state().x, x.x);
+  EXPECT_EQ(c.f.state().y, x.y);
+  EXPECT_EQ(c.f.state().yaw, x.yaw);
+  EXPECT_EQ(c.f.covariance(), P);
+}
+
+// The terms with sin(yaw) of the measurement count only where the course frame is turned
+// against the odometry's: the same case in turned coordinates gives the same step.
+TEST(CourseMapFilter, PointMeasurementIsTheSameInATurnedCourseFrame)
+{
+  PointCase ref(0, 1, 0.15);
+  ref.f.update_point(ref.z, ref.p, 0.05, 0.0);
+  for (const double turn : {0.5, 2.0, -2.5}) {
+    PointCase c(0, 1, 0.15, turn);
+    EXPECT_LT(c.f.update_point(c.z, c.p, 0.05, 0.0), 1.0) << turn;
+    EXPECT_NEAR(c.along(), ref.along(), 1e-5) << turn;
+    EXPECT_NEAR(c.across(), ref.across(), 1e-5) << turn;
+    EXPECT_NEAR(c.yaw_change(), ref.yaw_change(), 1e-6) << turn;
+    EXPECT_NEAR(c.along_var(), ref.along_var(), 1e-6) << turn;
+  }
+}
+
+// The first fit on new markers is independent of everything in the filter: a Kalman update
+// takes it whole (a 0.08 m state against a 0.05 m marker), the same fit again is not new.
+TEST(CourseMapFilter, PointMeasurementOfNewMarkersIsTakenAsIndependent)
+{
+  const double expected = 0.10 * 0.08 * 0.08 / (0.08 * 0.08 + 0.05 * 0.05);
+  const double var = 1.0 / (1.0 / (0.08 * 0.08) + 1.0 / (0.05 * 0.05));
+  PointCase c(0, 1, 0.08);
+  EXPECT_EQ(c.f.update_point(c.z, c.p, 0.05, 0.0, true), 0.0);
+  std::printf(
+    "independent: along %.5f (expected %.5f) across %.6f var %.6g (expected %.6g) yaw %.5f deg\n",
+    c.along(), expected, c.across(), c.along_var(), var, c.yaw_change() / kDeg);
+  EXPECT_NEAR(c.along(), expected, 0.02 * expected);
+  EXPECT_LT(std::abs(c.across()), 0.001);
+  EXPECT_NEAR(c.along_var(), var, 0.02 * var);
+  EXPECT_LT(std::abs(c.yaw_change()) / kDeg, 0.02);
+  const double first = c.along();
+  EXPECT_EQ(c.f.update_point(c.z, c.p, 0.05, 0.0, false), 1.0);
+  EXPECT_NEAR(c.along(), first, 1e-9);
+
+  PointCase t(0, 1, 0.08, 2.0);
+  EXPECT_EQ(t.f.update_point(t.z, t.p, 0.05, 0.0, true), 0.0);
+  std::printf("independent, turned 2.0 rad: along %.5f\n", t.along());
+  EXPECT_NEAR(t.along(), expected, 0.02 * expected);
+
+  // A marker off across the lane (the heading is x): the lines hold across and the heading.
+  PointCase a(1, 0, 0.08);
+  a.z = Point2{a.p.x, a.p.y + 0.05};
+  EXPECT_EQ(a.f.update_point(a.z, a.p, 0.05, 0.0, true), 0.0);
+  const double moved = std::hypot(a.rover().x, a.rover().y);
+  std::printf("independent, 0.05 m across: moved %.6f m, yaw %.5f deg\n", moved, a.yaw_change() / kDeg);
+  EXPECT_LT(moved, 0.005);
+  EXPECT_LT(std::abs(a.yaw_change()) / kDeg, 0.15);
+}
+
+// Both components of the point are fused: an isotropic 0.08 m state, the point at the ref
+// origin (no lever for the heading), 0.05 m off in a 3-4-5 direction.
+TEST(CourseMapFilter, PointMeasurementOfNewMarkersMovesTheStateInBothDirections)
+{
+  CourseMapFilter f;
+  f.init(Transform2{0.0, 0.0, 0.0}, Mat3{0.0064, 0, 0, 0, 0.0064, 0, 0, 0, 1e-6}, 0.0);
+  EXPECT_EQ(f.update_point(Point2{0.03, 0.04}, Point2{0.0, 0.0}, 0.05, 0.0, true), 0.0);
+  const double gain = 0.0064 / (0.0064 + 0.0025);
+  std::printf("both directions: x %.6f (expected %.6f) y %.6f (expected %.6f)\n",
+    f.state().x, gain * 0.03, f.state().y, gain * 0.04);
+  EXPECT_NEAR(f.state().x, gain * 0.03, 1e-7);
+  EXPECT_NEAR(f.state().y, gain * 0.04, 1e-7);
+}
+
+// The independent update is gated on its Mahalanobis distance (point_gate_chi2 9.21). A fit
+// 0.5 m off along the lane against a sure filter (0.055 m: d2 = 45, and 0.12 m: d2 = 14.8) is
+// not taken whole: it gives exactly what covariance intersection gives. Against an unsure
+// filter (0.27 m: d2 = 3.3) it is taken.
+TEST(CourseMapFilter, PointMeasurementOfNewMarkersIsGated)
+{
+  auto off = [](PointCase & c) {c.z = Point2{c.p.x + 0.5 * c.u[0], c.p.y + 0.5 * c.u[1]};};
+  for (const double sigma : {0.055, 0.12}) {
+    PointCase gated(0, 1, sigma), ci(0, 1, sigma);
+    off(gated);
+    off(ci);
+    const double w_gated = gated.f.update_point(gated.z, gated.p, 0.05, 0.0, true);
+    const double w_ci = ci.f.update_point(ci.z, ci.p, 0.05, 0.0, false);
+    std::printf("gate, sigma %.3f: weight of the old state %.4f (CI %.4f), along %.4f (CI %.4f)\n",
+      sigma, w_gated, w_ci, gated.along(), ci.along());
+    EXPECT_GT(w_gated, 0.0) << sigma;
+    EXPECT_EQ(w_gated, w_ci) << sigma;
+    EXPECT_EQ(gated.along(), ci.along()) << sigma;
+    EXPECT_EQ(gated.along_var(), ci.along_var()) << sigma;
+  }
+  PointCase sure(0, 1, 0.055);
+  off(sure);
+  sure.f.update_point(sure.z, sure.p, 0.05, 0.0, true);
+  EXPECT_LT(std::abs(sure.along()), 0.02);   // 0.27 m without the gate (probe 2026-12-16)
+
+  PointCase unsure(0, 1, 0.27);
+  off(unsure);
+  EXPECT_EQ(unsure.f.update_point(unsure.z, unsure.p, 0.05, 0.0, true), 0.0);
+  const double expected = 0.5 * 0.27 * 0.27 / (0.27 * 0.27 + 0.05 * 0.05);
+  std::printf("gate, sigma 0.270: along %.4f (expected %.4f)\n", unsure.along(), expected);
+  EXPECT_NEAR(unsure.along(), expected, 0.02 * expected);
+}
+
+TEST(CourseMapFilter, PointMeasurementThatIsNotANumberIsNone)
+{
+  PointCase c(0, 1, 0.25);
+  const Transform2 x = c.f.state();
+  const Mat3 P = c.f.covariance();
+  const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+  EXPECT_EQ(c.f.update_point(Point2{nan, c.z.y}, c.p, 0.05, 0.0), 1.0);
+  EXPECT_EQ(c.f.update_point(c.z, Point2{c.p.x, inf}, 0.05, 0.0), 1.0);
+  EXPECT_EQ(c.f.state().x, x.x);
+  EXPECT_EQ(c.f.state().y, x.y);
+  EXPECT_EQ(c.f.state().yaw, x.yaw);
+  EXPECT_EQ(c.f.covariance(), P);
+}
+
+namespace
+{
+
+// R = (prior + data)^-1 of the lane matcher in a frame turned by `heading`: prior 0.5 m in x and y and
+// 10 deg in yaw, data across the heading 0.0043 m, yaw 0.28 deg, along 1 / sigma_along^2 (0 = nothing).
+Mat3 matcher_covariance(double heading, double data_along)
+{
+  const double prior_xy = 1.0 / (0.5 * 0.5), prior_yaw = 1.0 / std::pow(10.0 * kDeg, 2);
+  const double along = 1.0 / (prior_xy + data_along);
+  const double across = 1.0 / (prior_xy + 1.0 / (0.0043 * 0.0043));
+  const double yaw = 1.0 / (prior_yaw + 1.0 / std::pow(0.28 * kDeg, 2));
+  return course_map::cov_from_rover_sigmas(std::sqrt(along), std::sqrt(across), std::sqrt(yaw), heading);
+}
+
+}  // namespace
+
+TEST(CourseMapFilter, LanePosePriorTakenOutLeavesWhatTheLinesSay)
+{
+  const double heading = 30.0 * kDeg;
+  const Mat3 R = matcher_covariance(heading, 0.0);
+  auto check_symmetric = [](const Mat3 & M) {
+      EXPECT_NEAR(M[1], M[3], 1e-15);
+      EXPECT_NEAR(M[2], M[6], 1e-15);
+      EXPECT_NEAR(M[5], M[7], 1e-15);
+    };
+  const Mat3 W = course_map::without_position_prior(R, 0.5);
+  const auto s = course_map::rover_sigmas(W, heading);
+  EXPECT_GE(s.along, 50.0);
+  EXPECT_NEAR(s.across, 0.0043, 0.01 * 0.0043);
+  EXPECT_NEAR(s.yaw, 0.28 * kDeg, 0.01 * 0.28 * kDeg);
+  check_symmetric(W);
+  // The lines say something along the lane too (30 mm).
+  const Mat3 W2 = course_map::without_position_prior(matcher_covariance(heading, 1.0 / (0.03 * 0.03)), 0.5);
+  EXPECT_NEAR(course_map::rover_sigmas(W2, heading).along, 0.03, 0.01 * 0.03);
+  check_symmetric(W2);
+  // A covariance the lane node widened (times 3): along is none, across grows with the root of 3.
+  Mat3 R3 = R;
+  for (auto & v : R3) {
+    v *= 3.0;
+  }
+  const auto s3 = course_map::rover_sigmas(course_map::without_position_prior(R3, 0.5), heading);
+  EXPECT_GE(s3.along, 50.0);
+  EXPECT_NEAR(s3.across, std::sqrt(3.0) * 0.0043, 0.02 * std::sqrt(3.0) * 0.0043);
+  // Off: R as it is.
+  EXPECT_EQ(course_map::without_position_prior(R, 0.0), R);
+}
+
+TEST(CourseMapFilter, LanePosePriorTakenOutKeepsCorrelatedAcrossAndHeading)
+{
+  // As a lane pose comes: lines on a straight seen 0.5 to 2.0 m ahead, each point measuring the
+  // across offset plus its distance ahead times the heading (rows (0, 1, L) in the rover frame,
+  // 10 mm), so across and heading are strongly correlated. Information in (across, yaw):
+  // [[a, b], [b, c]].
+  const double w = 1.0 / (0.01 * 0.01), prior_xy = 1.0 / (0.5 * 0.5), prior_yaw = 1.0 / std::pow(10.0 * kDeg, 2);
+  double a = 0.0, b = 0.0, c = 0.0;
+  for (const double L : {0.5, 1.0, 1.5, 2.0}) {
+    a += w;
+    b += w * L;
+    c += w * L * L;
+  }
+  // Rover-frame covariance: the along variance, and the inverse of the (across, yaw) information.
+  auto cov = [](double along, double ia, double ib, double ic) {
+      const double det = ia * ic - ib * ib;
+      return Mat3{along, 0, 0, 0, ic / det, -ib / det, 0, -ib / det, ia / det};
+    };
+  auto turned = [](const Mat3 & M, double h) {   // G M G^T, G = diag(R(h), 1)
+      const double G[9] = {std::cos(h), -std::sin(h), 0, std::sin(h), std::cos(h), 0, 0, 0, 1};
+      Mat3 out{};
+      for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          for (int k = 0; k < 3; ++k) {
+            for (int l = 0; l < 3; ++l) {
+              out[static_cast<std::size_t>(3 * i + j)] +=
+                G[3 * i + k] * M[static_cast<std::size_t>(3 * k + l)] * G[3 * j + l];
+            }
+          }
+        }
+      }
+      return out;
+    };
+  const double h = 30.0 * kDeg;
+  const Mat3 published = turned(cov(1.0 / prior_xy, a + prior_xy, b, c + prior_yaw), h);
+  const Mat3 want = cov(0.0, a, b, c + prior_yaw);   // the lines and the yaw prior alone
+  ASSERT_LT(want[5] / std::sqrt(want[4] * want[8]), -0.9);
+  const Mat3 got = turned(course_map::without_position_prior(published, 0.5), -h);
+  EXPECT_GE(got[0], 50.0 * 50.0);
+  EXPECT_NEAR(got[4], want[4], 1e-3 * want[4]);
+  EXPECT_NEAR(got[5], want[5], 1e-3 * std::abs(want[5]));
+  EXPECT_NEAR(got[8], want[8], 1e-3 * want[8]);
+}
+
+TEST(CourseMapFilter, LanePosesOnAStraightDoNotMakeAlongSurer)
+{
+  // 40 lane poses 0.7 m apart on a straight, each the filter's own estimate of the rover (zero
+  // innovation) with the matcher's covariance and nothing from the lines along the lane. With the
+  // matcher's prior in it every pose is a new measurement of 0.5 m along and the filter's sigma along
+  // stays near a fixed value; without it the sigma along follows the odometry's drift.
+  auto run = [](bool prior_out) {
+      FilterOptions o;
+      o.q_along_per_m = 0.053 * 0.053;
+      CourseMapFilter f(o);
+      f.update_fit(Transform2{0.0, 0.0, 0.0}, diag(0.05, 0.05, 1.0 * kDeg), 0.0);
+      Transform2 q{0.0, 0.0, 0.0};
+      for (int i = 0; i < 40; ++i) {
+        q.x += 0.7;
+        f.predict_motion(q, 0.7);
+        const Transform2 z = compose(f.state(), q);
+        Mat3 R = matcher_covariance(z.yaw, 0.0);
+        if (prior_out) {
+          R = course_map::without_position_prior(R, 0.5);
+        }
+        f.update_lane(z, R, q, 0.0);
+      }
+      Transform2 b;
+      Mat3 C;
+      course_map::base_from_state(f.state(), f.covariance(), q, b, C);
+      return course_map::rover_sigmas(C, b.yaw).along;
+    };
+  const double with_prior = run(false), without_prior = run(true);
+  std::printf("sigma along: with the prior %.4f m, without %.4f m\n", with_prior, without_prior);
+  EXPECT_LT(with_prior, 0.17);
+  const double expect = std::sqrt(0.05 * 0.05 + 0.053 * 0.053 * 28.0);
+  EXPECT_NEAR(without_prior, expect, 0.05 * expect);
 }
