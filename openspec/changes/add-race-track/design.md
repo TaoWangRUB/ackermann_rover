@@ -169,6 +169,229 @@ Full design with numbers and sources: `artifacts/ai/race-track/design.md` (2026-
   lane offsets as before. Simulator, one 10 m/s lap at a real-time factor of 0.42: PASS, lane
   max 0.119 m, largest fall between two commands 0.266 m/s apart from the stop at the end.
   Not covered: the commands of zero (task 6.9); bends above 4.5 m/s^2 sideways; the rover.
+- D15 In a race session a stop from race speed is a ramp with the curvature held
+  (2026-12-16, task 6.9; the user asked for the more realistic choice, form and place are
+  mine). The last stage before PX4, rover_speed_rate_mode, limits how fast its speed
+  setpoint falls: `max_decel: 6.0` in sim_race_speed_rate.yaml, default 0 = off. A faster
+  fall reaches PX4 as a ramp; meanwhile the yaw-rate setpoint keeps the curvature (yaw rate
+  / speed) commanded before the fall: that of the previous command, taken while the
+  allowance below is full, and that of a command that raises the speed. The ramp is a
+  friction circle: sqrt(6.0^2 - sideways acceleration^2), at least 3.0, so 6.0 m/s^2 on a
+  straight and 5.2 in a bend driven at the profile's 3.0 m/s^2 sideways. A rise is never
+  limited. A command that is not a finite number counts as a stop. A fall the limit allows
+  passes unchanged, also when it arrives in the steps of a 20 Hz command ramp (an allowance
+  of 0.1 s of the limit), so the profile's braking and D14's ramps pass as commanded: no
+  setpoint was limited in a lap (counted by the node).
+  Why there: it is the one stage every stop passes (the controller's stop branches, Nav2's
+  zero after a failure or a cancelled goal, the node's own zero after 2.0 s without a
+  command). The Nav2 velocity smoother before it has the same 6.0 m/s^2, but paced on wall
+  time: in the simulator that is 6.0 / real-time factor (13.6 m/s^2 at 0.44).
+  Why its own clock input: the node runs on wall time; `decel_clock_topic: /clock` gives it
+  the simulator's time for the limit only. On a rover wall time is the vehicle's time. After
+  0.5 s without an advancing clock the limit runs on the node's time, so a missing clock
+  cannot keep the rover from stopping (review, 2026-12-16).
+  Why the curvature from before the fall: Nav2's smoother ramps speed and yaw rate apart
+  (`scale_velocities: False`), so in a stop that comes through it the commands' own
+  curvature is about 0 before the limit engages (review, read from the configuration).
+  Why a friction circle: on the 4.0 m circle at 3.0 m/s^2 sideways a stop at a flat 6.0
+  reached 6.19 m/s^2 and the rover slid in one of two runs (slip 3.84 deg; with the sideways
+  3.0 that is 6.9 m/s^2 in all, at the tyres' 6.5 to 7.0 of task 6.4).
+  Why not PX4's `RO_DECEL_LIM`: read in the fork (RoverControl.cpp), it slews the speed
+  setpoint and also the throttle (max_decel / RO_MAX_THR_SPEED per second: 0.48 /s here),
+  which holds the throttle up when the speed loop wants it down; with 3 the up-steps
+  overshot 28 to 34 % on 2026-12-11 (scripts/start_px4_sitl.sh).
+  Reference, read in the source on 2026-12-16 (Autoware Universe, passenger cars and
+  shuttles, autoware_vehicle_cmd_gate, main branch): the stage before the vehicle answers an
+  emergency with velocity 0 at a fixed deceleration (`emergency_acceleration: -2.4`) and the
+  steering of the last command. The transfer to this rover and the value are mine: 6.0 is
+  the ramp driven without a spin in 6.4 (straight from 8.3 m/s and on the 4.0 m circle).
+  Known limits (second review, 2026-12-16, run on a copy of the limit; none seen in a lap):
+  - On /cmd_vel alone the limit cannot tell a stop from a controller ramp that is a little
+    too fast. Where the controller sheds at D14's 6.0 in a bend that tightens with more than
+    about 3.5 m/s^2 sideways, the limit clips each 20 Hz step by a little and about one
+    setpoint in 3.5 carries the curvature from before the ramp (understeer). Three rules for
+    the held curvature each had such a case, so no further rule is added here. The cure is
+    before this stage: the controller's ramp on the same friction circle, and Nav2's
+    `cancel()` so that a cancelled goal is braked by the controller along its path. Not
+    built: both change the command stream of every lap.
+  - Through Nav2's smoother the first two or three updates of a stop pass its falling yaw
+    rate before the limit engages (about 0.5 deg of heading), and where the smoother's own
+    ramp is close to the limit (real-time factor near 1) most of the stop passes unchanged:
+    the curvature then is the smoother's. Its `scale_velocities` would keep the curvature in
+    its ramp; not set, for the same reason.
+  - The simulator paused, or its clock lost during a stop: after 0.5 s the ramp runs on the
+    node's time.
+  Not covered: a stop that follows the path (the controller's holds command zero and the
+  curvature is held, which leaves a path that bends within the stopping distance, 6 to 7 m
+  from 8.3 m/s); PX4's own stops (failsafe, mode change); the rover.
+- D16 In a race session the marker pairs are sampled and a marker fit rests on markers near
+  the rover (2026-12-16, task 6.10). Measured (log/scenario_checks/drift_cause/): a pair is in
+  view over 0.8 m of track, 0.08 s at 10 m/s, and RTAB-Map updates once a second, so a lap
+  gets 2 of 12 pairs; with an odometry drift of 1 % nothing corrects the position along the
+  lane and the first bend is missed. And where the pairs are sampled, the fit of the course
+  onto RTAB-Map's map over all landmarks rests on old markers of a map the drift has bent,
+  and pulls the position back (0.18 to 0.57 m in 1.5 s).
+  So: RTAB-Map's detection rate is 12 in a race session, which takes every third camera
+  frame: an update every 0.099 s, 1 m of travel at 10 m/s, at an unchanged real-time factor
+  (a rate of 10 skips the third frame and gives 0.132 s; measured). And
+  `marker_fit_radius_m: 5.0` lets a fit rest only on markers within 5 m of the rover in the
+  map whose landmark first appeared within the last 5 m of driving (default 0 = all
+  markers, as in the hall). The second condition keeps out markers of a lap before, which
+  come near again in a map the drift has moved (measured at the end of a drift lap). The
+  radius has to be at least 3.0 m (the 2.0 m marker range plus 1.0 m of travel per update);
+  5.0 m leaves two more updates, and a 1 % drift over it is 0.05 m, a third of the 0.15 m the
+  lane lines correct at a bend. With no marker in range, or with a fit on them that comes out
+  invalid, nothing is fused and the position is kept.
+  Such a fit gives the position at the centre of its markers, not the heading: once the
+  position is confirmed it is fused as a position measurement of that centre (0.05 m, the
+  marker sigma; `CourseMapFilter::update_point`). A fit that arrives while the position is
+  not confirmed is taken whole, heading included, with the marker's 1 deg: the first fit of a
+  race start, and any fit after the position was lost (the lane lines then correct the
+  heading while the rover stands or stops). Why, measured 2026-12-16 (log/scenario_checks/stop_ramp/r2/, lap B at 10 m/s): a
+  pair is 1.25 m wide, RTAB-Map placed pair 7/8 with 4.5 cm between its two landmarks wrong,
+  an angle error of 2.2 deg (the other pairs of two laps: 0.0 to 1.1 deg), and the filter
+  took the fit whole: its heading turned by 1.83 deg at that update (the course -> odom
+  transform moved 2.02 m, which is 1.83 deg at the pair's 63 m from the odom origin), the
+  rover's heading estimate was 2 to 3 deg wrong, 9 lane frames were refused and the lane was
+  left by 0.208 m (limit 0.197). The fit over all markers did not have this: its markers lie
+  tens of metres apart. The heading stays with the lane lines (0.3 deg) and the odometry.
+  Why a position measurement and not the fit with its heading replaced: the filter's state
+  is the transform course -> odom, and a fit handed over as a transform has its covariance at
+  the odom origin. Far from the origin the filter then answers a residual at the pair with a
+  rotation about the rover instead of moving it. Modelled with the filter's arithmetic
+  (log/scenario_checks/drift_fix/r3/fit_model.py): at 60 m from the origin on a lane across
+  the line to the origin, 0.10 m of residual moves the rover 0.003 to 0.020 m and turns the
+  heading by 0.07 to 0.09 deg per update; as a position measurement at the pair it moves the
+  rover 0.076 m on every lane and leaves the heading, and a pair angle error has no effect.
+  The filter's drift along the lane is 0.053 m per sqrt(m) in a race session
+  (`course_sigma_along_m_per_sqrt_m`; the node's own 0.02 elsewhere). Why: covariance
+  intersection takes of a position measurement what the filter's own sigma allows: nothing
+  while its variance at the pair (along plus across) is at most 3 marker variances. Across
+  the lane the filter states about 0.004 m in a lap, so that is 0.087 m along (sqrt(3)
+  marker sigmas), and above it (r - 3) / (r - 1) of the residual with r = (sigma / 0.05)^2:
+  a third at 0.10 m, 92 % at 0.25 m. And the filter's sigma was not
+  honest under drift. Measured in the first drift lap (drift_fix/rec_E with res_E,
+  drift_fix/r3/pair_sigma.py and fit_error.py): where a pair's fit first arrived the filter
+  stated 0.03 to 0.09 m along and the estimate was 0.03 to 0.27 m from the truth (more than
+  two sigmas at 4 of 11 pairs, 3.6 at most); the fit itself was within 0.05 m of the truth (rms 0.03 m; without
+  drift 0.04 m, largest 0.056 m), so the marker sigma of 0.05 m stands. The filter models
+  the drift along as a random walk, 0.02 m per sqrt(m), which is 0.11 m after 28 m; a scale
+  error grows with the distance itself, 0.28 m after 28 m at 1 %. The old fusion of the whole
+  fit took 0.16 to 0.59 of a fit all the same, through the heading (the weakness above); the
+  position measurement would take nothing at 10 of those 11 pairs. So the value follows the
+  drift the lap is driven with: 1 % over the longest stretch between two pairs of
+  race_original (28 m) is 0.01 * sqrt(28) = 0.053 m per sqrt(m). It is a random walk still:
+  over a few metres it states more than a scale error gives (0.053 m after 1 m), so a pair's
+  later updates are taken in part as well. A course with other pair distances needs its own
+  value. Not built: the scale of the odometry as a state of the filter (my view of the
+  proper form for a scale error; not needed for this lap).
+  What the larger value brings with it (read from the code, review of 2026-12-16; the laps
+  report the lane frames per simulated second and the frames refused): a position
+  measurement leaves sigma along at 0.087 m, not below (only lane frames at bends bring it
+  lower); the lane node's search follows this sigma only in a session started without
+  markers (there it searches along the lane over 2.5 sigma, at most 0.5 m, lane_acquire);
+  in a race session with markers it does not take the filter's uncertainty and makes one
+  fit per frame (launch file: course_pose_topic empty; lap F: 1001 of 1001 lane status
+  lines say mode=tracking); and a position that is no longer
+  confirmed turns unknown about 20 m after a pair (sigma along above 0.25 m, half the lane
+  search window) instead of more than 100 m. In a race session a position that is no longer
+  confirmed ends the lane goal in either case.
+  Known limit, not changed: a fit waits 0.1 s for RTAB-Map's map -> odom of its update, and a
+  newer fit restarts the wait. With a fit every 0.099 s about every second fit is fused:
+  measured in the two recorded laps, the first fusion comes 0.09 to 0.48 s after a pair's
+  first fit and then one about every 0.2 s. The last fit of a pair is always fused (a message
+  without a fit does not restart the wait), so a pair's correction comes 5 m after its first
+  sight at the latest.
+  The drift setting alone did not make the filter honest (proof run of 2026-12-16,
+  stop_ramp/r4/): its sigma along stayed at 0.155 m at most. A lane pose comes for every
+  frame, and the matcher that makes it adds a weak prior on the position (0.5 m,
+  `prior_sigma_xy_m`) so that its solution stays put where the lines say nothing. Its
+  covariance is (lines + prior)^-1: along a straight it is the prior's 0.5 m (in the records: every
+  lane frame between the start and the braking point of T1, about 100 a lap; 391 of the 583
+  frames on straight sections in lap F, none of the 133 in bends), and the along
+  value is the filter's own estimate, which the matcher started from. Fused as a
+  measurement, every frame makes the filter a little surer of a position nothing measured
+  (while the rover drives: the frames of a standing rover are already taken as one view,
+  same_view_xy_m).
+  The balance with the drift setting is 0.153 m at 14 frames a second and 10 m/s (computed;
+  0.153 to 0.155 seen as the largest of each lap). So in a race session the prior is taken out of a lane pose's
+  covariance before it is fused (`without_position_prior`; a direction left without
+  information gets a sigma of 100 m, which is none): what the lines measure across the lane
+  and in heading stays as it was (within 0.01 %, review of 2026-12-16 with a copy of the
+  matcher), and so does what they measure along the lane in a bend, as long as the lane
+  node did not widen its covariance. Where it did (residuals larger than its point model,
+  factor k), the whole prior is taken out of the widened covariance, which is 4 (1 - 1/k)
+  per m^2 more than was in it: less information than the lines carry, the safe side (on a
+  6 m arc at k = 2: 5.9 kept of 8.7). The lane node's `covariance_scale` must not be below
+  1 (its default, set nowhere): below it a part of the prior would stay in. The lane node's
+  own solution is not changed. The same holds in the hall and on the rover, where the setting is off: there a
+  marker fit over all markers is fused as a transform and is not tied to this sigma;
+  whether the hall needs it is not looked at.
+  The markers of the race course are 0.25 m with a range of 2.5 m. With the hall's 0.20 m
+  and 2.0 m both markers of a pair are in view over 0.74 to 0.95 m of track, and RTAB-Map
+  takes a frame every 0.99 m at 10 m/s: a pair can be half-seen, and one marker gives no
+  fit. Seen in the proof run: 3 of 13 pairs in one lap without drift, and in a drift lap
+  the pair before the hairpin, after which the position was lost. The range stays 10 x the
+  size, the rule measured for landmark accuracy (add-course-localization, D4: 0.15 and
+  0.20 m markers, one run each; the error rises steeply beyond it, 1.5 cm at 2.0 m and
+  11.8 cm at 2.5 m for 0.20 m). For 0.25 m at 2.5 m the rule is carried over, not measured:
+  the marker is as many pixels wide there as a 0.20 m one at 2.0 m, and the same error in
+  pixels is a quarter more in metres (my estimate). The marker sigma of 0.05 m was measured
+  with 0.20 m markers; the drift laps with the new markers report the fit's error at each
+  pair as its check. 0.25 m is
+  the largest that fits between the edge line and the barrier, and gives at least 1.22 m
+  on the lane centre and 0.10 m either side (the race line's largest offset; a test holds
+  1.1 m there). 0.20 m off the centre it is 1.05 m at the two pairs before the finish
+  straight (s 230, 245), and a lap's largest deviation was 0.14 m. And 1.22 m
+  is still less than the 1.32 m of the one update in twelve that comes a frame late
+  (0.132 s; 45 of 572 spacings in lap F): a half-seen pair stays possible, rarely, so the
+  laps count them. The radius of 5.0 m still holds
+  (2.5 m range plus 1.0 m of travel per update).
+  The first fit that is fused on a marker pair is an independent measurement (a Kalman
+  update of the pair's centre with the marker sigma); later fits on the same markers stay
+  with covariance intersection. Why: covariance intersection is the rule for information
+  that may repeat, and it takes nothing while the filter's variance at the pair is within
+  three marker variances (sigma along 0.087 m). Right after a bend the filter states 0.055
+  to 0.087 m when the pair appears, so the pairs there were used little or not at all
+  (recorded weight at the first fusion 0.000 to 0.139, at most about a third of the
+  residual), with 0.05 to 0.23 m of error left (four drift laps of 2026-12-16,
+  stop_ramp/r5/; one ended in the last bend for it). A
+  marker counts for a fit only while it is new, so nothing in the filter comes from a pair
+  at its first fit, and most of the fit's error is the camera's (0.03 to 0.045 m rms
+  measured). It is not fully independent: a part of the error is the same at every pair
+  (-0.02 to -0.04 m in the mean of a lap, with and without drift), and the odometry's drift
+  between the sighting and the fusion is in the state as well; the sigma along after a pair
+  (0.04 m) is too small by about that much. The later fits use the same landmarks again and
+  are fused by covariance intersection. That the filter is too sure after a bend is not changed by this: there the lines do
+  say something along the lane, but the lane node drops a fit that corrects more than
+  0.15 m, so the fits that are fused agree with the estimate more than the lines do
+  (residuals up to 2.7 sigma at those pairs). The first fit takes 0.55 to 0.8 of the
+  residual there (computed for 0.055 to 0.10 m).
+  The independent update has a gate: the fit is taken that way only while its residual is
+  plausible for the filter, squared Mahalanobis distance (the filter's covariance at the
+  pair plus the marker variance) at most 9.21 (2 degrees of freedom, 99 %, the confidence
+  of the lane gate). Above it the fit goes through covariance intersection, as before this
+  rule. Why: a fit whose two markers are shifted together passes the fit's own checks
+  (they test the pair's spacing), and without the gate a filter that states 0.055 m moves
+  0.27 m for a fit 0.5 m off along the lane, where covariance intersection moves nothing
+  (probe of the review of 2026-12-16). The gate refuses no fit that was recorded: the
+  largest value at a first fit is 5.4 (96 first fits in 8 laps at 10 m/s, 6 of them with
+  drift). No fit of that wrong kind was recorded either (largest fit minus truth 0.082 m,
+  no loop closure): the gate is a precaution and is proven in the unit tests only.
+  The node remembers the markers of the last fused fit only. Within a lap an earlier pair
+  does not come back: a marker is stale 5.0 m of driving after it first appeared, and the
+  nearest next pair is 8 m on (computed in the review). On a second lap in one session no
+  marker fit is made at all (every landmark is old, tasks 6.10), so the rule is not reached
+  there.
+  The course has a marker pair before the finish (s 4), as before the other braking
+  zones: without it the stop is 0.17 m short after 20 m of uncorrected drift.
+  Not changed: the lane node's 0.15 m limit on a correction (it turns away wrong matches of
+  0.16 to 0.34 m in laps without drift), and "confirmed", which looks at across and yaw only.
+  Not covered: a second lap, and a second scenario in the same session (every landmark is
+  old then and no fit is made: the position rests on odometry and lines; RTAB-Map names a
+  landmark it sees again, which could renew it); the rover's computer, which is not expected to run RTAB-Map
+  ten times a second (my estimate): a marker detector at camera rate outside RTAB-Map would
+  be its way.
 
 ## Open problems (review of 2026-12-15)
 

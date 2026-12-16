@@ -47,6 +47,36 @@ are, and the race profile SHALL be refused outside a simulator session.
   the stop commands (end of the path, hold, stop point reached) SHALL be zero at once, and a
   rising command SHALL pass unchanged
 
+#### Scenario: A stop from race speed is a ramp with the curvature held
+- **WHEN** the race profile drives and the speed command falls faster than 6.0 m/s^2 of
+  simulated time (a command of zero from the controller or Nav2, a cancelled goal, no command
+  for 2.0 s)
+- **THEN** the speed setpoint sent to PX4 SHALL fall by a ramp of 6.0 m/s^2 on a straight and
+  of sqrt(6.0^2 - sideways acceleration^2), at least 3.0 m/s^2, in a bend, the yaw-rate
+  setpoint SHALL keep the curvature commanded before the fall meanwhile, a slower fall and
+  every rise SHALL pass unchanged, a command that is not a finite number SHALL count as a
+  stop, a missing clock SHALL not keep the setpoint from reaching zero, and without the race
+  profile the node SHALL send what it sent before
+
+#### Scenario: The position along the lane is corrected at race speed
+- **WHEN** the race profile drives with an odometry drift (scale 1.01, 0.05 deg per metre)
+- **THEN** RTAB-Map SHALL take every third camera frame (detection rate 12, about 10 updates
+  per simulated second) so that the marker pairs are sampled, a marker fit SHALL rest only on
+  markers within 5.0 m of the rover in the map whose landmark first appeared within the last
+  5.0 m of driving, such a fit SHALL give the position at its markers and SHALL leave the
+  heading to the lane lines and the odometry once the position is confirmed, with fewer than
+  two such markers the position SHALL be kept, the course filter SHALL allow for 0.053 m per
+  sqrt(m) of drift along the lane (1 % over the 28 m between two marker pairs) and SHALL
+  fuse a lane pose without the lane matcher's position prior (so that a straight does not
+  make it surer along the lane), both markers of a pair SHALL be in view over at least
+  1.1 m of track (0.25 m markers, range 2.5 m), the first fit fused on a marker pair SHALL
+  be taken as an independent measurement while its residual is within the gate (squared
+  Mahalanobis distance at most 9.21, 2 degrees of freedom), a first fit outside the gate
+  and later fits on the same markers SHALL be fused by covariance intersection, and
+  without the race profile the rate SHALL
+  be 1 Hz, the fit SHALL use all markers, heading included, the drift along SHALL be the
+  filter's own 0.02 m per sqrt(m) and a lane pose SHALL be fused as it comes, as before
+
 #### Scenario: Existing scenarios unchanged
 - **WHEN** a session is started without a race switch after this change
 - **THEN** every race parameter SHALL be at its off value, and the existing scenarios SHALL
