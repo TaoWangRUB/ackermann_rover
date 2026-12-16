@@ -176,7 +176,6 @@ private:
   int race_fb_collision_{0};
   int race_least_room_{0};    ///< least-violation plans, the larger part of the violation: room
   int race_least_reach_{0};   ///< ... reach
-  bool race_end_reported_{false};
   void logRaceStats(const char * when);
   /// The final report of a run (end of the path, reset, deactivate): logged, then the counters
   /// start from zero, so the next goal reports its own numbers.

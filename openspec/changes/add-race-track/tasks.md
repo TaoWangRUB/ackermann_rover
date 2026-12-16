@@ -48,6 +48,25 @@
   State 2026-12-15, Rover Speed Rate, race profile: 5 m/s PASS (lane centre V5a; race line
   section 5); 7 m/s 0 of 3 (5.3); 3 and 10 m/s not run. 10 m/s waits for section 6.
 - [ ] 3.3 race_brake_to_place passes at 10 m/s.
+  Finish condition, fixed 2026-12-16 before the change (design table: start -> place
+  `pit_board` 45 m down the main straight, 10 m/s reached, then braking to a stop):
+  1. Place `pit_board` on race_original: road track, lane forward, s 55.8 (45 m after the
+     place start at s 10.8; the straight ends at s 60), offset = the race line's there
+     (-0.099 m, race_original_race_line.csv), as the place finish is set. By calculation at
+     3.0 m/s^2: 16.7 m to reach 10 m/s, 16.7 m to stop, so 11.7 m at the top speed; a place
+     at s 45 would leave 0.9 m, less than the rover's lag behind its speed command. The
+     generated world, lane map and race line do not change by the new place.
+  2. Scenario race_brake_to_place.yaml, race sessions only like race_lap_original: one goal
+     start -> pit_board. Expect: goal succeeded; stop_error along 0.10 m, across 0.223 m, yaw
+     20 deg (the lap's limits, from the same sources); top_speed min_share 0.98 on the lane
+     from s 10.8 to s 55.8; lane_deviation max 0.197 m; backward 0.02 m; position confirmed;
+     tilt 5 deg. No limit is set from what a run showed.
+  3. Package tests: the scenario loads, is listed with the race scenarios, is refused outside
+     a race session like the lap; driving_scenarios and course_map tests pass, none removed.
+  4. Simulator, PX4 Rover Speed Rate, race profile at 10 m/s: the scenario PASSES in two runs
+     at a real-time factor of 0.40 or more (a run below is indicative); guard tests pass and
+     hall lane keep is as before.
+  5. The diff reviewed by an agent that has not seen the work.
 - [ ] 3.4 race_lap_monza passes at 10 m/s.
 - [ ] 3.5 race_lap_drift runs; estimate_error reported (no limit).
 ## 4. Guards and docs
@@ -97,6 +116,18 @@
 - [ ] 4.4 One-lane road and FollowLane: nav2_bringup finds no oncoming lane on a one-lane map
   and leaves FollowLane.lane_width_m at its default (not 0.65); settle before race speed work
   depends on it (P2).
+  State 2026-12-16, read from the code: nav2_bringup sets the lane width only with
+  `lane_borrow:=true` (`follow_lane_borrow_params`), and a race session refuses lane borrowing
+  (start_sim_session.sh; test_race_speed_not_with_lane_borrow). So in a race session the
+  function is not called and `lane_width_m` is 0 as in every session without borrowing, the
+  hall included. With 0 the lane corridor is off and nothing else reads the width but the
+  run-out watch's strip and the known-block tolerance, both part of borrowing or off in a
+  race session. The race planner has its own room (`race_half_room_m`, `race_lane_limit_m`).
+  So no race work depends on it. With borrowing asked for on a one-lane map the function
+  returns no parameters ("no ... one side for the oncoming lanes"): there is no lane to
+  borrow, the corridor stays off. That case has no test.
+  Finish condition: a test in ackermann_nav2_bringup pins it on race_original's lane map (no
+  parameters, the note names the missing side); the package's tests pass.
 ## 5. Race line and sideways sampling (simulator only)
 - [x] 5.1 Race line CSV, route graph on it, planRace (least violation; the combined limit as a
   switch, off): unit tests (test_race, test_plugin, test_frenet_planner, test_closed_loop,
@@ -372,7 +403,34 @@
      range driven; a step is what spins the rover.
 - [ ] 6.5 P4: the reference line on gently curving paths. A fix at the source touches hall
   code: the user decides.
-- [ ] 6.6 Plans over 10 ms: cause (R7c: max 26.3 ms, planRace alone 7.1 ms).
+- [x] 6.6 Plans over 10 ms: cause (R7c: max 26.3 ms, planRace alone 7.1 ms).
+  State 2026-12-16, measured in the closing summaries of the 14 ladder laps and of lap L1
+  (race_ladder/final_steps/sim_V*.log, cmdlimit/sim/run_L1.log): planRace alone is above
+  10 ms in no plan (largest 2.4 to 9.2 ms per lap); the whole plan is above 10 ms in 0 to 32
+  of 250 to 270 plans per lap (largest 9.5 to 27.6 ms); the mean plan takes 1.1 to 1.9 ms
+  longer than the mean planRace. Read from the code: the plan's timer also covers the
+  candidate record that `--race-samples` switches on (the candidates of every 5th plan with
+  all their points, about 110 kB of text per write, and one row per plan, each flushed), and
+  every one of these laps recorded it. That the record is where the time goes is a
+  hypothesis.
+  Finish condition, fixed before the run: one 10 m/s lap of race_lap_original without
+  `--race-samples`, PX4 Rover Speed Rate, same code. If the record is the cause, no plan is
+  above 10 ms and the mean plan takes less than 0.5 ms longer than the mean planRace; then
+  the cause is the record. Otherwise the hypothesis is refuted and the timer is split
+  further before anything else. A change to how the record is written is not part of this
+  task.
+  Result 2026-12-16 (log/scenario_checks/slowplans/, PX4 Rover Speed Rate, race profile at
+  10 m/s, one lap, real-time factor 0.43): without the record the lap has no plan above
+  10 ms; the plan takes 2.303 ms in the mean and 3.767 ms at most, planRace alone 2.299 and
+  3.765 ms (204 plans). So the mean plan is 0.004 ms longer than planRace where it was 1.1 to
+  1.9 ms longer in the 15 laps with the record. The cause is the candidate record: its file
+  writes sit in the control cycle. The lap itself: PASS, lane max 0.139 m, position confirmed
+  in 927 of 927 samples.
+  Open, not part of this task: every lap that proved a change so far ran with the record
+  on. The candidates are written at every fifth plan, so such a plan took 6 to 9 ms longer
+  in the mean (5 x the mean difference, calculated) and up to about 20 ms longer; the
+  control period is 43 ms. Whether that changes a lap's result is not measured. The record
+  could be written after the run instead of inside the cycle.
 - [x] 6.8 P7: simulator sessions run Fast DDS with a larger shared-memory segment, so camera
   images reach the lane node complete (user, 2026-12-15: "add the profile to simulator
   sessions"). Simulator sessions only; the rover's profiles stay as they are. Proof: the stack
@@ -401,7 +459,7 @@
   names in /dev/shm are the same before and after; the lane node receives 30.4 and 29.9 frames
   per simulated second before and after; doctor 0 FAIL, no new ERROR line). The cleanup has a
   30 s limit, and the start checks the file where the nodes read it (the main checkout).
-- [ ] 6.7 From the review of the fixes (2026-12-15), all race-only and small: two tests are
+- [x] 6.7 From the review of the fixes (2026-12-15), all race-only and small: two tests are
   weaker than their names (RoverThatCannotStayOnTheTrack... does not check that the least
   excursion is taken; RoverInTheRoomButTooFast... may have no candidate beyond the room, so it
   may not test "room first"); `race_end_reported_` is never set (the plan count alone stops a
@@ -414,6 +472,75 @@
   only), and that test compares within reach. Still open (review): in its fixture the
   candidates within reach may all have the same excursion (the rover's own 0.25 m), in which
   case the comparison cannot fail; the spread was not measured.
+  Finish condition, fixed 2026-12-16 before the change (no parameter changes):
+  1. `race_end_reported_` is removed: it is never set to true; the plan count, which the
+     report sets to 0, is what stops a second report. No change in behaviour.
+  2. `deactivate()` reads and resets the race counters under `mutex_`, as `reset()` does.
+  3. Tests. `RoverThatCannotStayOnTheTrack...` also checks, from the candidate record, that the
+     plan taken has the least excursion among the candidates within reach. In it and in
+     `RoverAlreadyOutsideTheTrack...` the excursions of the candidates within reach are
+     asserted to differ by more than 1 mm (the ranking's quantum is 0.2 um), so the
+     comparison can fail; a fixture without that spread is changed until it has it. With the
+     room term of the least-violation ranking inverted on purpose both tests fail; restored,
+     they pass. `RoverInTheRoomButTooFast...` stays: its comment already names what it does
+     not test and the test that does.
+  4. The closing summaries of the kind "reset" (V8a, V9b) explained from their logs.
+  5. Sample numbers and weights: their effect measured in the offline model (race file, 5, 6,
+     8, 10 m/s, both plants): the weights of the line, switch and jerk terms each at half and
+     at double (jerk also 0), the end-offset step at half and at double, 4 and 16 horizons
+     over the same 0.3 to 0.75 s. Per variant: laps finished, largest lane offset, largest
+     distance from the race line, lap times. Rule: a value stays unless a variant finishes
+     all laps, lowers the largest lane offset of the 8 laps by 0.010 m or more and makes no
+     lap more than 1 % longer; such a variant is driven in one 10 m/s lap before any value
+     changes.
+  6. Build clean; the package's tests pass with no existing assertion removed; the diff
+     reviewed by an agent that has not seen the work.
+  Point 4, 2026-12-16 (measured, race_ladder/final_steps/sim_V8a.log, sim_V9b.log, sim_V8b.log):
+  in V8a and V9b the controller server logs "Reached the goal!" first and the planner's
+  summary 0.1 ms later, from the reset that follows every goal; in V8b the summary ("end of
+  the path") comes first and "Reached the goal!" 0.3 ms later. So in those two laps Nav2's
+  goal check passed in a cycle before the controller's own stop at the end of the path. Both
+  summaries hold the whole lap's counts (257 and 265 plans); nothing is lost and no tool
+  reads the label (searched scripts/ and driving_scenarios). No change.
+  Result 2026-12-16 (log/scenario_checks/leftovers67/ and fix1/; offline only):
+  1. The flag is gone (no reference left). Read from the code at eb7a6b5: it was assigned
+     false in two places and never true, so the three conditions it stood in do not change.
+  2. `deactivate()` takes `mutex_` in a scope of its own round the counters' read and the
+     report. Read from the code: nothing in that scope locks again. No test drives it with
+     race plans counted, and the laps so far end by "end of the path" or "reset".
+  3. Measured before the change: `RoverThatCannotStayOnTheTrack...` had no candidate within
+     reach at all (at 1.8 m/s the ranking decided by reach alone), and in
+     `RoverAlreadyOutsideTheTrack...` the 36 candidates within reach differed by 0.2 mm, so
+     neither comparison could fail. Now: the first starts at 1.55 m/s with dd 0.2 (7 within
+     reach, 0.216 to 0.235 m), the second with dd 0.1 (13 within reach, 0.273 to 0.282 m);
+     both check, from the candidate record, that the plan taken is within reach and has the
+     least excursion among those within reach, with a spread above 1 mm asserted. The old
+     start state of the first is kept as a test of its own (no candidate within reach: the
+     least reach violation is taken). No existing assertion removed.
+     Mutations (fix1/mutation_*.diff and .txt): the room term inverted fails both tests (and
+     `LeastViolationWhenTheRoverIsOffCentreOrTooFast`). Room ranked before reach fails
+     `RoverAlreadyOutsideTheTrack...` and `PastTheBorderTakesAReachableCandidate...`, not the
+     first test: in its fixture the candidate of least excursion is itself within reach, so
+     it cannot tell the two orders apart. The first fixture sits at the upper edge of its
+     window (fix1/fixture_scan.txt: candidates within reach from 1.40 to 1.55 m/s, none from
+     1.60 m/s); it fails on its own assertions if the reach moves.
+  5. The model (leftovers67/sweep/summary.txt; 11 variants of 8 laps, all laps finish): no
+     variant meets the rule, every value stays. Largest lane offset of the 8 laps: 0.130 m
+     today; weights of the line and the switch at half and double 0.130 to 0.134 m; jerk
+     weight 0.005 and 0.02 0.130 m, without the jerk term 0.147 m and a lap 1.5 % longer;
+     end-offset step doubled (72 candidates a plan) 0.140 m, halved (240) 0.133 m; 4 horizons
+     (64) 0.131 m, 16 (256) 0.130 m. So within a factor of two the values hardly act in
+     these laps, a coarser step and no jerk term are worse, and more candidates gain nothing.
+     That is a measured insensitivity, not a proof that the values are the best. The
+     column "largest distance from the race line" is 0.085 m in 95 of 96 laps: it is the
+     start, where the rover stands 0.0855 m beside the line, and says nothing here.
+  6. frenet_pursuit_controller: 263 tests, 0 failures, 38 skipped (the disabled ones) on the
+     tree before the fix round; the fix round changed test_race.cpp only, whose binary then
+     passes 21 of 21 (20 and the test added; again after two comments were shortened,
+     brake_place/step0_test_race.txt). Reviewed by an agent that had not seen the
+     work: points 1, 2 and 5 without a finding; its two findings on the tests (the plan taken
+     was not checked to be within reach; the old start state's branch was no longer driven)
+     were confirmed in the code and are fixed.
 - [ ] 6.9 A command of zero at race speed is still a step (from 6.3 and 6.4): the
   controller's stop branches (end of the path, hold for an obstacle or for the view, stop
   point reached), Nav2's zero command after a controller failure and the zero at a

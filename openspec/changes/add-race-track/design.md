@@ -133,7 +133,9 @@ Full design with numbers and sources: `artifacts/ai/race-track/design.md` (2026-
   race file's steering, 5, 6, 8 and 10 m/s, two plants): largest lane offset at 10 m/s 0.130 m
   with no time term, under the border rule and the band rule alike, against 0.209 m (border)
   and 0.165 m (band) with time first; largest distance from the race line 0.085 m in every
-  row; the 10 m/s lap takes 44.88 s against 44.00 s. The variant was chosen by a rule fixed
+  row (corrected 2026-12-16: that is the start, where the rover stands on the lane centre
+  0.0855 m beside the line, so this column says nothing about the tracking); the 10 m/s lap
+  takes 44.88 s against 44.00 s. The variant was chosen by a rule fixed
   before the runs (every lap finished inside 0.197 m, 10 m/s not worse than 0.165 m; the
   border rule first).
   Simulator (race_ladder/cost_line/, one 10 m/s lap, real-time factor 0.44): PASS, lane max
