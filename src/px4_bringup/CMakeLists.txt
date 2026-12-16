@@ -15,6 +15,7 @@ find_package(eigen3_cmake_module REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(rosgraph_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
@@ -56,7 +57,7 @@ add_executable(rover_speed_rate_mode
   src/rover_speed_rate_main.cpp
 )
 ament_target_dependencies(rover_speed_rate_mode
-  rclcpp geometry_msgs std_msgs px4_ros2_cpp px4_msgs
+  rclcpp geometry_msgs std_msgs rosgraph_msgs px4_ros2_cpp px4_msgs
 )
 
 # 4. Rover Manual Mode (open-loop throttle + steering)
@@ -120,6 +121,12 @@ if(BUILD_TESTING)
   # RoverManual's cmd_vel -> throttle/steering mapping. Plain C++, no ROS.
   ament_add_gtest(test_rover_manual_mapping test/test_rover_manual_mapping.cpp)
   target_include_directories(test_rover_manual_mapping PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  )
+
+  # The limit on how fast the speed setpoint falls. Plain C++, no ROS.
+  ament_add_gtest(test_speed_fall_limit test/test_speed_fall_limit.cpp)
+  target_include_directories(test_speed_fall_limit PRIVATE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   )
 
