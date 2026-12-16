@@ -67,7 +67,7 @@ NO_ONCOMING_TRAFFIC_SCENARIOS = ('both_lanes_blocked_then_clear', 'box_appears_o
 ROVER_SPEED_SCENARIOS = ('drive_and_stop', 'goal_refused_unconfirmed', 'lane_keep_lap', 'stop_for_box',
                          'stop_for_box_abort', 'stop_on_cancel')
 # On the race track race_original (openspec change add-race-track); the others are on the hall.
-RACE_SCENARIOS = ('race_lap_original',)
+RACE_SCENARIOS = ('race_brake_to_place', 'race_lap_original')
 
 
 def test_the_scenarios_are_there():
@@ -77,7 +77,7 @@ def test_the_scenarios_are_there():
         'crossing_box_nearside', 'drive_and_stop', 'follow_slow_box', 'goal_refused_unconfirmed', 'lane_keep_lap',
         'low_object_in_lane', 'no_pass_in_junction', 'no_pass_near_goal', 'oncoming_box_during_pass', 'park_nose_in',
         'park_parallel', 'pass_box_at_lane_edge', 'pass_box_on_arc', 'pass_box_on_right_curve', 'pass_box_on_straight',
-        'race_lap_original', 'stop_for_box', 'stop_for_box_abort', 'stop_on_cancel']
+        'race_brake_to_place', 'race_lap_original', 'stop_for_box', 'stop_for_box_abort', 'stop_on_cancel']
     assert scenario_names(SCENARIO_DIR) == [os.path.basename(f)[:-5] for f in PACKAGE_FILES]
 
 

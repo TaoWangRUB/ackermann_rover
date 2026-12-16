@@ -47,7 +47,7 @@
   name mode (speed_rate) and profile (race, max_speed_mps).
   State 2026-12-15, Rover Speed Rate, race profile: 5 m/s PASS (lane centre V5a; race line
   section 5); 7 m/s 0 of 3 (5.3); 3 and 10 m/s not run. 10 m/s waits for section 6.
-- [ ] 3.3 race_brake_to_place passes at 10 m/s.
+- [x] 3.3 race_brake_to_place passes at 10 m/s.
   Finish condition, fixed 2026-12-16 before the change (design table: start -> place
   `pit_board` 45 m down the main straight, 10 m/s reached, then braking to a stop):
   1. Place `pit_board` on race_original: road track, lane forward, s 55.8 (45 m after the
@@ -67,8 +67,56 @@
      at a real-time factor of 0.40 or more (a run below is indicative); guard tests pass and
      hall lane keep is as before.
   5. The diff reviewed by an agent that has not seen the work.
+  Result 2026-12-16 (log/scenario_checks/brake_place/, sim/ and fix1/; simulator only):
+  1. `pit_board` at s 55.8, offset -0.099 m (the line's d there: -0.0987 m). Generated from
+     the course file before and after: the world, its tiles and barriers, the route graph
+     and the marker list are byte-identical; the place appears in the lists of places only
+     (lane_map.json `places`, the localizer's display lists, one mark in the preview). So
+     "the lane map does not change" of point 1 holds for its lanes, not for its place list.
+  2. The scenario file as set out above. Its text says that the braking is planned at
+     3.0 m/s^2 and not judged, and counts the last 0.5 m at the lowest speed: 11.2 m at the
+     top speed.
+  3. course_map 276 tests, driving_scenarios 454, ackermann_nav2_bringup 224, 0 failures; no
+     existing assertion removed, one test renamed because its name had become false. The
+     scenario loads by name from the install.
+  4. PX4 Rover Speed Rate, race profile at 10 m/s, no candidate record, one session per run:
+     B1 and B2 PASS at a real-time factor of 0.44. Top speed 10.01 and 10.00 m/s (limit
+     9.80); stop error along -0.020 and -0.019 m (0.10), across 0.000 and 0.001 m, yaw 0.0
+     and -0.1 deg; lane offset at most 0.100 and 0.098 m (0.197; the line lies 0.099 m off
+     the centre there); position confirmed in every sample; no tilt. Not judged, from the
+     samples: the speed falls by 3.44 and 3.46 m/s^2 over 1.0 s and 3.71 and 3.79 over 0.3 s
+     against the planned 3.0 (as in the laps, 6.3 step 1), and the yaw changes by 0.3 and
+     0.2 deg between the start of braking and the stop: no spin. `race_cmd_decel_mps2` read
+     from the running node: 6.0. Hall lane keep (2 m/s profile): PASS, 0.0206 m (0.0205 to
+     0.0236 m before). The runs took the scenario file by its path, before it was installed
+     and before its comments were corrected after the review; the judged values are the
+     same (checked on the parsed file).
+  5. Reviewed: no file of the hall, the rover or the lap touched, no limit invented. Two
+     findings, confirmed and fixed: a test compared the goal's x with the place's station
+     (equal only on this straight; it now checks the place and its pose), and the text
+     claimed a braking rate nothing judges.
 - [ ] 3.4 race_lap_monza passes at 10 m/s.
-- [ ] 3.5 race_lap_drift runs; estimate_error reported (no limit).
+- [x] 3.5 race_lap_drift runs; estimate_error reported (no limit).
+  Finish condition, fixed 2026-12-16 before the run: the drift is a switch of the session,
+  not of a scenario file, so this is race_lap_original on a session started with
+  `--sim-odom-drift 1.01,0.05` (the design's values), race profile at 10 m/s, PX4 Rover Speed
+  Rate, one lap. Reported: the lap's verdict with each judge, estimate_error along and across
+  (p95), the share of samples with a confirmed position, the real-time factor. No limit on
+  the estimate error (the user sets one after seeing data); a lap that fails its judges
+  under drift is a result of this task, not a failure of it.
+  Result 2026-12-16 (log/scenario_checks/brake_place/sim/, run D1; PX4 Rover Speed Rate, race
+  profile at 10 m/s, real-time factor 0.44; the session log names the drift: scale 1.0100,
+  heading 0.050 deg per metre): the lap is ABORTED by the runner 8.3 s after the start, in
+  T1: base_link 0.32 m from the lane centre at (61.33, 0.67), to the inside of the bend (the
+  runner's limit is 0.30 m). No judge was evaluated. From the samples (n 169): the stack's
+  position runs ahead of the true one along the lane by 1 % of the distance driven, 0.45 m
+  at the end of the straight, with no step back on the way (p95 0.46 m, largest 0.46 m);
+  across it is within 0.014 m on the straight (the painted lines) and reaches 0.25 m in the
+  bend (p95 0.09 m). The position state is "confirmed" in 170 of 170 samples. The planner
+  made 38 plans, none of least violation, none fell back.
+  So with this drift the rover turns into T1 about 0.45 m early and leaves the lane, and
+  nothing in the stack notices. Open, for the user (task 6.10): the limit on the estimate
+  error, and what corrects the position along the lane at race speed.
 ## 4. Guards and docs
 - [x] 4.1 `--race-speed` refused when the session env is missing; the profile header says
   simulator-only; README of driving_scenarios lists the race profile and top_speed.
@@ -113,7 +161,7 @@
   `test_race_samples_and_combined_accel_need_a_race_line`, `test_race_speed_not_with_lane_borrow`
   (driving_scenarios/test/test_race.py). 2026-12-15: test_race 17 of 17, driving_scenarios 444
   of 444 (log/scenario_checks/race_secure/test_race4.txt, tests2_summary.txt).
-- [ ] 4.4 One-lane road and FollowLane: nav2_bringup finds no oncoming lane on a one-lane map
+- [x] 4.4 One-lane road and FollowLane: nav2_bringup finds no oncoming lane on a one-lane map
   and leaves FollowLane.lane_width_m at its default (not 0.65); settle before race speed work
   depends on it (P2).
   State 2026-12-16, read from the code: nav2_bringup sets the lane width only with
@@ -128,6 +176,9 @@
   borrow, the corridor stays off. That case has no test.
   Finish condition: a test in ackermann_nav2_bringup pins it on race_original's lane map (no
   parameters, the note names the missing side); the package's tests pass.
+  Done 2026-12-16: `test_no_borrow_params_on_a_one_lane_map` (the lane map has a width and
+  a frame, so the empty result comes from the missing side); 224 tests, 0 failures
+  (brake_place/fix1/test_ackermann_nav2_bringup.txt).
 ## 5. Race line and sideways sampling (simulator only)
 - [x] 5.1 Race line CSV, route graph on it, planRace (least violation; the combined limit as a
   switch, off): unit tests (test_race, test_plugin, test_frenet_planner, test_closed_loop,
@@ -170,8 +221,26 @@
   old line. The course keeps the 0.10 m line. Open: the user decides whether 0.3 s a lap is
   worth that and the smaller margin (0.026 m to the border in place of 0.067 m); the
   minimum-time comparison was not started.
-- [ ] 6.1 Race sampling in the package's offline closed-loop model (test/closed_loop.hpp,
+- [x] 6.1 Race sampling in the package's offline closed-loop model (test/closed_loop.hpp,
   delay_chain.hpp) at 5, 7 and 10 m/s: seconds a run, repeatable; the simulator then confirms.
+  State 2026-12-16: the model is `SimSpeed.DISABLED_RaceSteeringLaw` (test_sim_speed.cpp);
+  8 laps at 5, 6, 8 and 10 m/s take about 2 s and gave byte-identical tables in two runs
+  (leftovers67/sweep/base/diff.txt). Missing for this task: a run at 7 m/s, and the model's
+  largest lane offset beside the simulator's at the same speeds.
+  Finish condition: the model at 5, 7 and 10 m/s on both plants, run twice: all laps finish,
+  the two tables are identical, the run time is recorded; a table of the model's largest
+  lane offset against the simulator laps' at 5, 7 and 10 m/s (ladder laps of 2026-12-15 and
+  the 10 m/s laps since). No pass mark on the agreement: the difference is reported.
+  Result 2026-12-16 (brake_place/sim/model/): two runs of 6 laps, 1.39 and 1.42 s, tables
+  byte-identical, every lap finishes. Largest lane offset, model (plant as measured / slow)
+  against the simulator laps (PX4 Rover Speed Rate, race profile; ladder laps V5, V7 and the
+  10 m/s laps C1, T1, T2, L1 and the lap of 6.6):
+    5 m/s: model 0.130 / 0.118 m, simulator 0.116 to 0.124 m (3 laps);
+    7 m/s: model 0.128 / 0.116 m, simulator 0.122 to 0.127 m (3 laps);
+   10 m/s: model 0.130 / 0.119 m, simulator 0.119 to 0.139 m (5 laps).
+  Lap time at 10 m/s: model 44.9 / 45.1 s, simulator 46.3 s. So the model's largest offset
+  is within about 0.01 m of the simulator's range at each speed and its lap is 1.3 s
+  shorter. Most simulator laps ran below a real-time factor of 0.40 (section 7).
 - [x] 6.2 P1: a cost that follows the references (to the race line and its speed, no time
   term), or a room equal to the offline line's; decided with 6.1; the sample numbers rechecked.
   2026-12-15: no time term (`race_w_time: 0.0`, design D13) with the border rule (D12), chosen
@@ -550,6 +619,13 @@
   the laps so far the stop at the lap's end comes from 0.3 m/s. Open: which of these can
   occur above about 2 m/s in a race session, and whether a stop should be a ramp there
   (a longer stopping distance against a spin: the user decides for the obstacle stop).
+- [ ] 6.10 Odometry drift at race speed (from 3.5): with a scale error of 1 % and a heading
+  drift of 0.05 deg per metre the 10 m/s lap leaves the lane in T1, 50 m after the start;
+  the position error along the lane grew to 0.45 m without a correction and the position
+  stayed "confirmed". Not investigated: whether the marker pairs on the straight were
+  seen at that speed and why they did not correct the position along the lane; the same
+  drift at lower race speeds. For the user: the limit on the estimate error, and what a
+  position that cannot be confirmed should do at race speed.
 ## 7. From 5 m/s to 10 m/s in steps (user, 2026-12-15)
 Finish condition of a step V (5, 6, 7, 8, 9, 10 m/s): race_lap_original passes its judges at
 `--race-speed V` in Rover Speed Rate, at a real-time factor of at least 0.40, in two laps; the

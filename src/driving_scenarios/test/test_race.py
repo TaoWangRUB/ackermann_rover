@@ -216,6 +216,31 @@ def test_package_lap_judges_the_top_speed_on_the_main_straight():
     assert sc.story[0].expect['top_speed']['min_share'] == 0.98
 
 
+def test_package_brake_to_place_judges_the_top_speed_up_to_its_place():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scenarios', 'race_brake_to_place.yaml')
+    sc = load_scenario(path, course_dir=COURSE_DIR)
+    with open(os.path.join(COURSE_DIR, 'race_original.yaml'), encoding='utf-8') as fh:
+        places = {p['name']: p for p in yaml.safe_load(fh)['places']}
+    (w,) = [a.expect['top_speed']['window'] for a in sc.story if 'top_speed' in a.expect]
+    goal = sc.story[0].action.position
+    pit_board = {pl.name: pl for pl in sc.layout.places}['pit_board']
+    assert sc.init.position.place == 'start' and sc.story[0].action.kind == 'acquire_position'
+    assert goal.place == 'pit_board'
+    # The goal's pose is the course's resolved pose of the place: the place's offset is in it.
+    assert (goal.pose.x, goal.pose.y, goal.pose.yaw) == pytest.approx(pit_board.pose)
+    assert (w.from_s, w.to_s) == (places['start']['s'], places['pit_board']['s'])
+    assert sc.story[0].expect['top_speed']['min_share'] == 0.98
+
+
+@pytest.mark.parametrize('name', ['race_brake_to_place', 'race_lap_original'])
+@pytest.mark.parametrize('profile, wheels', [('sim', 'false'), ('sim', 'true'), ('rover', 'false')])
+def test_a_race_scenario_is_refused_outside_a_race_session(name, profile, wheels):
+    sc = load_scenario(os.path.join(SCENARIO_DIR, name + '.yaml'), course_dir=COURSE_DIR)
+    session = dict(SESSION, COURSE_NAME='race_original', SPEED_PROFILE=profile, RACE_WHEELS=wheels)
+    assert any(m.startswith('speed profile:') for m in session_misfits(sc, session, ENVIRON))
+    assert session_misfits(sc, dict(SESSION, COURSE_NAME='race_original', SPEED_PROFILE='race', RACE_WHEELS='true'), ENVIRON) == []
+
+
 # -- the user's rule: without a race switch nothing differs ------------------------------------
 
 NAV2_CONFIG = os.path.join(REPO, 'src', 'ackermann_nav2_bringup', 'config')
@@ -267,13 +292,14 @@ def test_follow_lane_defaults_have_race_off():
     assert list(find_values(doc, 'race_samples_file')) == ['']
 
 
-def test_every_scenario_but_the_race_lap_refuses_a_race_session():
+def test_every_scenario_but_the_race_scenarios_refuses_a_race_session():
     race_session = dict(SESSION, SPEED_PROFILE='race', RACE_WHEELS='true')
     names = sorted(f for f in os.listdir(SCENARIO_DIR) if f.endswith('.yaml'))
-    assert 'race_lap_original.yaml' in names and len(names) > 10
+    race_names = ('race_brake_to_place.yaml', 'race_lap_original.yaml')
+    assert all(n in names for n in race_names) and len(names) > 10
     for name in names:
         sc = load_scenario(os.path.join(SCENARIO_DIR, name), course_dir=COURSE_DIR)
-        if name == 'race_lap_original.yaml':
+        if name in race_names:
             assert sc.session.speed_profile == 'race'
             continue
         assert sc.session.speed_profile != 'race', name
