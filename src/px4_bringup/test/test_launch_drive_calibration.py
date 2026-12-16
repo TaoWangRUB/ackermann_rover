@@ -110,6 +110,7 @@ def test_speed_rate_params_only_when_given():
     args = {'mode_type': 'speed_rate'}
     files, params = manual_mode(args, 'rover_speed_rate_mode')
     assert files == ['px4_bridge.yaml', 'px4_bridge.yaml'] and 'max_yaw_rate' not in params
+    assert 'max_decel' not in params and 'decel_clock_topic' not in params
     files, race = manual_mode(dict(args, speed_rate_params=SIM_RACE), 'rover_speed_rate_mode')
     assert files == ['px4_bridge.yaml', 'sim_race_speed_rate.yaml']
-    assert race == dict(params, max_yaw_rate=2.2)
+    assert race == dict(params, max_yaw_rate=2.2, max_decel=6.0, decel_clock_topic='/clock')

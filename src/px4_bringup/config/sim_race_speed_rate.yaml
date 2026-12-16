@@ -7,6 +7,16 @@
 # 2.2 rad/s: race_original's hairpin (r 1.0 m) at the race profile's corner speed sqrt(3.0 x 1.0) =
 # 1.73 m/s asks 1.73 rad/s, Monza's r 0.65 m at 1.40 m/s 2.15 rad/s; below PX4's RO_YAW_RATE_LIM
 # 130 deg/s = 2.27 rad/s (airframe 51000, unchanged).
+#
+# max_decel 6.0 m/s^2: the ramp driven without a spin in the grip runs (tasks.md 6.4 item 3:
+# straight from 8.3 m/s and on the 4.0 m circle); a step to zero spun the rover in 4 of 4 runs.
+# It is the total the tyres are asked for, braking and cornering together: 6.0 on a straight,
+# 5.2 in a bend driven at the profile's 3.0 m/s^2 sideways (the grip runs followed ramps up to 5
+# on the circle without sliding); one half (3.0, the profile's own braking) is the floor.
+# The time base is the simulator's /clock (the node runs on wall time, the simulator slower).
+# Simulator only; without this file the limit is off.
 rover_speed_rate_mode:
   ros__parameters:
     max_yaw_rate: 2.2
+    max_decel: 6.0
+    decel_clock_topic: /clock
