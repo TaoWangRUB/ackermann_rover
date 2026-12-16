@@ -40,6 +40,13 @@ are, and the race profile SHALL be refused outside a simulator session.
   candidate that collides or exceeds the curvature limit SHALL never be, and a rover inside the
   lane limit (0.197 m) SHALL take none that passes it while one that stays inside exists
 
+#### Scenario: The speed command falls by a ramp where a plan is followed
+- **WHEN** the race profile drives and a new plan's speed profile lies below the speed command
+  in force
+- **THEN** the command SHALL fall by at most 6.0 m/s^2 times the time since the last command,
+  the stop commands (end of the path, hold, stop point reached) SHALL be zero at once, and a
+  rising command SHALL pass unchanged
+
 #### Scenario: Existing scenarios unchanged
 - **WHEN** a session is started without a race switch after this change
 - **THEN** every race parameter SHALL be at its off value, and the existing scenarios SHALL

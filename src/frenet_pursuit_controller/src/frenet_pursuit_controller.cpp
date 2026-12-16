@@ -114,6 +114,7 @@ void FrenetPursuitController::loadParameters(const rclcpp_lifecycle::LifecycleNo
     rc.w_line = declareAndGet(node, p + "race_w_line", rc.w_line);
     rc.w_switch = declareAndGet(node, p + "race_w_switch", rc.w_switch);
     rc.w_jerk = declareAndGet(node, p + "race_w_jerk", rc.w_jerk);
+    rc.cmd_decel = declareAndGet(node, p + "race_cmd_decel_mps2", rc.cmd_decel);
     // Friction circle in the race speed profiles: the lateral and the longitudinal acceleration
     // share the limit (TUM arXiv 2403.18643, eq. 9a-c). Race profiles only.
     sp.combined_accel = declareAndGet(node, p + "race_combined_accel", false);

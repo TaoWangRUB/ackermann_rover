@@ -254,6 +254,7 @@ TEST_F(SimSpeed, FilesGiveTheAskedLimits)
   // The rover's files alone keep the rover's values.
   const FrenetPursuitParams rover = pluginParams(kRoverFiles, "rover");
   EXPECT_DOUBLE_EQ(rover.race.w_time, 1.0);   // the race file alone sets the race cost
+  EXPECT_DOUBLE_EQ(rover.race.cmd_decel, 0.0);   // ... and no limit on the fall of the speed command
   EXPECT_DOUBLE_EQ(rover.planner.speed.v_max, 0.30);
   EXPECT_DOUBLE_EQ(rover.planner.speed.v_min, 0.30);
   EXPECT_DOUBLE_EQ(rover.planner.speed.accel_max, 0.5);
@@ -419,6 +420,9 @@ TEST_F(SimSpeed, RaceFileGivesTheAskedLimits)
   EXPECT_DOUBLE_EQ(race.fffb.damping, 0.71);
   // No time term in the race cost: it pulls to the race line (design add-race-track, 6.2).
   EXPECT_DOUBLE_EQ(race.race.w_time, 0.0);
+  // The speed command falls by at most 6.0 m/s^2 of the controller's own time (design
+  // add-race-track, 6.3).
+  EXPECT_DOUBLE_EQ(race.race.cmd_decel, 6.0);
 }
 
 // Every step of the race speed keeps the rover inside the track's lines in the model
@@ -1476,7 +1480,8 @@ TEST_F(SimSpeed, DISABLED_RaceStepTrace)
 // RACE_LAW_PLANTS ("measured", "slow"), RACE_LAW_OUT (the folder, which must exist),
 // RACE_STEP_PERIOD (control period, s), RACE_LAW_LINE (another race line CSV in place of the
 // course's; table.txt names the file used; DISABLED_RaceStepTrace follows it too and does not
-// name it).
+// name it), RACE_LAW_CMD_DECEL (race.cmd_decel in m/s^2 in place of the race file's value),
+// RACE_LAW_CYCLES (set: every cycle of every lap to cycles_<v>_<plant>.csv).
 namespace
 {
 
@@ -1533,6 +1538,7 @@ TEST_F(SimSpeed, DISABLED_RaceSteeringLaw)
       {"measured", "slow"});
 
   const char * w_time_env = std::getenv("RACE_LAW_W_TIME");   // unset: the race file's value
+  const char * cmd_decel_env = std::getenv("RACE_LAW_CMD_DECEL");   // unset: the race file's value
   std::ofstream table(out_dir + "/table.txt");
   ASSERT_TRUE(table.is_open()) << "cannot write " << out_dir << " (does the folder exist?)";
   char row[2560];
@@ -1545,13 +1551,17 @@ TEST_F(SimSpeed, DISABLED_RaceSteeringLaw)
     "# race line CSV used: %s\n"
     "# ff feedback lengths: race lookahead_time_s %.3f / 1.41 = %.4f s, lookahead_max_m %.2f / 1.41 "
     "= %.4f m, damping 0.71.\n"
-    "%5s %-12s %-8s %-22s %7s %7s %7s %-16s %8s %8s %7s %-9s %7s\n",
+    "# fall_race: the largest fall of the command between two cycles (as max_fall, command above "
+    "2 m/s after the fall) where the plan in force at the later cycle is a race plan (kinds race "
+    "and least_violation). fall_plain: the same where it is the plain plan, at any speed after "
+    "the fall except a fall to exactly zero (the stop).\n"
+    "%5s %-12s %-8s %-22s %7s %7s %7s %-16s %8s %8s %7s %-9s %7s %9s %10s\n",
     period, (w_time_env ? w_time_env : "the race file's"), ls.csv_path.c_str(),
     base.pursuit.lookahead_time_s,
     base.pursuit.lookahead_time_s / 1.41,
     base.pursuit.lookahead_max_m, base.pursuit.lookahead_max_m / 1.41, "v", "variant", "plant",
     "end", "t_lap", "trk_max", "trk_p95", "lane_max@stn", "chic_min", "chic_max", "chic_w", "plans",
-    "max_fall");
+    "max_fall", "fall_race", "fall_plain");
   std::printf("%s", row);
   table << row << std::flush;
 
@@ -1570,6 +1580,7 @@ TEST_F(SimSpeed, DISABLED_RaceSteeringLaw)
         p.planner.speed.max_length_m = std::max(2.0, v * p.planner.horizon_max_s + 1.0);
         p.race.enabled = true;
         if (w_time_env) {p.race.w_time = std::stod(w_time_env);}
+        if (cmd_decel_env) {p.race.cmd_decel = std::stod(cmd_decel_env);}
         if (!var.file) {
           // the race files may set the law and the yaw-rate speed: each variant sets both itself
           p.steering_law = var.ff ? SteeringLaw::kFeedforwardFeedback : SteeringLaw::kPurePursuit;
@@ -1641,7 +1652,12 @@ TEST_F(SimSpeed, DISABLED_RaceSteeringLaw)
         std::vector<double> errs(err.begin(), err.end());
         const Stats trk = summarise(errs);
         double lane_max = 0.0, lane_max_st = 0.0, ch_min = 1e9, ch_max = -1e9, ch_w = 0.0;
-        double max_fall = 0.0;
+        double max_fall = 0.0, fall_race = 0.0, fall_plain = 0.0;
+        // the kind of the plan in force at every cycle: the last plan started
+        std::vector<char> in_force(n, '-');
+        for (std::size_t i = 0; i < n; ++i) {
+          in_force[i] = mine[i].kind != '-' ? mine[i].kind : (i > 0 ? in_force[i - 1] : '-');
+        }
         int n_r = 0, n_l = 0, n_p = 0;
         std::vector<ChicaneRow> win;
         for (std::size_t i = 0; i < n; ++i) {
@@ -1649,7 +1665,14 @@ TEST_F(SimSpeed, DISABLED_RaceSteeringLaw)
           if (mine[i].kind == 'R') {++n_r;} else if (mine[i].kind == 'L') {++n_l;}
           else if (mine[i].kind == 'P') {++n_p;}
           if (i + 1 < n && mine[i + 1].v_cmd > 2.0) {
-            max_fall = std::max(max_fall, mine[i].v_cmd - mine[i + 1].v_cmd);
+            const double fall = mine[i].v_cmd - mine[i + 1].v_cmd;
+            max_fall = std::max(max_fall, fall);
+            if (in_force[i + 1] == 'R' || in_force[i + 1] == 'L') {
+              fall_race = std::max(fall_race, fall);
+            }
+          }
+          if (i + 1 < n && mine[i + 1].v_cmd != 0.0 && in_force[i + 1] == 'P') {
+            fall_plain = std::max(fall_plain, mine[i].v_cmd - mine[i + 1].v_cmd);
           }
           // the chicane is met once, in the middle of the lap (lane station 136 to 144 m of a lap
           // that starts at 10.8 m)
@@ -1662,6 +1685,17 @@ TEST_F(SimSpeed, DISABLED_RaceSteeringLaw)
                 mine[i].v_cmd, mine[i].w_cmd, k, k * r.cycles[i].v_true});
           }
         }
+        if (std::getenv("RACE_LAW_CYCLES")) {
+          // every cycle of the lap, for finding where and why a fall of the command happens
+          char name[96];
+          std::snprintf(name, sizeof(name), "/cycles_%.0f_%s.csv", v, plant.key);
+          std::ofstream cyc(out_dir + name);
+          cyc << "i,t,station,v_cmd,v_true,plan_started,in_force\n";
+          for (std::size_t i = 0; i < n; ++i) {
+            cyc << i << "," << r.cycles[i].t << "," << station[i] << "," << mine[i].v_cmd << ","
+                << r.cycles[i].v_true << "," << mine[i].kind << "," << in_force[i] << "\n";
+          }
+        }
         char end[48];
         if (r.finished) {
           std::snprintf(end, sizeof(end), "finished");
@@ -1672,9 +1706,9 @@ TEST_F(SimSpeed, DISABLED_RaceSteeringLaw)
         char mx[40], plans[40];
         std::snprintf(mx, sizeof(mx), "%.3f@%.1f%s", lane_max, lane_max_st, lane_max > 0.197 ? "!" : "");
         std::snprintf(plans, sizeof(plans), "%d/%d/%d", n_r, n_l, n_p);
-        std::snprintf(row, sizeof(row), "%5.1f %-12s %-8s %-22s %7.2f %7.3f %7.3f %-16s %8.3f %8.3f %7.2f %-9s %7.2f\n",
+        std::snprintf(row, sizeof(row), "%5.1f %-12s %-8s %-22s %7.2f %7.3f %7.3f %-16s %8.3f %8.3f %7.2f %-9s %7.2f %9.3f %10.3f\n",
           v, var.name, plant.key, end, r.drive_time, trk.max, trk.p95, mx, win.empty() ? 0.0 : ch_min,
-          win.empty() ? 0.0 : ch_max, ch_w, plans, max_fall);
+          win.empty() ? 0.0 : ch_max, ch_w, plans, max_fall, fall_race, fall_plain);
         std::printf("%s", row);
         table << row << std::flush;
         if (v == 6.0 && std::string(plant.key) == "measured") {

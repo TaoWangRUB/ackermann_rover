@@ -42,6 +42,14 @@ controller_server:
       # No time term in the race cost: the cost pulls to the race line (TUM arXiv 2403.18643 II-F);
       # model table in log/scenario_checks/race_ladder/cost_line/compare.txt.
       race_w_time: 0.0
+      # Where the controller follows a plan's profile, the speed command falls by at most this per
+      # second of the node clock (simulated time in a simulator session; task 6.3): 6.0 m/s^2 is
+      # the velocity smoother's limit below, which is paced on wall time and so is looser by
+      # 1 / real-time factor in a slowed simulator. Ramps of this size did not spin the rover
+      # (simulator, PX4 Rover Speed Rate: straight up to 7 m/s^2; on a 4 m circle at 3.0 and at
+      # 4.5 m/s^2 sideways a ramp of 6 was driven without a spin and reached 4.7 to 5.5 m/s^2;
+      # log/scenario_checks/grip/table_ramps.txt); a step to zero did. 0: no limit.
+      race_cmd_decel_mps2: 6.0
       race_lane_limit_m: 0.197
       # true: the race speed profiles share 3.0 m/s^2 between sideways and along (friction circle,
       # TUM arXiv 2403.18643 eq. 9a-c). Off: not shown to help. The 7 m/s laps of 2026-12-14, one

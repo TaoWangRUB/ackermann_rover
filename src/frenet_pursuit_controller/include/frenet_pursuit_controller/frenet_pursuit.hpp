@@ -496,6 +496,11 @@ private:
   double s_vehicle_{0.0};
   double speed_limit_{0.0};
   int cycles_since_plan_{0};
+  /// The last speed command (NaN: none since reset() or since a cycle that computed none), for
+  /// race.cmd_decel.
+  double last_v_cmd_{std::numeric_limits<double>::quiet_NaN()};
+  /// The controller's clock (clock_s_) at that command; not read while last_v_cmd_ is NaN.
+  double last_v_cmd_t_s_{0.0};
 };
 
 }  // namespace frenet_pursuit_controller

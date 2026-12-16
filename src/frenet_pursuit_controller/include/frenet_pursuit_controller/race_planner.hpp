@@ -69,6 +69,10 @@ struct RaceParams
   /// A candidate's profile is reachable when the start speed is at most the profile's ceiling
   /// plus this (grid and speed tracking noise).
   double speed_tolerance_mps{0.1};
+  /// Where the controller follows a plan's profile, the speed command falls by at most this per
+  /// second of the node clock (simulated time in a simulator session) since the last command
+  /// (m/s^2); 0: no limit. The controller (FrenetPursuit::step), not the planner, reads it.
+  double cmd_decel{0.0};
   /// With a samples file, the candidates of every n-th plan are appended to it.
   std::string samples_file;
   int log_every_n_plans{5};

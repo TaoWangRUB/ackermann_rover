@@ -239,6 +239,7 @@ void FrenetPursuit::reset()
   stopped_at_end_ = false;
   obstacle_hold_ = false;
   cycles_since_plan_ = 0;
+  last_v_cmd_ = std::numeric_limits<double>::quiet_NaN();
 }
 
 double FrenetPursuit::targetSpeed() const
@@ -375,6 +376,7 @@ StepResult FrenetPursuit::step(
     race_error_pending_ = false;
   }
   if (!ref_.valid()) {
+    last_v_cmd_ = std::numeric_limits<double>::quiet_NaN();   // no command was computed
     r.status = StepStatus::kNoPath;
     return r;
   }
@@ -395,6 +397,7 @@ StepResult FrenetPursuit::step(
     proj = ref_.project(pose.x, pose.y, s_vehicle_ - 0.3, s_vehicle_ + ahead);
   }
   if (proj.distance > params_.max_distance_from_path_m) {
+    last_v_cmd_ = std::numeric_limits<double>::quiet_NaN();   // no command was computed
     r.status = StepStatus::kOffPath;
     r.s = proj.s;
     r.lateral_error = proj.d;
@@ -405,6 +408,7 @@ StepResult FrenetPursuit::step(
   r.s = proj.s;
   const RefPoint rp = ref_.at(proj.s);
   if (std::fabs(normalizeAngle(pose.yaw - rp.theta)) > params_.max_heading_error_rad) {
+    last_v_cmd_ = std::numeric_limits<double>::quiet_NaN();   // no command was computed
     r.status = StepStatus::kNeedsReversing;
     r.heading_error = normalizeAngle(pose.yaw - rp.theta);
     return r;
@@ -953,8 +957,19 @@ StepResult FrenetPursuit::step(
       }
     }
     v_cmd = std::max(v_profile, v_min);
+    // Race: a plan that lies below the last command does not drop it by the whole difference in
+    // one cycle; it falls at most race.cmd_decel per second of the time passed since that command
+    // (the node clock; the Nav2 velocity smoother's limit is paced on wall time, so it is looser
+    // in a slowed simulator). The stop branches above command zero at once, and a cycle that
+    // computed no command (no path, off path, needs reversing) forgets the last one.
+    if (params_.race.enabled && params_.race.cmd_decel > 0.0 && !std::isnan(last_v_cmd_)) {
+      v_cmd = std::max(
+        v_cmd, last_v_cmd_ - params_.race.cmd_decel * std::max(0.0, now - last_v_cmd_t_s_));
+    }
   }
   r.v = v_cmd;
+  last_v_cmd_ = v_cmd;
+  last_v_cmd_t_s_ = now;
   // D19 (B): standing held at the wait point or at the lane edge for the view: how long so far
   // (over new paths through the known block), and whether that still counts as progress.
   const bool holding = v_cmd <= 0.0 && !stopped_at_end_ && (held_.wait_stop || held_.view_stop);
