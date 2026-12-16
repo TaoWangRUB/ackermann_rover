@@ -47,6 +47,8 @@
   name mode (speed_rate) and profile (race, max_speed_mps).
   State 2026-12-15, Rover Speed Rate, race profile: 5 m/s PASS (lane centre V5a; race line
   section 5); 7 m/s 0 of 3 (5.3); 3 and 10 m/s not run. 10 m/s waits for section 6.
+  State 2026-12-16: 5, 7 and 10 m/s pass (section 7: W5a, W5b, W7b; 10 m/s 7.6). 3 m/s was
+  never run: the steps the user set on 2026-12-15 start at 5 m/s. Open: one lap at 3 m/s.
 - [x] 3.3 race_brake_to_place passes at 10 m/s.
   Finish condition, fixed 2026-12-16 before the change (design table: start -> place
   `pit_board` 45 m down the main straight, 10 m/s reached, then braking to a stop):
@@ -200,13 +202,15 @@
   race-line deviation p95 0.059 / max 0.122 m, 332 plans, none of least violation, 7 plain
   plans at the path's end; plan mean 3.5 / max 23.0 ms (35 above 10 ms; planRace alone 1.6 /
   4.4 ms). RTF 0.35, below 0.40: indicative only (log/scenario_checks/race_secure/run_R5c.log).
-- [ ] 5.3 7 m/s lap passes. 0 of 3 on 2026-12-14, one run each, samples on: R7 ABORTED at
+- [x] 5.3 7 m/s lap passes. 0 of 3 on 2026-12-14, one run each, samples on: R7 ABORTED at
   s 80 (0.31 m from the lane centre); R7b (`race_combined_accel` true) ABORTED at s ~82; R7c
   (false) goal succeeded but lane max 0.202 m (limit 0.197: FAIL), RTF 0.36. Cause open
   (design, Open problems; log/scenario_checks/race_line/NOTES.md,
   artifacts/ai/race-track/evidence/r7_slide/).
+  Passes since D9 to D13: 2026-12-16 on a4c9106, W7b PASS, lane max 0.130 m, real-time factor
+  0.424 (and two indicative laps, PASS; task 7.3 holds the rule of two valid laps).
 ## 6. From the review of 2026-12-15 (design, Open problems)
-- [ ] 6.0 P0: the offline line inside the physical limits: width = 0.197 m less the tracking
+- [x] 6.0 P0: the offline line inside the physical limits: width = 0.197 m less the tracking
   error measured at that speed (6.4), compared with a minimum-time line at the profile's
   limits; the online planner's hard bound is the lane limit, its cost pulls to that line (6.2).
   The track's edge stays the painted lines (the judge's 0.197 m) unless the user says the
@@ -221,6 +225,11 @@
   old line. The course keeps the 0.10 m line. Open: the user decides whether 0.3 s a lap is
   worth that and the smaller margin (0.026 m to the border in place of 0.067 m); the
   minimum-time comparison was not started.
+  Closed 2026-12-16 by decision, not by its comparison (the user left the open questions to
+  me): the 0.10 m line stays. The wider line fails a safety property (above), and 0.31 s of
+  44.9 s (0.7 %) does not outweigh that and a margin of 0.026 m. The comparison with a
+  minimum-time line was not made and is dropped: it needs a new optimiser for a gain nobody
+  has measured. It comes back if the lap time becomes the goal.
 - [x] 6.1 Race sampling in the package's offline closed-loop model (test/closed_loop.hpp,
   delay_chain.hpp) at 5, 7 and 10 m/s: seconds a run, repeatable; the simulator then confirms.
   State 2026-12-16: the model is `SimSpeed.DISABLED_RaceSteeringLaw` (test_sim_speed.cpp);
@@ -470,8 +479,16 @@
      Not measured: ramps above 7 (straight) and 6 (circle), a right-hand circle, a sideways
      load above 4.5 m/s^2, the race floor. So the limit of braking by a ramp is above the
      range driven; a step is what spins the rover.
-- [ ] 6.5 P4: the reference line on gently curving paths. A fix at the source touches hall
+- [x] 6.5 P4: the reference line on gently curving paths. A fix at the source touches hall
   code: the user decides.
+  Closed 2026-12-16 by decision, without a change (the user left the open questions to me):
+  the route spline is not touched. Reasons: race work leaves hall code and every existing
+  scenario as they are (user, 2026-12-14 and 2026-12-15), and a change there needs the whole
+  hall suite, which the user does not want rerun now (2026-12-15). In the race path planRace
+  already takes the curvature from the race line; what is left of the spline's false
+  curvature (steering and the plain plan on a race line path) is inside the tracking error
+  measured in 6.0 (0.037 m at most above 3 m/s, one lap). It comes back, with the hall
+  suite, if a hall scenario shows it.
 - [x] 6.6 Plans over 10 ms: cause (R7c: max 26.3 ms, planRace alone 7.1 ms).
   State 2026-12-16, measured in the closing summaries of the 14 ladder laps and of lap L1
   (race_ladder/final_steps/sim_V*.log, cmdlimit/sim/run_L1.log): planRace alone is above
@@ -498,8 +515,16 @@
   Open, not part of this task: every lap that proved a change so far ran with the record
   on. The candidates are written at every fifth plan, so such a plan took 6 to 9 ms longer
   in the mean (5 x the mean difference, calculated) and up to about 20 ms longer; the
-  control period is 43 ms. Whether that changes a lap's result is not measured. The record
-  could be written after the run instead of inside the cycle.
+  control period is 43 ms. Whether that changes a lap's result is not measured.
+  Settled 2026-12-16 (my choice, no code change): the record is a tool for diagnosis and
+  plots, and a lap that proves something runs without `--race-samples`, as a vehicle's
+  control loop runs without a dump of every candidate. The proof laps since then ran
+  without it (slowplans/, stop_ramp/r4/: session start lines in NOTES.md). A session
+  started with `--race-samples` says at its start that its laps are for diagnosis. Writing
+  the file from a second thread was not built: planRace alone also takes longer when it
+  collects the candidates (largest 2.4 to 9.2 ms per lap with the record, 3.8 ms without;
+  different laps, so indicative), so a recorded lap would still not be the lap that is
+  proven.
 - [x] 6.8 P7: simulator sessions run Fast DDS with a larger shared-memory segment, so camera
   images reach the lane node complete (user, 2026-12-15: "add the profile to simulator
   sessions"). Simulator sessions only; the rover's profiles stay as they are. Proof: the stack
@@ -619,6 +644,113 @@
   the laps so far the stop at the lap's end comes from 0.3 m/s. Open: which of these can
   occur above about 2 m/s in a race session, and whether a stop should be a ramp there
   (a longer stopping distance against a spin: the user decides for the obstacle stop).
+  Decided 2026-12-16 (user: "make it more realistic choice"; the form and the place of the
+  ramp are my choice): a stop at race speed is a ramp with the steering held, as on a vehicle
+  that brakes at a limited deceleration. Reference, read in the source on 2026-12-16
+  (Autoware Universe, passenger cars and shuttles, autoware_vehicle_cmd_gate, main branch):
+  its last stage before the vehicle answers an emergency with velocity 0 at a fixed
+  deceleration (`emergency_acceleration` -2.4 m/s^2) and the steering of the last command.
+  Here the last stage before PX4 is rover_speed_rate_mode; the deceleration is the 6.0 m/s^2
+  driven without a spin in 6.4, in simulated time.
+  What reaches that stage today in a race session (read from the code and the race file):
+  every zero of the controller and of Nav2 passes the velocity smoother, whose 6.0 m/s^2 is
+  paced on wall time, so it is 6.0 / real-time factor in simulated time (13.6 m/s^2 at
+  0.44; nothing above 7 was driven in 6.4); the node's own zero after 2.0 s without a
+  command is a step; the collision monitor's approach zone is off. On a rover, where wall
+  time is the vehicle's time, the smoother's ramp is 6.0 m/s^2 already.
+  Finish condition (written before the change):
+  1. rover_speed_rate_mode has a limit on how fast its speed setpoint falls (`max_decel`,
+     m/s^2; 0 = off, the default: the node then sends what it sends today). A fall the
+     limit allows passes unchanged, also in the steps of a command ramp (an allowance of
+     0.1 s of the limit, two periods of the 20 Hz command); a faster fall reaches PX4 as a
+     ramp of the limit, with the yaw-rate setpoint keeping the commanded curvature (yaw rate
+     / speed; at a command of zero speed the last one). A rise is never limited. The time
+     base is the node's clock, or a clock topic where one is named (`decel_clock_topic`,
+     the simulator's /clock in the race file). Unit tests of the limit.
+  2. Only sim_race_speed_rate.yaml sets it (6.0, /clock); a guard test pins that px4_bridge.yaml
+     and the launch defaults leave it off, so hall, 2 m/s simulator and rover sessions send
+     the setpoints they send today.
+  3. Simulator, PX4 Rover Speed Rate, race session (`--race-speed 10`), commands on /cmd_vel
+     as in 6.4: a step to zero from 5 and from 8 m/s, two runs each: yaw change at most 2 deg
+     (the ramps of 6.4: 0.13; the steps: 49 to 347), upright, stopping distance at most
+     1.25 x v^2 / (2 x 6.0) (the ramps of 6.4: 1.06 to 1.19). On the 4.0 m circle at
+     3.0 m/s^2 sideways, a step to zero, two runs: no spin (slip at most 2 deg; 6.4: 0.3).
+  4. A lap goal cancelled above 8 m/s on the straight: the rover stops with a yaw change of
+     at most 2 deg.
+  5. Unchanged: race_lap_original at 10 m/s PASS with no setpoint limited before the lap's
+     end (counted by the node), race_brake_to_place PASS, the hall lane keep PASS at its
+     earlier value (0.0205 to 0.0236 m), all three at a real-time factor of 0.40 or more.
+  First look 2026-12-16 on the first build (log/scenario_checks/stop_ramp/table_steps.txt;
+  PX4 Rover Speed Rate, race session, commands on /cmd_vel; real-time factor 0.68 to 0.78):
+  a step to zero from 5.1 m/s (two runs): yaw change 0.02 and 0.01 deg, 2.29 and 2.31 m
+  (limit 2.71), 6.2 and 6.1 m/s^2; from 8.3 m/s (two runs): 0.43 and 0.26 deg, 5.64 and
+  5.72 m (limit 7.10), 6.0 m/s^2; upright. No command for 2.0 s from 5.1 m/s: the ramp
+  begins 1.42 simulated seconds after the last command, 2.09 m from there, yaw 0.30 deg.
+  On the 4.0 m circle at 3.0 m/s^2 sideways (two runs): the rover keeps turning while it
+  brakes (radius 6.7 and 7.2 m), slip 0.40 deg in one run and 3.84 deg in the other (limit
+  2: NOT met; 6.19 m/s^2 reached there, with the 3.0 sideways 6.9 m/s^2 in all, at the
+  tyres' limit of 6.5 to 7.0 from 6.4).
+  The 10 m/s lap: PASS, lane max 0.138 m, no setpoint limited in the lap.
+  Review by an agent that had not seen the work, confirmed by the lead in the code:
+  (1) with the clock topic named but silent the allowance never refills and the rover
+  would not stop; (2) a stop through Nav2's smoother arrives with speed and yaw rate ramped
+  apart, so the curvature taken from those commands is about 0 before the limit engages;
+  (3) two unit tests missed a broken rule; smaller points in the report.
+  Changed for these before the proof (the finish condition above stays, with these added to
+  item 1): the limit's time base falls back to the node's own after 0.5 s without an
+  advancing clock; the curvature held is the one of the previous command, taken while the
+  allowance is full (first written here as "the last command whose speed did not fall";
+  that rule kept the straight's curvature through a bend entered after braking and was
+  replaced before the proof); the limit is a friction circle, sqrt(6.0^2 - sideways^2) and
+  at least 3.0 (5.2 at the profile's 3.0 m/s^2 sideways: the grip runs followed ramps up to
+  5 on the circle), so 6.0 holds on a straight; a negative value is refused with a warning.
+  Proof of item 3 on that build, 2026-12-16 (log/scenario_checks/stop_ramp/r2/
+  table_steps.txt and steps_rows.json, rechecked from the rows; PX4 Rover Speed Rate, race
+  session, real-time factor 0.58 to 0.86; `max_decel` 6.0 and `/clock` read from the node, no
+  clock fall-back in the logs):
+  - Step to zero on /cmd_vel from 5.1 m/s (two runs): yaw change -0.01 and -0.01 deg, 2.24
+    and 2.25 m (limit 2.72), 6.2 m/s^2. From 8.3 m/s (two runs): -0.09 and 0.16 deg, 5.94 and
+    6.00 m (limit 7.15 and 7.13), 6.0 m/s^2. Upright, slip at most 0.04 deg. Met.
+  - 4.0 m circle at 3.0 m/s^2 sideways, step to zero on /cmd_vel (two runs): slip 1.74 and
+    1.80 deg (limit 2; before the friction circle 0.40 and 3.84), radius while braking 5.9
+    and 6.2 m, 6.0 and 5.9 m/s^2. Met.
+  - The same stop sent to the smoother's input (/cmd_vel_nav, two runs; not in the finish
+    condition): slip 1.47 and 0.26 deg, radius while braking 8.6 and 5.9 m, 1.20 and 1.13 m
+    from the first fall. At these real-time factors the smoother's ramp is 9 to 10 m/s^2 of
+    simulated time, so the limit engages only at some of its steps.
+  - No command for 2.0 s from 5.1 m/s: the fall begins 1.26 simulated seconds after the last
+    command, 2.14 m from there (limit 2.72), yaw -0.05 deg.
+  Second review by an agent that had not seen the work (2026-12-16; it ran the unchanged
+  unit tests against 21 broken versions of the rules: 17 caught), confirmed by the lead in
+  the code and changed:
+  (1) a speed command that is not a number sent +0.6 m/s from standstill: such a command
+  now counts as a stop; (2) after a fall, a rise and a stop within about 0.1 s the held
+  curvature was the one from before the rise: a command that raises the speed now renews
+  it; (3) a clock message arriving once during the fall-back paused the ramp for 0.5 s: the
+  fall-back now holds until the clock advances.
+  Confirmed and not changed (design D15, known limits): a controller ramp a little faster
+  than the friction circle in a tightening bend gets the old curvature in about one
+  setpoint in 3.5; the first updates of a stop through the smoother pass its falling yaw
+  rate. No setpoint was limited in a lap.
+  Proof on the final limiter build, 2026-12-16 (log/scenario_checks/stop_ramp/r4/, PX4 Rover
+  Speed Rate, race session; the laptop was in use, real-time factor 0.23 to 0.50):
+  - Item 3 repeated, one run each (table_steps.txt, steps_rows.json): step to zero from
+    8.3 m/s: yaw -0.17 deg, 5.83 m (limit 7.14), 6.0 m/s^2; 4.0 m circle on /cmd_vel: slip
+    1.13 deg (limit 2); the same through the smoother (/cmd_vel_nav, not in the finish
+    condition): slip 1.97 deg; no command from 5.1 m/s: 2.02 m from the first fall (limit
+    2.72), yaw 0.1 deg. 8 "speed fall limited" lines, no clock fall-back. Met.
+  - Item 4 (cancel_D.json): the lap goal cancelled at 8.31 m/s on the main straight through
+    Nav2's cancel service: yaw change 0.33 deg (limit 2), standing after 7.40 m, upright, one
+    setpoint limited. Met.
+  - Item 5: open. The two 10 m/s laps without drift passed with no setpoint limited (0.123
+    and 0.128 m), but at a real-time factor of 0.26 and 0.27, so they do not count;
+    race_brake_to_place and the hall lane keep were not run.
+  - Item 5, run of 2026-12-16 (log/scenario_checks/stop_ramp/r6/, same limiter build): the
+    hall lane keep PASS at 0.0211 m and a real-time factor of 0.52, with `max_decel` read
+    as 0.0 in the session: that part is met. race_lap_original at 10 m/s PASS (0.127 m)
+    and race_brake_to_place PASS (0.100 m, stop 0.005 m off), no setpoint limited in
+    either session, but at a real-time factor of 0.30: they do not count. Item 5 stays
+    open for these two.
 - [ ] 6.10 Odometry drift at race speed (from 3.5): with a scale error of 1 % and a heading
   drift of 0.05 deg per metre the 10 m/s lap leaves the lane in T1, 50 m after the start;
   the position error along the lane grew to 0.45 m without a correction and the position
@@ -626,6 +758,330 @@
   seen at that speed and why they did not correct the position along the lane; the same
   drift at lower race speeds. For the user: the limit on the estimate error, and what a
   position that cannot be confirmed should do at race speed.
+  Drift or latency (user, 2026-12-16), measured from the samples at hand
+  (brake_place/sim/res_D1, res_B1 and slowplans/): without drift the error along the lane on
+  the straights at 9.5 to 11 m/s is -0.008 m in the mean (about 1 ms of travel); with drift
+  it is 0.95 % of the distance driven and does not shrink when the speed falls from 9.9 to
+  3 m/s. So the error is the drift, not a delay.
+  Finish condition for the cause (why the drift is not corrected; written before the runs):
+  1. Event log: the same drift lap (10 m/s, `--sim-odom-drift 1.01,0.05`) with the
+     localizer's status and RTAB-Map's updates recorded on simulated time. For each marker
+     pair passed: whether an RTAB-Map update fell inside the stretch where the pair is in
+     view (course_map's `visible_markers`), whether its ids appear in `seen`, and what the
+     filter did (`markers_used`, `marker_fit_weight`, `sigma_along_m`,
+     `lane_innov_along_m`, lane poses accepted and rejected).
+  2. Control: the same lap with one thing changed, RTAB-Map's detection rate (1 Hz -> every
+     camera frame), so that each pair is sampled.
+  The cause "the pairs are not sampled at race speed" counts as proven if in 1 no update
+  falls inside a pair's stretch after the start and the along error grows through it, and
+  in 2 the pairs are seen and the along error falls at each (below 0.10 m after the pair
+  at s 40). If 2 sees the pairs and the error stays, the cause is in the fit or the filter
+  and the next step is there. A real-time factor below 0.40 in 2 is stated with the result.
+  Result 2026-12-16 (log/scenario_checks/drift_cause/: tables, per-second series and the raw
+  records per run; PX4 Rover Speed Rate, race profile at 10 m/s, real-time factor 0.43 in all
+  four runs; measured unless marked):
+  - The pair at s 40 is in view over 0.80 m of the lane (s 38.00 to 38.80, course_map's
+    `visible_markers`), 0.08 s at 9.9 m/s; RTAB-Map updates once per simulated second.
+  - Drift, 1 Hz (E1, E1b): no RTAB-Map update inside the stretch (nearest 0.02 and 0.35 s
+    before), markers 3 and 4 never among the landmarks, the fit stays on markers 1 and 2 of
+    the start. The along error is 0.25 m before the stretch and 0.36 to 0.41 m a second
+    later. In the bend all 6 lane frames are refused (E1b): no matched points, or a
+    correction of 0.50 and 0.57 m against the lane node's limit of 0.15 m
+    (`max_correction_m`). ABORTED 8.2 and 8.3 s after the start, as D1.
+  - Drift, detection rate 15 Hz asked, 9.8 Hz reached (E2, the one change): one update inside
+    the stretch, markers 3 and 4 among the landmarks 0.08 s after it, the fit moves to them,
+    the along error falls from 0.22 to 0.09 m. In the bend the lines correct the rest
+    (0.136 m, accepted) and the rover drives on. So the first cause is proven: at race
+    speed the marker pairs are not sampled.
+  - No drift, 1 Hz (E0): PASS, and only 2 of 12 pairs reach the landmarks in the lap (the
+    one at the standing start and the pair at s 68). Without drift the lap does not need
+    them: along error within 0.03 m. Lane frames are refused for corrections of 0.16 to
+    0.34 m in three bends here too, so that limit turns away wrong matches and stays.
+  - A second cause, found in E2: the run still ends at s 138 (position unconfirmed, goal
+    aborted, 0.30 m off the lane). The marker fit lays the course onto RTAB-Map's map over
+    all landmarks seen so far, by number of agreeing markers. In a drifting map the older
+    and the newer landmarks disagree: from 81.15 s the fit rests on markers 5, 7, 8, 9, 10
+    (seen 20 to 50 m earlier) and rejects the newest pairs 11, 12 and 13, 14. It is fused at
+    every RTAB-Map update and pulls the position back by the drift driven since those
+    markers: the along error goes from 0.18 to 0.57 m in 1.5 s (6 % of the distance, not
+    the drift's 1 %), the filter then rejects the lane poses (11 in one second) and the
+    across error reaches 0.36 m. The same pull is there after the first bend (stale pair 3,
+    4: 0.01 to 0.31 m in 0.9 s).
+  - "Confirmed" looks at across and yaw only: the position stayed confirmed with 0.5 m of
+    along error until 0.1 s before the end (read from the code and the samples).
+  Decided 2026-12-16 (mine; the user left it to me):
+  - The along error a race lap can carry is what the lines still correct at a bend: 0.15 m.
+  - A position that is no longer confirmed ends the lane goal, as today; with 6.9 the
+    rover then stops by a ramp with its curvature held, not with straight wheels.
+  - Fix for the two causes, race sessions only: RTAB-Map at 10 Hz (reached in E2 at an
+    unchanged real-time factor) so that the pairs are sampled, and a marker fit that rests
+    only on markers near the rover, where the map is not yet bent by the drift.
+    On the rover's computer RTAB-Map at 10 Hz is not expected to run (my estimate, not
+    measured); there the pairs would need a marker detector at camera rate. Not built.
+  Finish condition of the fix (written before the change):
+  1. course_localizer: `marker_fit_radius_m` (0 = off, the default: the fit as today). With
+     a radius, a fit rests only on known markers whose landmark lies within it of the
+     rover's position in the map; with none in range there is no fit and the position is
+     kept as it is (not reset, nothing fused). Unit tests: far stale markers left out,
+     the near pair used, none in range keeps the state, radius 0 as today.
+  2. Race sessions only: radius 5.0 m (the 2.0 m marker range plus 1 m of travel per
+     RTAB-Map update at 10 Hz and 10 m/s, and at most 0.05 m of the design's 1 % drift, a
+     third of what the lines correct) and RTAB-Map's detection rate 10 Hz. Guard tests:
+     hall, 2 m/s simulator and rover sessions keep rate 1 and no radius.
+  3. Simulator, the drift lap at 10 m/s, twice: at least 10 of the 12 pairs reach the
+     landmarks, no fit rests on a marker farther than 5 m from the rover, and the lap
+     passes its judges. A lap that does not pass leaves this task open with its cause.
+  4. Unchanged: race_lap_original without drift at 10 m/s PASS at a real-time factor of
+     0.40 or more, the hall lane keep PASS at its earlier value.
+  First look 2026-12-16 on the first build (log/scenario_checks/drift_fix/ run E and
+  stop_ramp/ run B; PX4 Rover Speed Rate, race profile at 10 m/s, real-time factor 0.42 and
+  0.43): the drift lap is driven to its end: goal succeeded, lane max 0.167 m (limit 0.197),
+  position confirmed in 944 of 944 samples, 12 of 12 pairs among the landmarks, along error
+  within 0.14 m after the first pair. Verdict FAIL on one judge: the stop is 0.171 m short
+  of the finish place (limit 0.10): the last pair is 20 m before the finish and the drift
+  over those 20 m is not corrected. The lap without drift: PASS, 0.138 m, 11 of 12 pairs.
+  Found in these runs and by the review:
+  - With the detection rate 10 RTAB-Map updates every 0.132 s (7.2 per simulated second):
+    it takes a frame only if its stamp is at least 1/rate after the last one taken, the
+    camera's frames are 0.033 s apart, and three frames are 0.099 s. Rate 12 gives every
+    third frame (the 0.099 s of run E2).
+  - At the lap's end a fit rested on the start markers 1 and 2, seen a lap before: in the
+    map, which the drift had moved by 2.2 m, they were within 5 m of the rover (6.8 m in
+    truth). The filter took none of that fit in this run (weight 0).
+  Changed for these before the proof (items 1 to 4 above stay): detection rate 12 for a
+  race session (about 10 updates per second); a marker counts for a fit only while it is
+  within 5.0 m in the map AND the rover has driven at most 5.0 m since its landmark first
+  appeared; a fit on those markers that comes out invalid keeps the position as well; a
+  marker pair before the finish (ids 25 and 26 at s 4, in view about 4 m before the finish
+  place at s 7.0), as before the other braking zones.
+  Not covered by this rule: a second lap, and a second scenario in the same session, where
+  every landmark is old and no fit is made (the position rests on odometry and lines).
+  RTAB-Map names a landmark it sees again (Info `landmark_id`, measured), which could
+  renew it. Not built.
+  Item 3 was written with 12 pairs; the course has 13 since the pair before the finish. The
+  bar stays at least 10.
+  Proof run of 2026-12-16 on that build (log/scenario_checks/stop_ramp/r2/, lap B without
+  drift at 10 m/s; PX4 Rover Speed Rate): FAIL, lane max 0.208 m (limit 0.197), at a
+  real-time factor of 0.31 (the laptop was loaded by the review running beside it), so not
+  a valid lap; the run was stopped there and the drift laps were not driven. 13 of 13 pairs
+  reached the landmarks, RTAB-Map updated every 0.099 s (555 of 606 intervals), no fit on a
+  marker farther than 2.0 m, position confirmed in every sample.
+  Cause of that failure, from the records (measured; not the load): the fit on one near
+  pair gave the filter a wrong heading. RTAB-Map placed pair 7/8 with an angle error of
+  2.2 deg (4.5 cm over its 1.25 m; the other pairs of this lap and of the first-look lap:
+  0.0 to 1.1 deg). When that fit was fused the estimate turned by 1.83 deg about the pair
+  (the course -> odom transform moved 2.02 m, the pair being 63 m from the odom origin), the
+  heading estimate was 2 to 3 deg wrong for 2.4 s, the along error reached 0.24 m, 9 lane
+  frames were refused, and the rover left the bend 0.208 m off. The same relation shows at
+  the other pairs (pair 3/4 of the first-look lap: -1.07 deg, heading +1.03 deg). The fit
+  over all markers did not have this weakness: its markers lie tens of metres apart.
+  Changed for it (added to item 1; items 1 to 4 stay): 5. a fit on the near and fresh
+  markers gives the position at the centre of its markers and leaves the heading to the
+  lane lines and the odometry once the position is confirmed (the first fit is taken
+  whole). Unit tests of the measurement, and a test at node level: a near pair turned by
+  3 deg does not turn the estimate, and markers out of range keep the state.
+  How it is fused (design D16): as a position measurement at the pair's centre. A first
+  version handed the filter the fit with its heading replaced; a model of the filter's
+  arithmetic showed that far from the odom origin this corrects 3 to 20 % of a residual
+  along a lane that runs across the line to the origin, and turns the heading instead
+  (log/scenario_checks/drift_fix/r3/fit_model.txt). The first node test of the rule passed
+  with the rule switched off (in its fixture the filter took nothing from a fit); it was
+  rewritten and now fails without the rule (heading follows the turned pair by 3.00 deg).
+  A position measurement needs an honest sigma along (found 2026-12-16 from the records of
+  the first drift lap and the lap without drift, before any lap on this code;
+  log/scenario_checks/drift_fix/r3/pair_sigma.py, fit_error.py): covariance intersection
+  takes nothing of a position measurement while the filter states less than 0.087 m along
+  (sqrt(3) marker sigmas). In the drift lap the filter stated 0.03 to 0.09 m where a pair's
+  fit first arrived and the estimate was 0.03 to 0.27 m from the truth; the fit was within
+  0.05 m of the truth in both laps (rms 0.03 and 0.04 m). The filter's drift along is a
+  random walk of 0.02 m per sqrt(m) (0.11 m after 28 m), the 1 % scale error is 0.28 m after
+  28 m. Changed for it (item 6, added to the finish condition; items 1 to 5 stay): in a
+  race session the filter's drift along the lane is 0.053 m per sqrt(m) (1 % over the 28 m
+  between two pairs; launch argument `course_sigma_along_m_per_sqrt_m`, empty = the node's
+  0.02 everywhere else, guard tests in robot_bringup and driving_scenarios). In the drift
+  laps of item 3 the table of pair_sigma.py is part of the result: the residual along at a
+  pair's first fit against the sigma stated there, and what is left at the pair's end.
+  My wrong expectation in a first unit test of the measurement: that 20 repeats of the
+  same measurement bring the rover onto it. They do not and should not (the same
+  information is taken once: 0.0757 of 0.100 m at a sigma of 0.15 m, then nothing); the
+  test now asks for that.
+  Third review by an agent that had not seen the work (2026-12-16, on the position
+  measurement, the limiter's last changes and the drift setting; it linked the filter and
+  the limiter into its own programs): the code right in every point it checked, no change
+  in behaviour without the race switches. Confirmed by the lead in the code and changed:
+  a measurement that is not a number left a state that is not one (now it is none, with a
+  test); no test saw the sin(yaw) terms of the measurement (test in a turned course frame);
+  no test held "a position not confirmed takes the fit whole" and "an invalid near fit
+  keeps the position" (node test); the sentence "nothing below 0.087 m along" holds for the
+  few millimetres across of a lap, the exact rule is on the variance at the pair (texts).
+  Named in design D16 and not changed: what the larger drift setting brings with it (a wider
+  lane search along, a position that is not confirmed turns unknown sooner), and the wait
+  of a fit for its map -> odom, which a newer fit restarts (first fusion 0.09 to 0.48 s
+  after a pair's first fit in the recorded laps, at the latest 5 m after its first sight).
+  Not held by a unit test: the count of the distance driven that makes a marker stale; the
+  laps check it (no fit on the start pair at the lap's end).
+  Proof run of 2026-12-16 on that build (log/scenario_checks/stop_ramp/r4/; PX4 Rover Speed
+  Rate, race profile at 10 m/s; the laptop was in use and every lap ran at a real-time
+  factor of 0.26 to 0.31, so all six are indicative, none counts):
+  - Without drift: B PASS 0.123 m, B2 PASS 0.128 m (limit 0.197), stop 0.027 and 0.041 m
+    short (limit 0.10), position confirmed in every sample, largest pair angle error 0.9 and
+    1.3 deg with no effect on the lane (item 5 holds in these laps).
+  - With drift (1.01, 0.05): E FAIL (position lost at s 201 in the hairpin, lane 0.282 m),
+    E2 FAIL on the stop alone (0.109 m short), F PASS (0.140 m, stop 0.075 m short), F2 PASS
+    (0.129 m, stop 0.076 m short). No fit on the start pair at a lap's end; no fit on a
+    marker farther than 2.1 m. Item 3 is not met.
+  Two causes, from the records (measured):
+  - The filter's sigma along never passes 0.155 m in any lap, with the drift setting of
+    0.053. The lane node sends a pose for every frame; on a straight its lines say nothing
+    along the lane, its covariance along is the matcher's own weak prior (0.500 m in the
+    lane status, `prior_sigma_xy_m`) and its along value is the filter's estimate handed
+    back. The filter takes each as a new measurement. At 14 frames a second and 10 m/s the
+    balance with the drift setting is 0.153 m (computed: P^2 / (P + 0.25) = 0.00281 x
+    0.71 m), 0.092 m with the old 0.02 (seen: 0.096 to 0.100). So a pair on a straight is
+    taken by 48 to 75 %, a pair after a bend (sigma 0.07 to 0.10 m) by 0 to 37 %, and the
+    residual at a pair's first fit stays 0.06 to 0.30 m (median 1.2 to 1.7 sigma).
+  - Lap E: RTAB-Map got marker 17 of the hairpin's pair and never 18 (updates there every
+    0.08 to 0.13 s, as elsewhere), so there was no fit before the hairpin and the along
+    error reached 0.43 m. Both markers of a pair are in view over 0.74 to 0.95 m of track
+    (course_map's visible_markers, lane centre and 0.10 m either side), and RTAB-Map takes
+    a frame every 0.99 m at 10 m/s. In lap B 3 of 13 pairs and in B2 one never had both
+    markers among the landmarks.
+  Changed for these (items 7 and 8, added to the finish condition; items 1 to 6 stay):
+  7. Race sessions only: the lane matcher's position prior is taken out of a lane pose's
+     covariance before it is fused (`lane_pose_prior_sigma_xy_m` 0.5 = the lane node's
+     `prior_sigma_xy_m`; 0 = off, the default). Unit tests: what the lines say is kept, a
+     straight no longer makes the filter surer along the lane.
+  8. race_original: markers of 0.25 m with a range of 2.5 m (10 x size, the rule measured in
+     add-course-localization D4; 0.26 m and more do not fit beside the barrier): both
+     markers of a pair in view over at least 1.22 m. A test holds at least 1.1 m.
+  In the drift laps of item 3 the largest sigma along and the pairs with both markers among
+  the landmarks (13 of 13 asked for now) are part of the result, and so is the fit's error
+  at each pair: the 10 x size rule and the marker sigma of 0.05 m were measured with 0.20 m
+  markers within 2.0 m and are carried over to 0.25 m within 2.5 m (review of 2026-12-16).
+  The sigma holds if the error's rms over the pairs of a lap stays at or below 0.05 m.
+  Fourth review 2026-12-16 (independent, with its own copies of the matcher and the filter;
+  programs in the scratchpad, review5/): no defect in the removal on any path the lane node
+  publishes (single fit, support rule, widened covariance, search): never more information
+  than the lines carry, 200 000 random covariances all finite and positive definite.
+  Changed after it: a test with a correlated covariance (across and heading at -0.91, as a
+  real lane pose), the texts on the carried-over marker rule, on a widened covariance and
+  on the lateral position, and three numbers (0.155, 48 to 75 %, 0.74 m). Corrected by me:
+  "every lane frame on the main straight" is about 100 frames a lap between the start and
+  the braking point of T1; a count of 209 I gave before came from status lines, which
+  repeat frames.
+  Proof run of 2026-12-16 with items 7 and 8 (log/scenario_checks/stop_ramp/r5/; PX4 Rover
+  Speed Rate, race profile at 10 m/s; the laptop's CPU was clamped, every lap ran at a
+  real-time factor of 0.24 to 0.29, so all are indicative; the session's parameters and
+  RTAB-Map's Marker/Length 0.25 and Marker/MaxRange 2.5 read in the session):
+  - Item 7 works: the filter's largest sigma along is 0.265 to 0.270 m (was 0.155), a pair on
+    a straight is taken by 56 to 93 % and its residual is 0.5 to 1.4 sigma.
+  - Item 8: 13, 13 and 12 of 13 pairs with both markers among the landmarks (B, B2, E); the
+    fit's error at a pair's first arrival is 0.041, 0.042 and 0.030 m rms (largest 0.082 m),
+    so the marker sigma of 0.05 m holds for the 0.25 m markers in these laps.
+  - Without drift: B PASS 0.118 m, B2 PASS 0.119 m. With drift: E PASS 0.126 m; E2 FAIL
+    (position unconfirmed for 0.5 s before the last pair, goal aborted, lane max 0.136 m);
+    F PASS 0.153 m; F2 PASS 0.132 m. Stop at the finish 0.006 to 0.043 m off (limit 0.10)
+    in the five laps that ended. No fit on the start pair at a lap's end, no setpoint
+    limited in a lap that ended. The pair in the last bend (23/24, s 245) was not among the
+    landmarks in E, half-seen in F2 and not reached in E2.
+  A third cause, in the records of all four drift laps (measured): at the pairs right after
+  a bend (5/6, 7/8, 19/20, 21/22) the filter states 0.055 to 0.087 m along the lane when
+  the pair first appears, and the position measurement takes little or nothing there:
+  the recorded weight at the pair's first fusion is 0.000 at 19/20 in all four laps, 0.000
+  to 0.074 at 5/6, 0.024 to 0.122 at 7/8 and 0.010 to 0.139 at 21/22 (the sigma has grown
+  to 0.062 to 0.101 m by then, the fit waits 0.1 s), which is 0 to about 0.36 of the
+  residual (computed by the review from the weight). Covariance intersection takes nothing
+  at or below 0.087 m (item 6), although the marker's 0.05 m is the better of the two and
+  the residual is 0.05 to 0.23 m (up to 2.7 sigma). The lane poses of the bend
+  bring the sigma down: there the lines do say something along the lane, but the lane node
+  drops every fit that corrects more than 0.15 m, so what is fused agrees with the estimate
+  more than the lines do. In E2 the 0.20 m left at pair 21/22 went into the last bend: 7
+  lane frames in a row refused for corrections of 0.15 to 0.30 m, 4.2 m without a lane pose,
+  position unconfirmed, lap ended. Over the four drift laps the lane node refused fewer
+  frames than in the four before the change (49, 66, 68, 53 against 115, 57, 69, 53).
+  Changed for it (item 9, added to the finish condition):
+  9. Race sessions (the near-and-fresh fit only): the first fit that is fused on a marker
+     pair is taken as an independent measurement (a Kalman update of the pair's centre,
+     sigma 0.05 m); later fits on the same markers by covariance intersection as before.
+     Why independent: a marker counts only while it is fresh (item 4), so nothing in the
+     filter comes from this pair yet. Not fully: the fit's error has a part all pairs share
+     (fit minus truth -0.023 to -0.042 m in the mean of each of six laps, with and without
+     drift, at 0.030 to 0.045 m rms) and the odometry's drift between the pair's sighting
+     and the fusion; the sigma along after a pair (0.04 m) is too small by about as much
+     (review of 2026-12-16). Not unsafe, and not changed. Unit tests: with 0.08 m along the first fit moves the rover by
+     0.08^2 / (0.08^2 + 0.05^2) of the residual where the old rule moves nothing; the
+     same markers again change nothing more; the heading stays.
+  Unit tests of item 9 (log/scenario_checks/drift_fix/r9/, recounted from the result
+  files): course_map 286, no failure. Measured in the tests: the first fit moves the rover
+  0.0719 m of 0.10 m along the lane at 0.08 m (the old rule: nothing), the same markers
+  again nothing more, a fit 0.05 m off across the lane moves the rover 0.0003 m and turns
+  it 0.05 deg; in the node a fit on new ids has weight 1.000 and the same ids again 0.000.
+  Mutations: the flag ignored in the filter, always off in the node, always on in the
+  node: each fails its test.
+  Proof run of 2026-12-16 with item 9, before the gate below
+  (log/scenario_checks/stop_ramp/r6/, RESULTS.md; PX4 Rover Speed Rate; the laptop's CPU
+  was still clamped: the race sessions ran at a real-time factor of 0.27 to 0.30 and are
+  indicative, the hall lap at 0.52 counts):
+  - With drift: E PASS, lane max 0.139 m, stop 0.036 m short; F PASS, 0.128 m, 0.021 m
+    short. Without drift: B PASS, 0.127 m, 0.014 m long. The position is confirmed in every
+    sample of the three laps, 13 of 13 pairs have both markers among the landmarks, no
+    setpoint was limited.
+  - Item 9 works: the first fit of each of the 12 pairs after the start pair has the weight
+    1.000 in all three laps, the pairs after a bend included (19/20: 0.000 in all four drift
+    laps before). The residual at a first fit is at most 2.2 sigma (2.7 before).
+  - The estimate's largest error along the lane is 0.30 and 0.32 m with drift (p95 0.18 m),
+    on the main straight just before the first pair at s 40: nothing corrects along the
+    lane between the start and that pair. Without drift 0.15 m.
+  - race_brake_to_place (C): PASS, lane max 0.100 m, stop 0.005 m off, real-time factor
+    0.30. Its first attempt did not run (the doctor failed on the real-time factor alone).
+  - Hall regression (G, lane_keep_lap_sim, 2 m/s profile, real-time factor 0.52): PASS, lane
+    max 0.021 m (limit 0.089), stops 0.005 and 0.012 m off. The session read
+    process_sigma_along 0.02, lane_pose_prior_sigma_xy_m 0.0, marker_fit_radius_m 0.0 and
+    max_decel 0.0: the race settings are off there.
+  - The 7 m/s and 3 m/s laps (7.3, 3.2) were not run: at this real-time factor they could
+    not count (user, 2026-12-16: fewer runs, none that cannot count).
+  This is not the finish condition yet: a lap counts at a real-time factor of 0.40 or more,
+  and the drift lap is asked for twice.
+  Review of item 9 (2026-12-16, an agent that had not seen the work): the update is a
+  correct Kalman update (it reproduced 0.0719 m and the variance), hall and rover sessions
+  do not reach it. Its findings, each checked by me, and what was done:
+  - No gate: a fit whose two markers are shifted together passes the fit's own checks, and
+    a filter that states 0.055 m would move 0.27 m for a fit 0.5 m off, where covariance
+    intersection moves nothing (the review's probe). Added: the fit is taken as independent
+    only while the squared Mahalanobis distance of its residual is at most 9.21 (2 degrees
+    of freedom, 99 %, the lane gate's confidence); above it covariance intersection as
+    before. The largest value at a first fit in the recorded laps is 5.4 (96 first fits in
+    8 laps), so the gate would have refused none of them.
+  - The header said "no earlier fused fit", the node remembers the last fused fit only.
+    The comment is corrected, the code stays: within a lap an earlier pair cannot come back
+    (stale after 5.0 m, the nearest next pair 8 m on), and on a second lap no fit is made
+    at all. A reason I gave first (a second lap would be corrected less) was wrong.
+  - Tests added: both components of a point are fused; the gate on both sides (a fit 0.5 m
+    off at 0.055 m and at 0.12 m gives exactly what covariance intersection gives, 0.000
+    and 0.296 m; at 0.27 m it is taken, 0.483 m); the start fit's own markers again are
+    not an independent measurement (weight 0.000); the node's window is 0.05 m +- 0.005
+    (measured 0.0500 m).
+  Unit tests on the final build (log/scenario_checks/drift_fix/r10/, recounted from the
+  result files): course_map 289, no failure. Mutations: with the gate off the gate test
+  fails (the rover moves 0.274 m); with the start fit's ids not remembered the new node
+  test fails (weight 1.000).
+  Not done for the gate: a lap on the final build and a review of its own (user,
+  2026-12-16: less testing at the same quality). The laps above ran without it; the final
+  review (4.3) reads it.
+  Not built, and the next step if the drift laps still fail: the odometry's scale as an
+  estimated quantity. A scale error is systematic, the filter models it as a random walk,
+  and 1 % over the 28 m between two pairs is 0.28 m against the 0.15 m the lane node lets
+  the lines correct.
+  Unit tests of items 7 and 8 (log/scenario_checks/drift_fix/r6/ and r8/, recounted from
+  the result files): course_map 283, robot_bringup 7, driving_scenarios 455, no failure.
+  Mutations (r6/mutations.txt): the prior subtracted from x only, and the eigenvalue floor
+  removed, each fail the filter test; an empty race value fails the guard test; the raw
+  covariance passed on in the node failed nothing, so a node test was added for it
+  (test_course_localizer_lane: 20 lane poses 0.3 m ahead of a driving rover pull it 0.054 m
+  along the lane as they come, and not at all with the setting; three repeat runs pass).
+  My first version of that test had the rover standing and expected the same pull; it
+  measured 0.003 m, because the tracker already takes the poses of a standing rover as one
+  view (same_view_xy_m). The test was wrong, not the node.
 ## 7. From 5 m/s to 10 m/s in steps (user, 2026-12-15)
 Finish condition of a step V (5, 6, 7, 8, 9, 10 m/s): race_lap_original passes its judges at
 `--race-speed V` in Rover Speed Rate, at a real-time factor of at least 0.40, in two laps; the
@@ -642,12 +1098,20 @@ failed (V6c: Nav2's bt_navigator stayed unconfigured after the reply to
 /controller_server/change_state was lost; the same failure is in session logs of 2026-12-13
 and of 2026-12-15 12:55, before the Fast DDS profile of 6.8). In V8a and V9b the planner's
 closing summary is of the kind "reset", not "end of the path" (6.7).
-- [ ] 7.1 5 m/s: R5b PASS (RTF 0.46), R5c PASS (RTF 0.35, indicative). One valid lap on the
+Laps of 2026-12-16 on a4c9106 (log/scenario_checks/race_ladder/steps_1216/table.txt; PX4
+Rover Speed Rate, race profile, headless, without the candidate record; two laps per speed,
+a third where one ran below 0.40): 12 of 12 laps PASS, lane max 0.113 to 0.135 m (limit
+0.197 m), position confirmed in every sample, no plan above 10 ms (mean 1.1 to 2.1 ms), 0 to
+2 plans of least violation a lap, braking over 1.0 s 3.1 to 3.3 m/s^2, no tilt. Nine laps
+ran at a real-time factor of 0.42 to 0.43, three at 0.37 to 0.38 (W6a, W7a, W7c). Rechecked
+by the lead from every result.json (verdict, real-time factor, lane max).
+- [x] 7.1 5 m/s: R5b PASS (RTF 0.46), R5c PASS (RTF 0.35, indicative). One valid lap on the
   final code is missing.
   On c457262: V5b PASS, 0.122 m, real-time factor 0.427 (valid); V5a PASS 0.124 m (0.37) and
   V5c PASS 0.116 m (0.395), indicative. Open: a second lap at 0.40 or more on this code (R5b
   was driven before D9 to D13 and the model change).
-- [ ] 7.2 6 m/s. R6a (2026-12-15, one run): ABORTED at s 80, 0.32 m from the lane centre,
+  Met 2026-12-16 on a4c9106: W5a PASS 0.116 m (0.434), W5b PASS 0.114 m (0.432).
+- [x] 7.2 6 m/s. R6a (2026-12-15, one run): ABORTED at s 80, 0.32 m from the lane centre,
   the same place as R7. Measured in the PX4 log (log/scenario_checks/race_ladder/event_R6a.txt):
   steady cornering at 2.6 to 3.0 m/s^2 with 0.1 deg of slip, then the speed setpoint steps
   from 6.0 to 5.0 m/s, the speed falls 0.45 m/s in 0.1 s, the yaw rate reaches 1.4 rad/s
@@ -667,18 +1131,24 @@ closing summary is of the kind "reset", not "end of the path" (6.7).
   On c457262: V6a PASS 0.118 m (real-time factor 0.39), V6b PASS 0.124 m (0.37), indicative;
   V6c no run (session start failed).
   Open: two laps at a real-time factor of 0.40 or more.
+  Met 2026-12-16 on a4c9106: W6b PASS 0.121 m (0.433), W6c PASS 0.119 m (0.434); W6a PASS
+  0.119 m (0.380), indicative.
 - [ ] 7.3 7 m/s (0 of 3 on 2026-12-14, task 5.3). With D9 and D10: one lap PASS, lane max
   0.149 m, real-time factor 0.28 (indicative, steer_ff/ S2). On c457262: V7a PASS 0.122 m
   (0.38), V7b PASS 0.125 m (0.35), V7c PASS 0.127 m (0.38), indicative. Open: two laps at
   0.40 or more.
-- [ ] 7.4 8 m/s. With D9 and D10: one lap PASS, lane max 0.163 m, real-time factor 0.35
+  2026-12-16 on a4c9106: W7b PASS 0.130 m (0.424), valid; W7a PASS 0.123 m (0.371) and W7c
+  PASS 0.123 m (0.370), indicative. Still open: a second lap at 0.40 or more.
+- [x] 7.4 8 m/s. With D9 and D10: one lap PASS, lane max 0.163 m, real-time factor 0.35
   (indicative, steer_ff/ S3). On c457262: V8a PASS 0.118 m (0.36), V8b PASS 0.123 m (0.36),
   V8c PASS 0.125 m (0.37), indicative. Open: two laps at 0.40 or more.
-- [ ] 7.5 9 m/s. With D9 and D10, camera moved down: one lap PASS, lane max 0.158 m (at the
+  Met 2026-12-16 on a4c9106: W8a PASS 0.121 m (0.434), W8b PASS 0.113 m (0.432).
+- [x] 7.5 9 m/s. With D9 and D10, camera moved down: one lap PASS, lane max 0.158 m (at the
   chicane), lap 46.3 s, real-time factor 0.30 (indicative, model_parts/layout_proof/ S9).
   On c457262: V9a PASS 0.125 m (0.36), V9b PASS 0.156 m (0.34; 3 of 941 samples above
   0.147 m, at x -6.2 y 8.1, 7 s before the lap's end), V9c PASS 0.122 m (0.36), indicative. Open: two laps at 0.40
   or more.
+  Met 2026-12-16 on a4c9106: W9a PASS 0.121 m (0.434), W9b PASS 0.135 m (0.430).
 - [x] 7.6 10 m/s. Two laps on 2026-12-15, both ABORTED, by two different causes; neither is the
   steering law (lane offset inside 0.155 m until each event).
   Lap S10 (model_parts/layout_proof/, real-time factor about 0.30): at 8.4 m/s the
