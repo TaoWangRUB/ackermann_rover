@@ -1481,7 +1481,10 @@ TEST_F(SimSpeed, DISABLED_RaceStepTrace)
 // RACE_STEP_PERIOD (control period, s), RACE_LAW_LINE (another race line CSV in place of the
 // course's; table.txt names the file used; DISABLED_RaceStepTrace follows it too and does not
 // name it), RACE_LAW_CMD_DECEL (race.cmd_decel in m/s^2 in place of the race file's value),
-// RACE_LAW_CYCLES (set: every cycle of every lap to cycles_<v>_<plant>.csv).
+// RACE_LAW_CYCLES (set: every cycle of every lap to cycles_<v>_<plant>.csv), and for the race
+// sampling RACE_LAW_W_LINE, RACE_LAW_W_SWITCH, RACE_LAW_W_JERK (cost weights), RACE_LAW_STEP
+// (uniform_step_m in m) and RACE_LAW_HORIZONS (N lengths, ratio-spaced from 0.3 to 0.75 s); each
+// one set adds a line to the head of table.txt.
 namespace
 {
 
@@ -1539,8 +1542,32 @@ TEST_F(SimSpeed, DISABLED_RaceSteeringLaw)
 
   const char * w_time_env = std::getenv("RACE_LAW_W_TIME");   // unset: the race file's value
   const char * cmd_decel_env = std::getenv("RACE_LAW_CMD_DECEL");   // unset: the race file's value
+  const char * w_line_env = std::getenv("RACE_LAW_W_LINE");       // unset: the race file's / the code's value
+  const char * w_switch_env = std::getenv("RACE_LAW_W_SWITCH");
+  const char * w_jerk_env = std::getenv("RACE_LAW_W_JERK");
+  const char * step_env = std::getenv("RACE_LAW_STEP");
+  const char * horizons_env = std::getenv("RACE_LAW_HORIZONS");
+  std::vector<double> horizons;   // N lengths ratio-spaced from 0.3 to 0.75 s
+  if (horizons_env) {
+    const int n = std::stoi(horizons_env);
+    ASSERT_GE(n, 2);
+    for (int i = 0; i < n; ++i) {
+      horizons.push_back(0.3 * std::pow(0.75 / 0.3, static_cast<double>(i) / (n - 1)));
+    }
+  }
   std::ofstream table(out_dir + "/table.txt");
   ASSERT_TRUE(table.is_open()) << "cannot write " << out_dir << " (does the folder exist?)";
+  const std::pair<const char *, const char *> overrides[] = {
+    {"RACE_LAW_W_LINE", w_line_env}, {"RACE_LAW_W_SWITCH", w_switch_env},
+    {"RACE_LAW_W_JERK", w_jerk_env}, {"RACE_LAW_STEP", step_env},
+    {"RACE_LAW_HORIZONS", horizons_env}};
+  for (const auto & o : overrides) {
+    if (o.second) {
+      const std::string line = std::string("# override ") + o.first + " = " + o.second + "\n";
+      std::printf("%s", line.c_str());
+      table << line;
+    }
+  }
   char row[2560];
   std::snprintf(row, sizeof(row),
     "# MODEL laps (offline closed-loop model, not the simulator): race line lap, period %.3f s, "
@@ -1581,6 +1608,11 @@ TEST_F(SimSpeed, DISABLED_RaceSteeringLaw)
         p.race.enabled = true;
         if (w_time_env) {p.race.w_time = std::stod(w_time_env);}
         if (cmd_decel_env) {p.race.cmd_decel = std::stod(cmd_decel_env);}
+        if (w_line_env) {p.race.w_line = std::stod(w_line_env);}
+        if (w_switch_env) {p.race.w_switch = std::stod(w_switch_env);}
+        if (w_jerk_env) {p.race.w_jerk = std::stod(w_jerk_env);}
+        if (step_env) {p.race.uniform_step_m = std::stod(step_env);}
+        if (horizons_env) {p.race.horizons_s = horizons;}
         if (!var.file) {
           // the race files may set the law and the yaw-rate speed: each variant sets both itself
           p.steering_law = var.ff ? SteeringLaw::kFeedforwardFeedback : SteeringLaw::kPurePursuit;

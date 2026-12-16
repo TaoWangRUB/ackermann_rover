@@ -678,10 +678,75 @@ TEST(RaceLeastViolation, NothingThatLeavesTheTrackIsTakenWhileOneCanStayOnIt)
   EXPECT_GT(laneExcursion(plan, path, st.s, 2.2), limit);
 }
 
+// The selected candidate's lane excursion is at most that of every candidate within reach (up to
+// the ranking's quantum, lane_limit_m * 1e-6), and the within-reach candidates differ in
+// excursion, so the comparison can fail.
+static void expectLeastExcursionWithinReach(const RacePlanInfo & info, const RaceParams & rp)
+{
+  const RaceCandidateInfo * sel = nullptr;
+  for (const auto & c : info.log) {
+    if (c.selected) {sel = &c;}
+  }
+  ASSERT_NE(sel, nullptr);
+  EXPECT_TRUE(sel->reach_evaluated && sel->within_reach)
+    << "the selected candidate is itself within reach, whatever its excursion";
+  const double quantum = rp.lane_limit_m * 1e-6;
+  int n = 0;
+  double lo = 1e9, hi = -1e9;
+  for (const auto & c : info.log) {
+    if (!c.reach_evaluated || !c.within_reach) {continue;}
+    ++n;
+    lo = std::min(lo, c.lane_excursion);
+    hi = std::max(hi, c.lane_excursion);
+    EXPECT_LE(sel->lane_excursion, c.lane_excursion + quantum) << "candidate " << c.id;
+  }
+  std::printf("within reach: %d candidates, excursion %.4f to %.4f m, selected %.4f m\n", n, lo, hi,
+    sel->lane_excursion);
+  EXPECT_GE(n, 2);
+  EXPECT_GT(hi - lo, 0.001);
+}
+
 // On the track but so close to its edge and heading out that no candidate can stay on it: the
 // least excursion among the candidates within reach is taken, not plan(), which comes back more
 // slowly.
 TEST(RaceLeastViolation, RoverThatCannotStayOnTheTrackGetsLessExcursionThanThePlainPlan)
+{
+  Lap lap;
+  const ReferenceLine ref = lap.ref(1930, 2130);
+  RacePath path;
+  double dev = 0;
+  ASSERT_TRUE(matchRaceLine(ref, *lap.line, &path, &dev));
+  FrenetPlanner planner(raceParams(5.0));
+  RaceParams rp;
+  rp.enabled = true;
+  FrenetState st;
+  st.s = 7.0;
+  // Heading out so that no candidate can stay on the track, and slow enough that seven are within
+  // reach (excursions 0.216 to 0.235 m). From 1.6 m/s up none is within reach at this heading.
+  st.v = 1.55;
+  st.d = 0.18 - path.at(st.s);
+  st.dd = 0.2;
+  ASSERT_LT(0.18, rp.lane_limit_m);
+  Trajectory plan;
+  RacePlanInfo info;
+  ASSERT_TRUE(planner.planRace(rp, path, ref, st, 5.0, ref.length(), 0.0, CollisionFn(), &plan, &info, true));
+  ASSERT_TRUE(info.least_violation);
+  const double least = laneExcursion(plan, path, st.s, 2.2);
+  EXPECT_GT(least, rp.lane_limit_m);   // the least excursion within reach is taken: none can stay
+  expectLeastExcursionWithinReach(info, rp);
+  PlanStats stats;
+  const Trajectory plain = planner.plan(ref, st, 5.0, ref.length(), CollisionFn(), &stats);
+  ASSERT_TRUE(plain.valid);
+  const double plain_exc = laneExcursion(plain, path, st.s, 2.2);
+  std::printf("heading out at 0.18 m: least violation reaches %.3f m, plan() %.3f m\n", least, plain_exc);
+  EXPECT_LT(least, plain_exc);
+}
+
+// The same start as the test before, but at 1.8 m/s and dd 0.25: no candidate stays on the track
+// and none is within reach (the grip does not allow the start speed on any of them), so planRace
+// takes the candidate of least reach violation, whatever its excursion. It still leaves the track
+// less far than plan().
+TEST(RaceLeastViolation, RoverThatCannotStayOnTheTrackAndIsBeyondEveryReachStillGetsLessExcursionThanThePlainPlan)
 {
   Lap lap;
   const ReferenceLine ref = lap.ref(1930, 2130);
@@ -699,15 +764,21 @@ TEST(RaceLeastViolation, RoverThatCannotStayOnTheTrackGetsLessExcursionThanThePl
   ASSERT_LT(0.18, rp.lane_limit_m);
   Trajectory plan;
   RacePlanInfo info;
-  ASSERT_TRUE(planner.planRace(rp, path, ref, st, 5.0, ref.length(), 0.0, CollisionFn(), &plan, &info));
+  ASSERT_TRUE(planner.planRace(rp, path, ref, st, 5.0, ref.length(), 0.0, CollisionFn(), &plan, &info, true));
   ASSERT_TRUE(info.least_violation);
+  int within = 0;
+  for (const auto & c : info.log) {
+    if (c.reach_evaluated && c.within_reach) {++within;}
+  }
+  EXPECT_EQ(within, 0) << "this test drives the branch where no candidate is within reach";
   const double least = laneExcursion(plan, path, st.s, 2.2);
-  EXPECT_GT(least, rp.lane_limit_m);   // the least excursion within reach is taken: none can stay
+  EXPECT_GT(least, rp.lane_limit_m);   // none can stay on the track
   PlanStats stats;
   const Trajectory plain = planner.plan(ref, st, 5.0, ref.length(), CollisionFn(), &stats);
   ASSERT_TRUE(plain.valid);
   const double plain_exc = laneExcursion(plain, path, st.s, 2.2);
-  std::printf("heading out at 0.18 m: least violation reaches %.3f m, plan() %.3f m\n", least, plain_exc);
+  std::printf("heading out at 0.18 m, beyond every reach: least violation reaches %.3f m, plan() %.3f m\n",
+    least, plain_exc);
   EXPECT_LT(least, plain_exc);
 }
 
@@ -733,6 +804,9 @@ TEST(RaceLeastViolation, RoverAlreadyOutsideTheTrackGetsTheLeastExcursionWithinR
   s0.s = 5.0;
   s0.v = 3.0;
   s0.d = 0.25 - spath.at(s0.s);
+  // Heading out, so the candidates within reach differ in excursion (0.273 to 0.282 m); with dd 0
+  // every one of them has the start offset, 0.250 m, and there is nothing to compare.
+  s0.dd = 0.1;
   Trajectory plan;
   RacePlanInfo info;
   ASSERT_TRUE(planner.planRace(rp, spath, sref, s0, 5.0, sref.length(), 0.0, CollisionFn(), &plan, &info, true));
@@ -754,6 +828,7 @@ TEST(RaceLeastViolation, RoverAlreadyOutsideTheTrackGetsTheLeastExcursionWithinR
   }
   EXPECT_GE(eligible, 2);
   EXPECT_GE(sel->lane_excursion, 0.25 - 1e-6);
+  expectLeastExcursionWithinReach(info, rp);
 }
 
 TEST(SpeedProfileCurvature, TooFewStationsOrMismatchedLengthsGiveNoProfile)

@@ -909,8 +909,11 @@ void FrenetPursuitController::activate()
 
 void FrenetPursuitController::deactivate()
 {
-  if (race_plans_ > 0 && !race_end_reported_) {   // an aborted run reports as well
-    reportRaceStatsAndReset("deactivated");
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (race_plans_ > 0) {   // an aborted run reports as well
+      reportRaceStatsAndReset("deactivated");
+    }
   }
   clearLaneWaitReport(board_key_);
   trajectory_pub_->on_deactivate();
@@ -923,7 +926,7 @@ void FrenetPursuitController::reset()
   // known blockage (D19) stays: its place is in the path frame, and the next path over it takes it
   // over (setPlan drops it when the frame changes).
   std::lock_guard<std::mutex> lock(mutex_);
-  if (race_plans_ > 0 && !race_end_reported_) {
+  if (race_plans_ > 0) {
     reportRaceStatsAndReset("reset");
   }
   clearLaneWaitReport(board_key_);
@@ -1018,7 +1021,6 @@ void FrenetPursuitController::reportRaceStatsAndReset(const char * when)
   race_fb_collision_ = 0;
   race_least_room_ = 0;
   race_least_reach_ = 0;
-  race_end_reported_ = false;
 }
 
 void FrenetPursuitController::setSpeedLimit(const double & speed_limit, const bool & percentage)
@@ -1209,7 +1211,6 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
     race_us_sum_ += r.race_us;
     race_us_max_ = std::max(race_us_max_, r.race_us);
     race_max_checks_ = std::max(race_max_checks_, r.race_checks);
-    race_end_reported_ = false;
     if (r.race_least) {
       (r.race_least_room ? race_least_room_ : race_least_reach_) += 1;
       RCLCPP_INFO(logger_, "%s: race sampling: least violation plan (larger part: %s, value %.2f) "
@@ -1248,7 +1249,7 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
       logRaceStats("so far");
     }
   }
-  if (r.stopped_at_end && !race_end_reported_ && race_plans_ > 0) {
+  if (r.stopped_at_end && race_plans_ > 0) {
     reportRaceStatsAndReset("end of the path");
   }
   if (r.status == StepStatus::kOk) {
