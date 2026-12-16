@@ -308,3 +308,16 @@ def test_route_graph_follows_the_race_line_only_when_given():
     assert worst < 0.06   # chords 0.1 m: at most half a chord from a sample
     off = max(min(m.hypot(x - a[0], y - a[1]) for a in pts_a) for x, y in pts_b)
     assert 0.02 < off < 0.25   # up to the offset plus half the node spacing
+
+
+def test_race_goal_places_with_an_offset_lie_on_the_race_line():
+    """finish and pit_board are goals of race scenarios: the route's path is the race line, so they lie on it."""
+    with open(RACE.replace('.yaml', '_race_line.csv'), encoding='utf-8') as fh:
+        rows = [line.split(',') for line in fh if line.strip() and not line.startswith(('#', 's_m'))]
+    s_m, d_m = [float(r[0]) for r in rows], [float(r[1]) for r in rows]
+    places = {p['name']: p for p in race_dict()['places'] if 'offset' in p}
+    assert set(places) == {'finish', 'pit_board'}
+    for name, p in places.items():
+        i = max(k for k, s in enumerate(s_m) if s <= p['s'])
+        d = d_m[i] + (d_m[i + 1] - d_m[i]) * (p['s'] - s_m[i]) / (s_m[i + 1] - s_m[i])
+        assert abs(p['offset'] - d) <= 0.005, (name, p['offset'], d)

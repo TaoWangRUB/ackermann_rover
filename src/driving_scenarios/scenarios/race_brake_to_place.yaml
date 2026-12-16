@@ -1,0 +1,53 @@
+# Top speed on the main straight, then braking to a stop at a place, on the race track race_original
+# (openspec change add-race-track; SIMULATOR ONLY): from the start 45 m down the main straight to the
+# place pit_board, 4.2 m before T1. The rover reaches the session's top speed and stops at the place;
+# the speed profile plans the braking at the race profile's 3.0 m/s^2 (planned, not judged here). It
+# needs a race session (start_sim_session.sh --course race_original --race-speed V; run_scenario.sh
+# --fresh starts 10, the speed the note at top_speed is written for).
+# Limits: where each comes from is said beside it (geometry, a parameter of the stack, or a rule of
+# race_lap_original.yaml, whose numbers these are); none is "what a run showed plus a bit".
+format: 1
+name: race_brake_to_place
+description: >
+  45 m down the main straight of the race track race_original from the start to the place pit_board
+  (one goal, on the race line): accelerate to the session's race speed, then brake to a stop at the
+  place, judged on the stop at the place, the top speed reached on the straight and how closely
+  base_link keeps to the lane centre.
+course: race_original
+session:
+  lane_controller: frenet
+  course_markers: any
+  speed_profile: race    # lane goals up to the session's --race-speed (nav2_params_sim_race.yaml)
+init:
+  position: {place: start}     # tolerance and otherwise: the defaults (README)
+story:
+  # One goal: the place pit_board (s 55.8, on the race line, 0.099 m right of the lane centre).
+  - act: brake_to_place
+    action: {acquire_position: {place: pit_board}}
+    # Sim seconds; a safety stop, not a verdict: 45 m of lane at the controller's lowest driving
+    # speed (FollowLane min_speed_mps 0.30 m/s) is 150 s; 200 s leave room.
+    timeout_s: 200
+    expect:
+      goal: succeeded
+      stop_error:
+        along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
+        across_m: 0.223    # geometry: body between the lines on a straight, 0.325 - 0.015 - 0.087
+        yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
+      top_speed:
+        # PX4's steady speed error is within 2 % (2026-12-11 tuning). Physically possible at
+        # 3.0 m/s^2: 16.7 m to reach 10 m/s (v^2 / 2a), 16.7 m to brake and the last 0.5 m at the
+        # lowest speed (stop_approach_m) leave 11.2 m of the 45 m at the top speed.
+        min_share: 0.98
+        lane: {road: track, lane: forward}
+        from_s: 10.8       # geometry: the start
+        to_s: 55.8         # geometry: the place pit_board, where the rover has to stand
+expect:
+  lane_deviation:
+    # The lap's limit, kept so that one limit holds for the track (it is also the race planner's
+    # race_lane_limit_m): lane centre to line centre 0.325 m, line half width 0.015 m, rover half
+    # width 0.087 m, the front swings out 0.026 m in the 1.0 m hairpin. On this straight alone the
+    # geometry would give 0.223 m.
+    max_m: 0.197
+  backward_m: 0.02         # lead's own rule: a forward drive does not reverse
+  position_state: confirmed   # stack: lane goals need a confirmed position (add-lane-goal-rules)
+  tilt_deg: 5              # lead's own rule: the track's floor is flat (the runner's upright check)

@@ -401,6 +401,11 @@ scripts/start_sim_session.sh --course race_original --race-speed 5
 scripts/run_scenario.sh race_lap_original
 ```
 
+`race_brake_to_place` drives the 45 m from the start to the place `pit_board` on the main straight
+(4.2 m before T1): it reaches the top speed and then brakes to a stop at the place. It judges the
+top speed reached and the stop; the braking rate (planned at 3.0 m/s^2) is not judged.
+Run it on a race session at 10 m/s with `scripts/run_scenario.sh race_brake_to_place`.
+
 `--fresh` starts a session at 10 m/s. The result keeps `SPEED_PROFILE=race` and `MAX_SPEED_MPS`
 in its `session` block; name both with a result. A race session runs PX4 with the race wheels
 (`start_px4_sitl.sh --race-wheels`) and fits no scenario with another speed profile (`any`
