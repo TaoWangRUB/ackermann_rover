@@ -374,6 +374,8 @@ h1, h2, h3, p { margin: 0; }
 .ego-seg .btn { border: 0; border-radius: 0; }
 .ego-seg .btn + .btn { border-left: 1px solid var(--line); }
 .ego-svg.is-goal-tool { cursor: crosshair; touch-action: none; }
+/* A mouse drag moves the view (not with the goal tool). */
+.ego-svg.is-panning { cursor: grabbing; }
 .ego-pending-goal circle { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: 4 3; }
 .ego-pending-goal line { stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; }
 .ego-pending-goal polygon { fill: var(--accent); }

@@ -14,6 +14,8 @@ import {
   nearestPoint, pathLength, placeInView, roverMarker, roverMarkerLabel, savedFollow, viewAnchor,
   placeLabels, predictArc, rangeRings, ringStepM, roverShapes, savedRange, screenAngle, svgPoints,
   tipLabel, zoomIn, zoomOut,
+  DRAG_THRESHOLD_PX, NO_PAN, WHEEL_NOTCH_PX, isDrag, markerOrigin, panBy, resetView, stepRange, wheelDeltaPx,
+  wheelSteps, zoomAbout,
 } from '../src/ego.js';
 
 const samples = JSON.parse(
@@ -1625,5 +1627,164 @@ describe('the card with a course map', () => {
       assert.equal(card.coursePosition, null, name);
       assert.deepEqual(card.notes, view(name).notes, name);
     }
+  });
+});
+
+describe('zoom with the mouse wheel and drag the view', () => {
+  const W = 600;
+  const H = 400;
+  // The rover view and a held odom view (the rover at odom (2.1, -0.7), 0.52 rad).
+  const roverView = () => resolveView('rover', ego('navigating'));
+  const odomView = () => resolveView('odom', ego('navigating'));
+  const transformFor = (resolved, follow, rangeM, pan) => makeTransform({
+    width: W, height: H, rangeM, rotation: resolved.rotation, anchor: viewAnchor(resolved, follow, W, H), pan,
+  });
+  // Zooms about `point` and returns where the base_link point that was under
+  // it is on screen afterwards.
+  const zoomCase = (resolved, follow, rangeM, pan, point, steps) => {
+    const home = viewAnchor(resolved, follow, W, H);
+    const before = transformFor(resolved, follow, rangeM, pan);
+    const [bx, by] = before.toBase(point.sx, point.sy);
+    const next = zoomAbout({ rangeM, pan, home, point, steps });
+    const after = transformFor(resolved, follow, next.rangeM, next.pan);
+    return { next, screen: after.toScreen(bx, by) };
+  };
+
+  test('no pan: the transform is the one without a pan', () => {
+    const a = makeTransform({ width: W, height: H, rangeM: 4 });
+    const b = makeTransform({ width: W, height: H, rangeM: 4, pan: NO_PAN });
+    for (const key of ['scale', 'ox', 'oy', 'cx', 'cy']) assert.equal(b[key], a[key], key);
+  });
+
+  test('a pan moves the anchor and the rover on screen by its pixels, the scale stays', () => {
+    const a = makeTransform({ width: W, height: H, rangeM: 4 });
+    const b = makeTransform({ width: W, height: H, rangeM: 4, pan: { dx: 100, dy: -30 } });
+    assert.equal(b.scale, a.scale);
+    close(b.cx, a.cx + 100); close(b.cy, a.cy - 30);
+    close(b.ox, a.ox + 100); close(b.oy, a.oy - 30);
+    const [x, y] = [1.2, -0.4];
+    const [ax, ay] = a.toScreen(x, y);
+    const [px, py] = b.toScreen(x, y);
+    close(px, ax + 100); close(py, ay - 30);
+    const [rx, ry] = b.toBase(px, py);
+    close(rx, x); close(ry, y);
+  });
+
+  test('zooming in and out keeps the point under the pointer where it is', () => {
+    const cases = [
+      [roverView(), true, 4, NO_PAN, { sx: 120, sy: 80 }, 1],
+      [roverView(), true, 4, NO_PAN, { sx: 120, sy: 80 }, -1],
+      [roverView(), true, 2, { dx: -50, dy: 35 }, { sx: 455, sy: 310 }, 2],
+      [odomView(), true, 8, { dx: 20, dy: 20 }, { sx: 500, sy: 30 }, -2],
+      [odomView(), false, 4, { dx: -80, dy: 10 }, { sx: 77, sy: 333 }, 1],
+      [odomView(), false, 4, { dx: -80, dy: 10 }, { sx: 77, sy: 333 }, -1],
+    ];
+    for (const [resolved, follow, rangeM, pan, point, steps] of cases) {
+      const { next, screen } = zoomCase(resolved, follow, rangeM, pan, point, steps);
+      assert.equal(next.rangeM, stepRange(rangeM, steps));
+      assert.notEqual(next.rangeM, rangeM);
+      close(screen[0], point.sx, 1e-6, `x, ${resolved.mode} ${rangeM} m ${steps}`);
+      close(screen[1], point.sy, 1e-6, `y, ${resolved.mode} ${rangeM} m ${steps}`);
+    }
+  });
+
+  test('zooming about the anchor (the −/+ buttons) leaves the pan as it is', () => {
+    const home = viewAnchor(roverView(), true, W, H);
+    const pan = { dx: 40, dy: -25 };
+    const next = zoomAbout({ rangeM: 4, pan, home, point: { sx: home.sx + pan.dx, sy: home.sy + pan.dy }, steps: 1 });
+    assert.equal(next.rangeM, 2);
+    close(next.pan.dx, pan.dx); close(next.pan.dy, pan.dy);
+  });
+
+  test('at the ends of the range the wheel changes nothing', () => {
+    const home = viewAnchor(roverView(), true, W, H);
+    const pan = { dx: 12, dy: 7 };
+    const first = EGO_RANGES_M[0];
+    const lastRange = last(EGO_RANGES_M);
+    assert.deepEqual(zoomAbout({ rangeM: first, pan, home, point: { sx: 10, sy: 10 }, steps: 1 }), { rangeM: first, pan });
+    assert.deepEqual(zoomAbout({ rangeM: lastRange, pan, home, point: { sx: 10, sy: 10 }, steps: -1 }), { rangeM: lastRange, pan });
+    // More steps than are left stop at the end, and the point still stays put.
+    assert.equal(stepRange(2, 5), first);
+    assert.equal(stepRange(8, -5), lastRange);
+    const { next, screen } = zoomCase(roverView(), true, 2, pan, { sx: 200, sy: 150 }, 5);
+    assert.equal(next.rangeM, first);
+    close(screen[0], 200, 1e-6); close(screen[1], 150, 1e-6);
+  });
+
+  test('wheel deltas: lines and pages to pixels', () => {
+    assert.equal(wheelDeltaPx(100, 0), 100);
+    close(wheelDeltaPx(3, 1), WHEEL_NOTCH_PX, 1e-9, 'Firefox: 3 lines are a notch');
+    assert.equal(wheelDeltaPx(1, 2, 380), 380);
+    assert.equal(wheelDeltaPx(undefined, 0), 0);
+  });
+
+  test('wheel deltas add up to steps: one per mouse notch, a trackpad needs a notch\'s worth', () => {
+    // Mouse: each notch away from the user (deltaY -100) is one step in.
+    let w = wheelSteps(0, -WHEEL_NOTCH_PX);
+    assert.deepEqual(w, { steps: 1, leftoverPx: 0 });
+    w = wheelSteps(w.leftoverPx, WHEEL_NOTCH_PX);
+    assert.deepEqual(w, { steps: -1, leftoverPx: 0 });
+    // Two notches in one event (a fast wheel): two steps.
+    assert.equal(wheelSteps(0, 2 * WHEEL_NOTCH_PX).steps, -2);
+    // Trackpad: deltas of 4 px; 25 of them make a step, 24 do not.
+    let leftover = 0;
+    let steps = 0;
+    for (let i = 0; i < 24; i += 1) ({ steps, leftoverPx: leftover } = wheelSteps(leftover, -4));
+    assert.equal(steps, 0); close(leftover, -96, 1e-9);
+    ({ steps, leftoverPx: leftover } = wheelSteps(leftover, -4));
+    assert.equal(steps, 1); close(leftover, 0, 1e-9);
+    // A turn the other way drops what was left over.
+    const back = wheelSteps(-96, 4);
+    assert.equal(back.steps, 0); close(back.leftoverPx, 4, 1e-9);
+    // Line mode (Firefox): one notch of 3 lines is one step.
+    const lines = wheelSteps(0, wheelDeltaPx(3, 1));
+    assert.equal(lines.steps, -1); close(lines.leftoverPx, 0, 1e-9);
+  });
+
+  test('a press is a click until it moved the threshold, then it drags', () => {
+    const down = { sx: 100, sy: 100 };
+    assert.equal(isDrag(down, { sx: 100, sy: 100 }), false);
+    assert.equal(isDrag(down, { sx: 102, sy: 102 }), false, '2.8 px is a click');
+    assert.equal(isDrag(down, { sx: 100 + DRAG_THRESHOLD_PX, sy: 100 }), true);
+    assert.equal(isDrag(down, { sx: 103, sy: 97 }), true, '4.2 px drags');
+    assert.ok(DRAG_THRESHOLD_PX >= 3 && DRAG_THRESHOLD_PX <= 6, 'a few pixels');
+  });
+
+  test('dragging moves the view by the pointer\'s way from the pan at the press', () => {
+    assert.deepEqual(panBy({ dx: 10, dy: -5 }, { sx: 200, sy: 150 }, { sx: 300, sy: 140 }), { dx: 110, dy: -15 });
+  });
+
+  test('in a view that follows the rover the rover keeps its place in the dragged view; held, the world stays put', () => {
+    const pan = { dx: 100, dy: 0 };
+    // Following: the rover is drawn at the panned anchor whatever its pose.
+    const follow = transformFor(odomView(), true, 4, pan);
+    close(follow.ox, W / 2 + 100); close(follow.oy, H * 0.6);
+    // Held: the odom origin is drawn at the panned anchor, the rover where
+    // its pose puts it relative to that.
+    const held = transformFor(odomView(), false, 4, pan);
+    const origin = frameOriginMarker(odomView(), held);
+    close(origin.sx, W / 2 + 100); close(origin.sy, H / 2);
+    const unpanned = transformFor(odomView(), false, 4, NO_PAN);
+    close(held.ox - unpanned.ox, 100); close(held.oy - unpanned.oy, 0);
+  });
+
+  test('choosing a view puts it back and keeps the zoom', () => {
+    for (const rangeM of EGO_RANGES_M) {
+      assert.deepEqual(resetView({ rangeM, pan: { dx: 50, dy: 9 } }), { rangeM, pan: NO_PAN });
+    }
+  });
+
+  test('the rover dragged off screen: its edge marker starts at the view centre and says so', () => {
+    // Following, dragged 500 px to the right: the rover (the anchor) is off screen.
+    const t = transformFor(roverView(), true, 2, { dx: 500, dy: 0 });
+    assert.deepEqual(markerOrigin(t), { cx: W / 2, cy: H / 2, atAnchor: false });
+    const marker = roverMarker(t);
+    assert.equal(marker.inside, false);
+    assert.equal(marker.fromAnchor, false);
+    close(marker.sx, W - 16, 1e-6, 'on the right edge');
+    close(marker.distanceM, Math.hypot(t.ox - W / 2, t.oy - H / 2) / t.scale);
+    assert.match(roverMarkerLabel(marker, t, 'origin').text, /from the view centre$/);
+    // While the anchor is on screen the markers start there as before.
+    assert.equal(markerOrigin(transformFor(roverView(), true, 2, { dx: 50, dy: 0 })).atAnchor, true);
   });
 });

@@ -14,6 +14,7 @@ import {
   savedFollow, savedView, semanticMapOf, trailInBase, viewAnchor,
   goalLabel, goalMarker, lastHeading, makeTransform, nearestPoint, placeLabels, rangeRings,
   roverShapes, savedRange, svgPoints, tipLabel, zoomIn, zoomOut,
+  NO_PAN, isDrag, panBy, resetView, wheelDeltaPx, wheelSteps, zoomAbout,
 } from './ego';
 
 const WS_PROTO = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -581,15 +582,44 @@ function Swatch({ kind }) {
 // driven trail in base_link, or null; showCourse: the course map switch;
 // heldAtOrigin: false while a held view is held elsewhere than its frame's
 // origin (the middle of the course).
+// pan: the view dragged by the mouse (makeTransform), onPan sets it;
+// onWheelZoom gets each wheel event over the plot ({ deltaY, deltaMode, sx,
+// sy, heightPx }).
 function EgoPlot({
   view, width, height, rangeM, showCostmap, showCourse, ego, resolved, anchor, heldAtOrigin, trail, goalTool,
-  pendingGoal, onPendingGoal,
+  pendingGoal, onPendingGoal, pan, onPan, onWheelZoom,
 }) {
   const [pointer, setPointer] = useState(null);
   // While the goal tool is active: where the pointer went down and the goal
   // anchored there, fixed in the world; the drag that follows sets the heading.
   const [drag, setDrag] = useState(null);
-  const t = makeTransform({ width, height, rangeM, rotation: resolved.rotation, anchor });
+  // A press of the primary mouse button without the goal tool: where it went
+  // down and the pan then; once it moved DRAG_THRESHOLD_PX it drags the view.
+  // A ref, so the moves between two renders see it at once.
+  const panDrag = useRef(null);
+  const [panning, setPanning] = useState(false);
+  const svgRef = useRef(null);
+  const wheelZoom = useRef(onWheelZoom);
+  wheelZoom.current = onWheelZoom;
+  useEffect(() => {
+    // React's onWheel is passive and cannot keep the page from scrolling.
+    const element = svgRef.current;
+    if (!element) return undefined;
+    const onWheel = (event) => {
+      event.preventDefault();
+      const box = element.getBoundingClientRect();
+      wheelZoom.current?.({
+        deltaY: event.deltaY,
+        deltaMode: event.deltaMode,
+        sx: event.clientX - box.left,
+        sy: event.clientY - box.top,
+        heightPx: box.height,
+      });
+    };
+    element.addEventListener('wheel', onWheel, { passive: false });
+    return () => element.removeEventListener('wheel', onWheel);
+  }, []);
+  const t = makeTransform({ width, height, rangeM, rotation: resolved.rotation, anchor, pan });
   const axes = axesKey(t, resolved);
   // The course view without the rover's position on the course is drawn in
   // the course's own frame: nothing given relative to the rover can be drawn.
@@ -654,10 +684,21 @@ function EgoPlot({
     const [x, y] = t.toBase(sx, sy);
     setPointer({ sx, sy, x, y });
   };
+  const endPan = () => {
+    panDrag.current = null;
+    setPanning(false);
+  };
   const onDown = (event) => {
     onPointer(event);
+    if (!goalTool) {
+      // Only a mouse drags the view: a finger keeps scrolling the page.
+      if (event.pointerType === 'mouse' && event.button === 0) {
+        panDrag.current = { at: pointAt(event), pan, moving: false };
+      }
+      return;
+    }
     // No goal while the rover's position in the view's frame is unknown.
-    if (!goalTool || !roverPlaced) return;
+    if (!roverPlaced) return;
     const at = pointAt(event);
     const anchor = goalAnchor(at.sx, at.sy, t, ego, goalFrame);
     if (!anchor) return;
@@ -668,8 +709,23 @@ function EgoPlot({
   const onMove = (event) => {
     onPointer(event);
     if (drag) onPendingGoal(goalWithHeading(drag.anchor, drag.at, pointAt(event), t, ego));
+    const press = panDrag.current;
+    if (!press) return;
+    // The button was let go outside the plot before the drag began.
+    if (!(event.buttons & 1)) {
+      endPan();
+      return;
+    }
+    const at = pointAt(event);
+    if (!press.moving && isDrag(press.at, at)) {
+      press.moving = true;
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      setPanning(true);
+    }
+    if (press.moving) onPan(panBy(press.pan, press.at, at));
   };
   const onUp = (event) => {
+    if (panDrag.current) endPan();
     if (!drag) return;
     onPendingGoal(goalWithHeading(drag.anchor, drag.at, pointAt(event), t, ego));
     setDrag(null);
@@ -709,7 +765,8 @@ function EgoPlot({
   return (
     <>
       <svg
-        className={`ego-svg${goalTool ? ' is-goal-tool' : ''}`}
+        ref={svgRef}
+        className={`ego-svg${goalTool ? ' is-goal-tool' : ''}${panning ? ' is-panning' : ''}`}
         width={width}
         height={height}
         viewBox={`0 0 ${width} ${height}`}
@@ -1038,6 +1095,30 @@ function EgoCard({ view, ego, nav2, slamLatencyMs, canSendGoal, goalBlockedReaso
   const course = view.hasData ? view.course : null;
   const holdAt = resolved.mode === 'course' && course?.ready ? course.prepared.centre : null;
   const anchor = viewAnchor(resolved, follow, width, height, holdAt);
+  // The view dragged with the mouse, in screen pixels (ego.js makeTransform);
+  // not saved: a reload starts at the view's own place.
+  const [pan, setPan] = useState(NO_PAN);
+  // The wheel zooms about the pointer from the newest range and pan, also for
+  // a second wheel event before the page drew the first one.
+  const zoomState = useRef(null);
+  zoomState.current = { rangeM, pan, home: anchor };
+  const wheelLeftover = useRef(0);
+  const onWheelZoom = useCallback(({ deltaY, deltaMode, sx, sy, heightPx }) => {
+    const wheel = wheelSteps(wheelLeftover.current, wheelDeltaPx(deltaY, deltaMode, heightPx));
+    wheelLeftover.current = wheel.leftoverPx;
+    if (!wheel.steps) return;
+    const now = zoomState.current;
+    const next = zoomAbout({ rangeM: now.rangeM, pan: now.pan, home: now.home, point: { sx, sy }, steps: wheel.steps });
+    if (next.rangeM === now.rangeM) return;
+    zoomState.current = { ...now, ...next };
+    setRangeM(next.rangeM);
+    setPan(next.pan);
+  }, [setRangeM]);
+  // A view button, also the one shown: that view's own place, the zoom kept.
+  const chooseView = (mode) => {
+    setViewMode(mode);
+    setPan(resetView({ rangeM }).pan);
+  };
   const trail = useTrail(view.hasData ? ego : null);
   const trailBase = view.hasData ? trailInBase(trail, ego) : null;
   // The goal tool, like RViz's: click to place, drag for the heading, then
@@ -1046,7 +1127,7 @@ function EgoCard({ view, ego, nav2, slamLatencyMs, canSendGoal, goalBlockedReaso
   const [pendingGoal, setPendingGoal] = useState(null);
   const goalFrame = view.hasData && roverPlaced ? fixedFrameOf(ego, resolved.pose ? resolved.frame : null) : null;
   const pendingView = pendingGoal && width > 0
-    ? pendingGoalView(pendingGoal, ego, makeTransform({ width, height, rangeM, rotation: resolved.rotation, anchor }))
+    ? pendingGoalView(pendingGoal, ego, makeTransform({ width, height, rangeM, rotation: resolved.rotation, anchor, pan }))
     : null;
   const viewFallback = fallbackNote(resolved);
   // The course notes only while the course map is switched on.
@@ -1142,6 +1223,9 @@ function EgoCard({ view, ego, nav2, slamLatencyMs, canSendGoal, goalBlockedReaso
                 goalTool={goalTool}
                 pendingGoal={pendingGoal}
                 onPendingGoal={setPendingGoal}
+                pan={pan}
+                onPan={setPan}
+                onWheelZoom={onWheelZoom}
               />
             )}
             <div className="ego-tools">
@@ -1177,7 +1261,7 @@ function EgoCard({ view, ego, nav2, slamLatencyMs, canSendGoal, goalBlockedReaso
                     aria-pressed={resolved.mode === option.mode}
                     disabled={!option.available}
                     title={option.title}
-                    onClick={() => setViewMode(option.mode)}
+                    onClick={() => chooseView(option.mode)}
                   >
                     {option.label}
                   </button>
@@ -1259,6 +1343,7 @@ function EgoCard({ view, ego, nav2, slamLatencyMs, canSendGoal, goalBlockedReaso
             MPPI's local trajectory covers the same 2 s. Grey cells are Nav2's local costmap: the darker, the
             closer to an obstacle. The dotted trail is where the rear axle went in the last minute.
             {course?.offered && ' Under everything lies the course map the rover was given: painted lines in their colours, the lanes dotted, parking bays, markers and named places.'}
+            {' '}The mouse wheel zooms about the pointer and a drag moves the view; a view button puts the view back and keeps the zoom.
           </p>
         </div>
         <EgoReadouts view={view} nav2={nav2} slamLatencyMs={slamLatencyMs} />
