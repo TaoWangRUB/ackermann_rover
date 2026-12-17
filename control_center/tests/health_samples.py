@@ -9,9 +9,9 @@ The network samples (design D6) follow the state file of rover-network.service
 in the same way: the detail texts are examples.
 
 The same samples, as the JSON the page receives together with the gate's
-answers to Arm and to a change of the Wi-Fi mode, are stored in
+answers to Arm, to a change of the Wi-Fi mode and to a restart, are stored in
 fixtures/health_samples.json and read by the page's tests
-(ui/test/readiness.test.js, ui/test/network.test.js), so the backend and the
+(ui/test/readiness.test.js, ui/test/network.test.js, ui/test/restart.test.js), so the backend and the
 page are tested against one set of messages. After changing a sample, the gate
 or the proto, write the file again (from control_center/):
 
@@ -450,6 +450,11 @@ def network_gate_answer(health: pb.RoverHealth) -> tuple[bool, str]:
     return gate_answer(health, "set_network_mode", {"mode": "rover"})
 
 
+def restart_gate_answer(health: pb.RoverHealth) -> tuple[bool, str]:
+    """The backend's answer to a restart (of the depth camera)."""
+    return gate_answer(health, "restart", {"scope": "depth_camera"})
+
+
 def as_page_fixture() -> dict[str, dict]:
     """Every sample as the page receives it, with the gate's answers to it."""
     fixture = {}
@@ -457,10 +462,12 @@ def as_page_fixture() -> dict[str, dict]:
         health = build()
         allowed, reason = arm_gate_answer(health)
         network_allowed, network_reason = network_gate_answer(health)
+        restart_allowed, restart_reason = restart_gate_answer(health)
         fixture[name] = {
             "health": MessageToDict(health),
             "arm": {"allowed": allowed, "reason": reason},
             "set_network_mode": {"allowed": network_allowed, "reason": network_reason},
+            "restart": {"allowed": restart_allowed, "reason": restart_reason},
         }
     return fixture
 

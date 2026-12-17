@@ -150,6 +150,9 @@ struct SupervisorState
   std::string action;        // the supervisor's own words, not shown to the operator
   std::vector<std::string> gave_up;
   std::vector<std::string> waiting;
+  // Why the supervisor takes no action now: armed, was_armed,
+  // target_inactive, units_unknown; empty when none.
+  std::string hold;
 };
 
 // One flag per part that comes up by itself after power-on.

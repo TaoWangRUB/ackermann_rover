@@ -52,6 +52,14 @@ Branch: `task/motion-control-tuning`. See `design.md` for the contracts.
 - [x] 6b.5 Control Center: gate, gateway topic, Network card with confirm step and countdown; mirror bridge carries `rover/cmd/network`.
 - [ ] 6b.6 Rover, disarmed: install in `auto` (stays on home Wi-Fi), switch to the rover network from the page, a phone joins `rover` and opens 10.43.0.1:8080, switch back; revert after 180 s without a device. Done 2026-11-22: installed in `auto`, the rover stayed on PangMi (rule 3), both pages show the network status, a `set_network_mode auto` from the page went page -> rover_monitor (ack 72 ms) -> service (`last_result=ok`). Pending: the phone test (the user does it later), i.e. whether NetworkManager 1.22 runs the access point on the 8265's wlan0.
 
+## 6c. Restart from the page (design D8)
+
+- [x] 6c.1 Contract: `Restart`, `CMD_RESTART` in both protos; request file and scope table in design D8.
+- [x] 6c.2 Supervisor: `RESTART_SCOPES`, `parse_restart_request`, `Policy.request` (refusals, no try used), `restart.request` taken by supervisor.py; tests.
+- [x] 6c.3 rover_monitor: command `rover/cmd/restart` with its refusals (`restart_request.cpp`), `hold` parsed from the state file, `RECOVERING_STACK`; tests.
+- [x] 6c.4 Control Center: gate, gateway type and topic, Restart card with confirm step (`restart.js`), the rover's answer as a toast, fixture with the gate's answer; mirror bridge carries `rover/cmd/restart`.
+- [ ] 6c.5 Tried on the rover, disarmed: each scope from the page, a refusal while armed, the readiness strip during the restart.
+
 ## 7. Verification
 
 - [x] 7.1 Build and unit tests in the dev container (`px4_bringup`, `rover_monitor`, `realsense_camera_bringup`), Control Center and supervisor tests on the host.

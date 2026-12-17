@@ -35,6 +35,10 @@ Files in /dev/shm/rover_units (shared with the container, gone at a reboot):
                         armed state from it
     supervisor.pause    see above
     supervisor.lock     one supervisor at a time
+    restart.request     a restart asked for on the Control Center page, written by
+                        rover_monitor: id=, scope=, requested=. Taken (renamed and
+                        removed) at the next tick, then carried out or refused
+                        with one journal line (supervisor_policy.Policy.request)
 
 Why root, and how the feed still runs as the stack's user: see
 scripts/systemd/units/rover-supervisor.service.in.
@@ -51,6 +55,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import argparse  # noqa: E402
+import errno  # noqa: E402
 import fcntl  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
@@ -59,6 +64,7 @@ import re  # noqa: E402
 import select  # noqa: E402
 import shutil  # noqa: E402
 import signal  # noqa: E402
+import stat  # noqa: E402
 import subprocess  # noqa: E402
 import time  # noqa: E402
 from typing import Any, Callable, Dict, List, Optional, Tuple  # noqa: E402
@@ -81,6 +87,7 @@ SHOW_TIMEOUT_S = 10.0
 FEED_QUIET_S = 15.0       # a feed that prints nothing for this long is restarted
 FEED_RETRY_S = (5.0, 10.0, 20.0, 40.0, 60.0)    # pause before each further start
 FEED_NOTES = 5            # lines of a feed start that are not JSON and are logged
+REQUEST_MAX_BYTES = 4096  # a request file is three short lines
 
 SHOW_PROPERTIES = 'Id,LoadState,ActiveState,SubState,Result,Job'
 _ROVER_SERVICE = re.compile(r'^rover-[A-Za-z0-9_.@-]+\.service$')
@@ -190,6 +197,34 @@ def remove(path):
         os.unlink(path)
     except OSError:
         pass
+
+
+def read_small(path):
+    # type: (str) -> Tuple[Optional[str], str]
+    """(text, why not); (None, '') for a missing file. Never follows a link
+    and never waits on a FIFO: the directory is writable by the stack's user."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        if exc.errno == errno.ENOENT:
+            return None, ''
+        if exc.errno == errno.ELOOP:
+            return None, 'a symbolic link'
+        return None, exc.strerror or str(exc)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None, 'not a regular file'
+        data = os.read(fd, REQUEST_MAX_BYTES + 1)
+    except OSError as exc:
+        return None, exc.strerror or str(exc)
+    finally:
+        os.close(fd)
+    if len(data) > REQUEST_MAX_BYTES:
+        return None, 'larger than %d bytes' % REQUEST_MAX_BYTES
+    try:
+        return data.decode('utf-8'), ''
+    except UnicodeDecodeError:
+        return None, 'not UTF-8 text'
 
 
 def boot_id():
@@ -533,6 +568,7 @@ class Config(object):
         self.state_file = os.path.join(run_dir, 'supervisor.state')
         self.history_file = os.path.join(run_dir, 'supervisor.history')
         self.pause_file = os.path.join(run_dir, 'supervisor.pause')
+        self.request_file = os.path.join(run_dir, 'restart.request')
         self.lock_file = os.path.join(run_dir, 'supervisor.lock')
         self.feed_pidfile = os.path.join(run_dir, FEED_NAME + '.pid')
         # Root runs the feed and its stop as the stack's user: docker compose
@@ -563,6 +599,7 @@ class Supervisor(object):
         self._wanted = []           # type: List[str]
         self._wanted_at = None      # type: Optional[float]
         self._units_trouble = ''
+        self._take_trouble = ''
         self._state_body = ''
         self._state_at = None       # type: Optional[float]
         self._lock = None           # type: Optional[int]
@@ -650,6 +687,29 @@ class Supervisor(object):
             self._units_trouble = trouble
         return units, target_active
 
+    def _take_request(self):
+        # type: () -> Optional[policy.RestartRequest]
+        """Moved aside before it is read: a request that rover_monitor
+        renames into place meanwhile is the next one, not lost."""
+        path = self.config.request_file
+        taken = path + '.taken'
+        try:
+            os.rename(path, taken)
+        except OSError as exc:
+            trouble = '' if exc.errno == errno.ENOENT else (
+                'cannot take %s: %s' % (path, exc.strerror or exc))
+            if trouble != self._take_trouble:
+                self._take_trouble = trouble
+                if trouble:
+                    self._log(trouble)
+            return None
+        self._take_trouble = ''
+        text, error = read_small(taken)
+        remove(taken)
+        if text is None:
+            return policy.RestartRequest(error='%s is %s' % (path, error or 'gone'))
+        return policy.parse_restart_request(text, self._wall())
+
     # ── one decision ─────────────────────────────────────────────────────
     def _step_action(self, now):
         # type: (float) -> None
@@ -677,7 +737,17 @@ class Supervisor(object):
         if decision.action is not None:
             self.executor.start(decision.action, now)
             self._step_action(now)      # the first step starts at once
-        self._write_state(now, decision.state)
+        state = decision.state
+        request = self._take_request()
+        if request is not None:
+            answer = self.policy.request(now, request, busy=self.executor.busy, paused=paused)
+            for line in answer.logs:
+                self._log(line)
+            if answer.action is not None:
+                self.executor.start(answer.action, now)
+                self._step_action(now)
+            state = answer.state
+        self._write_state(now, state)
         self._save_history()
 
     def _write_state(self, now, state):

@@ -5,6 +5,7 @@ import {
   DEFAULT_MODE, buildReadinessView, cameraBrightness, getReadiness, isExternalMode, isTooDark,
 } from './readiness';
 import { buildNetworkView } from './network';
+import { buildRestartView } from './restart';
 import {
   COST_CLASS_TEXT, COURSE_NOT_PLACED, DEFAULT_RANGE_M, DEFAULT_VIEW, EGO_RANGES_M, PREDICT_HORIZON_S, appendTrail,
   arrowPoints, axesKey, baseToFrame, buildEgoView, costmapClassAt, costmapDrawing, courseDrawing, coursePoseFor,
@@ -1563,6 +1564,65 @@ function NetworkCard({ view, stale }) {
   );
 }
 
+// ── Restart ──────────────────────────────────────────────────────────
+// What may be restarted, and when, is worked out in restart.js
+// (buildRestartView). The rover's supervisor carries the restart out.
+
+function RestartCard({ view }) {
+  const { send } = useCommands();
+  // The scope whose confirm step is open.
+  const [pending, setPending] = useState(null);
+
+  // A confirm step left open must not outlast what allowed it.
+  useEffect(() => {
+    if (!view.canRestart) setPending(null);
+  }, [view.canRestart]);
+
+  const open = view.canRestart ? view.choices.find((choice) => choice.scope === pending) : null;
+
+  // The rover's answer (accepted, or refused and why) comes as a toast from
+  // the command acknowledgement, see RESTART_ANSWER in App.
+  const restart = (choice) => {
+    setPending(null);
+    send('restart', { scope: choice.scope });
+  };
+
+  return (
+    <Card title="Restart">
+      <p className="note">For when a part stops working, for example a camera.</p>
+      <ul className="modes">
+        {view.choices.map((choice) => (
+          <li key={choice.scope} className="mode">
+            <span className="mode-name">{choice.label}</span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={!view.canRestart}
+              aria-expanded={open?.scope === choice.scope}
+              onClick={() => setPending(choice.scope)}
+            >
+              Restart
+            </button>
+            <span className="mode-desc">{choice.text}</span>
+            {open?.scope === choice.scope && (
+              <div className="net-confirm tone-warn">
+                <p>{choice.confirm}</p>
+                <div className="btn-row">
+                  <button type="button" className="btn btn-warn" onClick={() => restart(choice)}>
+                    Restart {choice.label.toLowerCase()}
+                  </button>
+                  <button type="button" className="btn" onClick={() => setPending(null)}>Cancel</button>
+                </div>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {view.disabledReason && <p className="note">{view.disabledReason}</p>}
+    </Card>
+  );
+}
+
 // ── Operation cards ──────────────────────────────────────────────────
 
 function ModesCard({ px4, extMode }) {
@@ -1832,6 +1892,9 @@ function CommandLogCard({ ackData }) {
 // The rover answers Disarm and E-STOP once PX4 itself reports disarmed (it
 // repeats the disarm until then), or with a failure after about 3 s.
 const DISARM_COMMANDS = { disarm: 'Disarm', estop: 'E-STOP' };
+// The rover answers a restart once it has handed it to its supervisor, or
+// refuses it with the reason (no supervisor, paused, already restarting, ...).
+const RESTART_ANSWER = 'restart';
 
 export default function App() {
   const health = useWebSocket('/ws/health', '/api/health/history');
@@ -1850,6 +1913,19 @@ export default function App() {
     } else if (/REJECTED|FAILED/.test(entry.ackStatus)) {
       const why = entry.message === 'ACK timeout' ? 'no answer from the rover' : entry.message;
       notify(`${name} NOT confirmed: ${why}. If the motor may still be live, cut its power.`, 'crit', true);
+    }
+  }, [ackData, notify]);
+
+  useEffect(() => {
+    const entry = normalizeCommandLogEntry(ackData);
+    if (!entry || entry.cmdType !== RESTART_ANSWER) return;
+    if (entry.ackStatus === 'ACK_ACCEPTED') {
+      notify(entry.message || 'The rover restarts.', 'ok');
+    } else if (/REJECTED|FAILED/.test(entry.ackStatus)
+      // The backend's own refusal: send() has shown it already.
+      && !entry.message.startsWith('Safety gate rejected')) {
+      const why = entry.message === 'ACK timeout' ? 'no answer from the rover' : entry.message;
+      notify(`Restart refused: ${why}`, 'warn');
     }
   }, [ackData, notify]);
 
@@ -1892,6 +1968,7 @@ export default function App() {
   const readinessView = buildReadinessView({ health, link });
   // null for a rover that does not report its network: no card.
   const networkView = buildNetworkView({ health, link });
+  const restartView = buildRestartView({ health, link });
   // /api/ego answers {} before the rover sent anything.
   const egoMessage = useWebSocket('/ws/ego', '/api/ego');
   const ego = egoMessage && typeof egoMessage.seq === 'number' ? egoMessage : null;
@@ -1928,6 +2005,7 @@ export default function App() {
           <DriveCard canDrive={armed && link.live} />
           <OriginCard px4={px4} live={link.live} stale={stale} />
           <RecordingCard diskFreeGb={health?.jetson?.diskFreeGb} />
+          <RestartCard view={restartView} />
           <CommandLogCard ackData={ackData} />
         </div>
       </main>

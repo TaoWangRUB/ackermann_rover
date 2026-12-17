@@ -8,6 +8,11 @@ from cc.telemetry_cache import TelemetryCache
 
 logger = logging.getLogger(__name__)
 
+# Restart.scope: what the operator may restart from the page (design D8). The
+# rover's supervisor has the same table (supervisor_policy.RESTART_SCOPES);
+# the health monitor and the container are never restarted from the page.
+RESTART_SCOPES = ("all", "tracking_camera", "depth_camera", "slam", "navigation", "px4_link")
+
 
 class SafetyGate:
     """Validates command preconditions using telemetry cache state."""
@@ -47,6 +52,8 @@ class SafetyGate:
             return await self._check_set_ekf_origin(health_data, health_stale)
         elif cmd_type == "set_network_mode":
             return await self._check_set_network_mode(params, health_data, health_stale)
+        elif cmd_type == "restart":
+            return await self._check_restart(params, health_data, health_stale)
 
         return False, f"Unknown command type: {cmd_type}"
 
@@ -120,6 +127,20 @@ class SafetyGate:
                            "connection while the rover switches.")
 
         return True, "Network mode preconditions met"
+
+    async def _check_restart(self, params: Any, health: Any, stale: bool) -> tuple[bool, str]:
+        scope = params.get("scope") if isinstance(params, dict) else None
+        if scope not in RESTART_SCOPES:
+            return False, f"Restart scope must be one of {', '.join(RESTART_SCOPES)}, got {scope!r}"
+
+        if stale or health is None:
+            return False, "Telemetry stale — cannot restart"
+        # The same rule as the Wi-Fi: never while armed. The rover refuses it
+        # while armed as well, and while no supervisor runs there.
+        if health.px4.armed:
+            return False, "Disarm before restarting: the rover restarts nothing while it is armed."
+
+        return True, "Restart preconditions met"
 
     async def _check_drive(self, health: Any, stale: bool) -> tuple[bool, str]:
         px4, px4_stale = await self._cache.get_effective_px4()

@@ -80,6 +80,10 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": false,
+      "reason": "Disarm before restarting: the rover restarts nothing while it is armed."
+    },
     "set_network_mode": {
       "allowed": false,
       "reason": "Disarm before changing the Wi-Fi: the page loses its connection while the rover switches."
@@ -165,6 +169,10 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": false,
+      "reason": "Disarm before restarting: the rover restarts nothing while it is armed."
     },
     "set_network_mode": {
       "allowed": false,
@@ -257,6 +265,10 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -340,6 +352,10 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -422,6 +438,10 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
     },
     "set_network_mode": {
       "allowed": true,
@@ -524,6 +544,10 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -610,6 +634,10 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -692,6 +720,10 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
     },
     "set_network_mode": {
       "allowed": true,
@@ -778,6 +810,10 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -862,6 +898,10 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
     },
     "set_network_mode": {
       "allowed": true,
@@ -948,6 +988,10 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
     },
     "set_network_mode": {
       "allowed": true,
@@ -1036,6 +1080,10 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -1104,6 +1152,10 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
     },
     "set_network_mode": {
       "allowed": true,
@@ -1174,6 +1226,10 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": false,
+      "reason": "Disarm before restarting: the rover restarts nothing while it is armed."
+    },
     "set_network_mode": {
       "allowed": false,
       "reason": "Disarm before changing the Wi-Fi: the page loses its connection while the rover switches."
@@ -1240,6 +1296,10 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
     },
     "set_network_mode": {
       "allowed": true,
@@ -1309,6 +1369,10 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -1376,6 +1440,10 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
     },
     "set_network_mode": {
       "allowed": true,
@@ -1469,6 +1537,10 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": false,
+      "reason": "Disarm before restarting: the rover restarts nothing while it is armed."
+    },
     "set_network_mode": {
       "allowed": false,
       "reason": "Disarm before changing the Wi-Fi: the page loses its connection while the rover switches."
@@ -1546,6 +1618,10 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
     },
     "set_network_mode": {
       "allowed": true,
@@ -1630,6 +1706,10 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -1712,6 +1792,10 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
     },
     "set_network_mode": {
       "allowed": true,
@@ -1797,6 +1881,10 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
     },
     "set_network_mode": {
       "allowed": true,
@@ -1884,6 +1972,10 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -1966,6 +2058,10 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
     },
     "set_network_mode": {
       "allowed": true,
@@ -2052,6 +2148,10 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -2128,6 +2228,10 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
     },
     "set_network_mode": {
       "allowed": true,
@@ -2222,6 +2326,10 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -2307,6 +2415,10 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -2391,6 +2503,10 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
     },
     "set_network_mode": {
       "allowed": true,
@@ -2486,6 +2602,10 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
     },
     "set_network_mode": {
       "allowed": true,
@@ -2594,6 +2714,10 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
     },
     "set_network_mode": {
       "allowed": true,

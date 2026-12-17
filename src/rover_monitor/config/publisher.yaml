@@ -46,3 +46,12 @@
         # Armed or not, rewritten every heartbeat: the service never switches
         # while the rover is armed.
         vehicle_state_file: "/dev/shm/rover_units/vehicle.state"
+      # Restart from the page (rover/cmd/restart, design D8 of
+      # add-appliance-mode). The supervisor on the host takes the request file
+      # within a second and carries the restart out; this node only checks and
+      # hands it over. Without a fresh supervisor state file (simulator, tmux
+      # mode) every request is refused.
+      restart:
+        request_file: "/dev/shm/rover_units/restart.request"
+        supervisor_state_file: "/dev/shm/rover_units/supervisor.state"
+        pause_file: "/dev/shm/rover_units/supervisor.pause"

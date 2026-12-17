@@ -320,6 +320,73 @@ card shows the network and the three modes, with a confirm step that says
 where to reconnect. The rover-hosted Control Center's mirror bridge carries
 `rover/cmd/network` in.
 
+### D8. Restart from the page
+
+The operator restarts the stack, whole or in parts, from a Restart card on
+the page, mainly when a camera stops. Nav2 needs about 4.5 minutes after a
+start, so a part that can restart alone has its own button.
+
+Chain: button with a confirm step -> `POST /api/command`, `cmd_type:
+"restart"`, `params: {scope}` -> gate -> `CMD_RESTART` (14) on
+`rover/cmd/restart` (QoS 2), `RoverCommand.restart.scope` -> telemetry_publisher
+checks and writes `/dev/shm/rover_units/restart.request` atomically, acks
+ACCEPTED -> the supervisor takes the file (rename, strict parse, dropped when
+older than 60 s or further in the future) and runs the restart as one of its
+own actions. rover_monitor gets no new rights and calls no `systemctl`.
+
+    id=<cmd_id>
+    scope=<scope>
+    requested=<epoch s>
+
+Scopes, a fixed table in `supervisor_policy.RESTART_SCOPES`; nothing from the
+file reaches a command line except through it:
+
+| Scope | Steps | Settle |
+|---|---|---|
+| `all` (part id `stack`) | one `systemctl stop` of every unit of UNITS but rover-container and rover-monitor that the target wants, wait 20 s, one `start --no-block` of the same units (a `reset-failed` first for any that failed) | 480 s |
+| `tracking_camera` | the supervisor's T265 group action | 480 s |
+| `depth_camera` | `restart --no-block rover-d435i.service` | 60 s |
+| `slam` | `restart --no-block rover-slam.service` (Nav2 follows, PartOf) | 420 s |
+| `navigation` | `restart --no-block rover-nav2.service` | 270 s |
+| `px4_link` | `restart --no-block rover-xrce.service` (mode node follows, Requires) | 90 s |
+
+A unit that failed gets `reset-failed` and `start` instead of `restart`, as in
+the supervisor's own unit rows. `affects` is the UNITS table's, for `stack`
+the parts of all its units. The monitor and the container are never
+restarted from the page: the monitor carries telemetry and the disarm
+command and is the command path itself.
+
+The supervisor refuses a request, never queues it, when its mode is not
+`active`, the pause file exists, it holds (`armed`, `was_armed`,
+`units_unknown`, `target_inactive`), an action runs, or the request is stale
+or malformed. One journal line names each request taken or refused and why.
+A request may run during another part's settle time, uses none of the part's
+tries and leaves `gave_up` alone. Once begun it is an action like any other:
+its steps hold while armed or paused, `action_done` applies the settle time,
+the symptom clocks of the touched parts start again. The state file shows
+`acting_on=stack` for the whole stack until all its parts are good again or
+the settle time ends.
+
+telemetry_publisher refuses (ACK_REJECTED, plain reason) before writing:
+unknown scope; armed, or PX4 silent and last heard armed; `supervisor.state`
+missing or older than 15 s (no supervisor: the simulator and the tmux mode);
+`mode` not `active`; the pause file or `state=paused`; `hold` not empty (the
+state file's `hold` key, parsed for this); `acting_on` not empty.
+
+Control Center gate: `restart` refused with stale telemetry or while armed,
+as `set_network_mode`. Page: one Restart card, a button per scope with a
+confirm step that says what restarts and for how long (upper bounds from the
+settle table; mapping, cameras and everything start a new map, since
+`ROVER_RTABMAP_DELETE_DB` defaults to true). Buttons are disabled with the
+reason when telemetry is not live, the rover is armed, or
+`Readiness.supervisor_state` is missing, `off`, `dry-run`, `paused` or
+`acting`. The rover's answer comes back as a toast. The readiness strip shows
+`RECOVERING_STACK` ("The rover is restarting its software.") and no other
+part's item while the whole stack restarts.
+
+Nothing in this sends an arm, a mode change or a drive command; the units
+start exactly as at boot.
+
 ## Risks / Trade-offs
 
 - The drive mode is now selected without a click. Mitigation: only from Hold,

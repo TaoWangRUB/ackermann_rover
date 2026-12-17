@@ -16,6 +16,11 @@ lets scripts/rover_units/tests run a whole hour of rover time in a second.
     d.state      # fields of the state file, see render_state()
     policy.action_done(now, ok)             # when the last step has run
 
+    # A restart the operator asked for on the page (restart.request), right
+    # after decide() in the same tick; refused or turned into an action.
+    req = parse_restart_request(text, wall)
+    d = policy.request(now, req, busy=False, paused=False)
+
 To change the ladder, edit the tables below (UNITS, LADDER, UNIT_ROWS and the
 thresholds); the engine further down does not need to be touched. The design
 is openspec/changes/add-appliance-mode/design.md, section D4.
@@ -85,6 +90,10 @@ FIRST_SUMMARY_S = 60.0
 
 BLOCKING_STEP_S = 300.0  # limit for a `systemctl stop` (four units, each up to 60 s)
 QUICK_STEP_S = 30.0      # limit for a --no-block command
+# Limit for the `systemctl stop` of the whole stack. The longest After= chain
+# is five units (nav2 or recorder, slam, d435i, t265, base), each up to its
+# TimeoutStopSec=60: 300 s, margin.
+STACK_STOP_STEP_S = 360.0
 
 
 # ── Units ────────────────────────────────────────────────────────────────
@@ -536,6 +545,97 @@ def render_state(state, updated, mode):
     return '\n'.join(lines) + '\n'
 
 
+# ── Restarts asked for from the page ─────────────────────────────────────
+# rover_monitor writes /dev/shm/rover_units/restart.request when the operator
+# presses a button of the Control Center's Restart card (design.md D8):
+#
+#     id=<cmd_id>
+#     scope=<one key of RESTART_SCOPES>
+#     requested=<epoch s>
+#
+# Nothing from the file reaches a command line except through this table.
+REQUEST_MAX_AGE_S = 60.0     # older, or further in the future: not carried out
+REQUEST_ID_MAX_BYTES = 128
+STACK_PART = 'stack'         # part id of the whole-stack restart in the state file
+STACK_LABEL = 'the rover software'
+# The T265 is in it: the same 20 s between its stop and its start.
+STACK_PAUSE_S = 20.0
+# The T265 group's time, which is the longest chain that restarts in it.
+STACK_SETTLE_S = 480.0
+# Never restarted from the page: the monitor carries the telemetry and the
+# disarm command and is the command path itself; the container holds it.
+NOT_FROM_PAGE = (_CONTAINER, 'rover-monitor.service')
+
+# scope -> part. STACK_PART: every unit of UNITS but NOT_FROM_PAGE, stopped
+# together, a pause, started together. Any other part: the action the
+# supervisor itself takes on that part (the T265 group's stop / pause / start,
+# else a restart of the part's unit; systemd brings along what is PartOf= or
+# Requires= it).
+RESTART_SCOPES = OrderedDict([
+    ('all', STACK_PART),
+    ('tracking_camera', 'tracking_camera'),
+    ('depth_camera', 'depth_camera'),
+    ('slam', 'slam'),
+    ('navigation', 'navigation'),
+    ('px4_link', 'px4_link'),
+])
+
+_REQUEST_KEYS = ('id', 'scope', 'requested')
+
+
+class RestartRequest(NamedTuple):
+    """restart.request as parse_restart_request() understood it."""
+    id: str = ''
+    scope: str = ''
+    age: Optional[float] = None     # seconds since `requested`
+    error: str = ''                 # why it is not carried out; empty when it may be
+
+
+def _clean(text, limit):
+    # type: (Any, int) -> str
+    """One line of printable text, at most `limit` bytes, for the journal."""
+    out = ' '.join(''.join(c if c.isprintable() else ' ' for c in str(text)).split())
+    while len(out.encode('utf-8')) > limit:
+        out = out[:-1]
+    return out
+
+
+def parse_restart_request(text, wall):
+    # type: (str, float) -> RestartRequest
+    """Strict: exactly the three keys, each once, every other line empty; a
+    scope of the table; a time. `wall` is the epoch now."""
+    fields = {}     # type: Dict[str, str]
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        key, sep, value = line.partition('=')
+        key = key.strip()
+        if not sep:
+            return RestartRequest(error='a line without "="')
+        if key not in _REQUEST_KEYS:
+            return RestartRequest(_clean(fields.get('id', ''), REQUEST_ID_MAX_BYTES),
+                                  error='unknown key "%s"' % _clean(key, 32))
+        if key in fields:
+            return RestartRequest(error='"%s" twice' % key)
+        fields[key] = value.strip()
+    rid = _clean(fields.get('id', ''), REQUEST_ID_MAX_BYTES)
+    missing = [k for k in _REQUEST_KEYS if not fields.get(k)]
+    if missing:
+        return RestartRequest(rid, error='no %s' % ', no '.join(missing))
+    scope = fields['scope']
+    if scope not in RESTART_SCOPES:
+        return RestartRequest(rid, error='unknown scope "%s"' % _clean(scope, 32))
+    try:
+        when = float(fields['requested'])
+    except ValueError:
+        when = float('nan')
+    if when != when or when in (float('inf'), float('-inf')) or when < 0:
+        return RestartRequest(rid, scope, error='requested=%s is not a time'
+                              % _clean(fields['requested'], 32))
+    return RestartRequest(rid, scope, wall - when)
+
+
 # ── The engine ───────────────────────────────────────────────────────────
 class _Sym(NamedTuple):
     key: str          # 'failed' | 'inactive' | 'health'
@@ -581,7 +681,7 @@ class Policy(object):
         self._unit_rows = tuple(unit_rows)
         # No settle time ends later than this after now; a stored one that
         # does is not believed (see _expire).
-        self._max_hold = max([u.settle_s for u in units] + [60.0]) + 60.0
+        self._max_hold = max([u.settle_s for u in units] + [60.0, STACK_SETTLE_S]) + 60.0
 
         # History that outlives a supervisor restart (see history()).
         self.attempts = {}      # type: Dict[str, List[float]]
@@ -599,6 +699,9 @@ class Policy(object):
         self._situation = None  # type: Optional[str]
         self._last_tick = None  # type: Optional[float]
         self._next_summary = None   # type: Optional[float]
+        # What the last decide() saw, for request() in the same tick.
+        self._last_obs = OrderedDict()  # type: OrderedDict[str, _Obs]
+        self._last_hold = ''
         if history:
             self._load(history)
 
@@ -670,6 +773,7 @@ class Policy(object):
         counting = not situation
 
         obs = self._observe(view)
+        self._last_obs, self._last_hold = obs, hold
         self._track_good(now, obs, logs)
         intent = None   # type: Optional[Action]
         if counting:
@@ -706,6 +810,101 @@ class Policy(object):
         result = 'done' if ok else 'FAILED (%s)' % (detail or 'see above')
         return ['%s%s; leaving %s alone for %.0f s'
                 % (lead, result, ', '.join(held), action.settle_s)]
+
+    def request(self, now, req, busy=False, paused=False):
+        # type: (float, RestartRequest, bool, bool) -> Decision
+        """A restart the operator asked for. Call it right after decide() of
+        the same tick, with the same `busy` and `paused`. Refused, never kept
+        for later, unless everything is quiet: active mode, no pause, nothing
+        that holds actions, no action running. Taken, it is an action like any
+        other (its steps hold while armed, action_done() applies the settle
+        time) but uses none of the part's tries and leaves `gave_up` alone.
+        It may run during another part's settle time."""
+        logs = []   # type: List[str]
+        name = 'restart request %s (scope %s)' % (req.id or '(no id)', req.scope or '-')
+        why = self._refusal(now, req, busy, paused)
+        action = None   # type: Optional[Action]
+        if not why:
+            action, why = self._request_action(req)
+        if action is None:
+            logs.append('%s refused: %s' % (name, why))
+        else:
+            self._take(action)
+            logs.append('%s taken -> %s: %s' % (name, action.text,
+                                                '; '.join(s.text() for s in action.steps)))
+        state = self._state(now, self._last_obs, paused, self._last_hold,
+                            busy or action is not None)
+        return Decision(action, action, logs, state)
+
+    def _refusal(self, now, req, busy, paused):
+        # type: (float, RestartRequest, bool, bool) -> str
+        if req.error:
+            return req.error
+        if req.age is None or abs(req.age) > REQUEST_MAX_AGE_S:
+            return ('written %s s ago, more than %.0f s (a clock jump or a late start)'
+                    % ('?' if req.age is None else '%.0f' % req.age, REQUEST_MAX_AGE_S))
+        if self.mode != 'active':
+            return 'the supervisor runs in mode %s and restarts nothing' % self.mode
+        if self._last_tick != now:
+            return 'no decision in this tick'
+        if paused:
+            return 'paused by the pause file'
+        if self._last_hold:
+            return _SITUATIONS[self._last_hold]
+        if busy or self._current is not None:
+            return 'an action is running (%s)' % (
+                self._current.text if self._current is not None else 'its last step')
+        return ''
+
+    def _request_action(self, req):
+        # type: (RestartRequest) -> Tuple[Optional[Action], str]
+        obs = self._last_obs
+        part = RESTART_SCOPES[req.scope]
+        text = 'restarting %s (asked from the page)'
+        why = 'operator request %s, scope %s' % (req.id or '(no id)', req.scope)
+        if part == STACK_PART:
+            group = [o for o in obs.values()
+                     if o.spec.name in self._specs and o.spec.name not in NOT_FROM_PAGE]
+            if not group:
+                return None, 'none of its units is installed here'
+            names = tuple(o.spec.name for o in group)
+            steps = []      # type: List[Step]
+            failed = tuple(o.spec.name for o in group if o.cls == 'failed')
+            if failed:
+                # A unit that hit its start limit refuses a start until then.
+                steps.append(Step('systemctl', ('reset-failed',) + failed, QUICK_STEP_S))
+            # One stop and one start: systemd orders them by the units' own
+            # After=, so the mode node stops before the PX4 link.
+            steps.append(Step('systemctl', ('stop',) + names, STACK_STOP_STEP_S))
+            steps.append(Step('wait', (), STACK_PAUSE_S))
+            steps.append(Step('systemctl', ('start', '--no-block') + names, QUICK_STEP_S))
+            affects = tuple(o.spec.part for o in group)
+            return Action(STACK_PART, TARGET, text % STACK_LABEL, why, tuple(steps),
+                          STACK_SETTLE_S, affects), ''
+        o = obs.get(part)
+        if o is None:
+            return None, 'its unit (%s) is not installed here' % self._by_part[part].name
+        # The supervisor's own action on the part: the T265's stop / pause /
+        # start for its group, else a restart; a unit that failed gets a
+        # reset-failed and a start instead (it may have hit its start limit).
+        sym = _Sym('failed' if o.cls == 'failed' else 'health', True, 'operator request',
+                   0.0, 0)
+        steps = self._steps(o, sym, obs)
+        return Action(part, o.spec.name, text % o.spec.label, why, steps, o.spec.settle_s,
+                      o.spec.affects), ''
+
+    def _take(self, action):
+        # type: (Action) -> None
+        """As _begin(), without counting a try."""
+        self._current = action
+        self._last = {'part': action.part, 'text': action.text, 'ended': None,
+                      'good_logged': False, 'affects': action.affects}
+        touched = set((action.part,) + tuple(action.affects))
+        for key in list(self._since):
+            if key[0] in touched:
+                del self._since[key]
+                self._noted.discard(key)
+                self._blocked.discard(key)
 
     # ── inputs ───────────────────────────────────────────────────────────
     def _hold(self, view, units, target_active):
@@ -794,7 +993,7 @@ class Policy(object):
                             % (part, GOOD_RESET_S / 60.0))
         last = self._last
         if (last is not None and last['ended'] is not None and not last['good_logged']
-                and self.mode == 'active' and part_good(obs, last['part'])):
+                and self.mode == 'active' and _last_good(obs, last)):
             last['good_logged'] = True
             logs.append('%s: good again %.0f s after the action'
                         % (last['part'], now - last['ended']))
@@ -936,7 +1135,7 @@ class Policy(object):
             if not showing:
                 settling = now < self.hold_until.get(last['part'], 0.0)
                 showing = (now - last['ended'] < SHOW_ACTION_S
-                           or (settling and not part_good(obs, last['part'])))
+                           or (settling and not _last_good(obs, last)))
             if showing:
                 acting_on, text = last['part'], last['text']
         waiting = []
@@ -991,3 +1190,13 @@ def part_good(obs, part):
     # type: ('OrderedDict[str, _Obs]', str) -> bool
     o = obs.get(part)
     return o is not None and o.good is True
+
+
+def _last_good(obs, last):
+    # type: ('OrderedDict[str, _Obs]', Dict[str, Any]) -> bool
+    """The part of the last action is good again. The whole stack is no unit
+    of its own: it is good when every part it restarted is."""
+    if last['part'] == STACK_PART:
+        parts = [p for p in last.get('affects', ()) if p in obs]
+        return bool(parts) and all(part_good(obs, p) for p in parts)
+    return part_good(obs, last['part'])

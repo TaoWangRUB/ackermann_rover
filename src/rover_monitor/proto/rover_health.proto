@@ -159,6 +159,16 @@ message SetNetworkMode {
   string mode = 1;  // "auto" | "rover" | "home"
 }
 
+// --- v1.6.0: restart from the page (appliance mode, design D8) ---
+
+// A restart of the rover's software, carried out by the supervisor on the
+// rover. Never the health monitor or the container. Refused while armed and
+// where no supervisor runs (simulator, tmux mode).
+message Restart {
+  // "all" | "tracking_camera" | "depth_camera" | "slam" | "navigation" | "px4_link"
+  string scope = 1;
+}
+
 // --- v1.5.0: ego view ---
 
 // The rover's motion state for the Control Center's ego view, sent by
@@ -353,6 +363,7 @@ enum CommandType {
   CMD_UNREGISTER_MODE = 11;
   CMD_SET_EKF_ORIGIN = 12;
   CMD_SET_NETWORK_MODE = 13;
+  CMD_RESTART = 14;
 }
 
 message DriveCmd {
@@ -422,6 +433,7 @@ message RoverCommand {
   UnregisterMode unregister_mode = 11;
   SetEkfOrigin set_ekf_origin = 12;
   SetNetworkMode set_network_mode = 13;
+  Restart restart = 14;
 }
 
 message CommandAck {

@@ -29,6 +29,7 @@ CMD_TYPE_MAP = {
     "unregister_mode": 11,  # CMD_UNREGISTER_MODE
     "set_ekf_origin": 12,   # CMD_SET_EKF_ORIGIN
     "set_network_mode": 13,  # CMD_SET_NETWORK_MODE
+    "restart": 14,  # CMD_RESTART
 }
 
 TOPIC_MAP = {
@@ -46,6 +47,8 @@ TOPIC_MAP = {
     # Config copies written before cmd_gateway.topics.network existed (the
     # TX1's, the rover's generated one) rely on this default.
     "set_network_mode": "rover/cmd/network",
+    # Likewise for copies written before cmd_gateway.topics.restart existed.
+    "restart": "rover/cmd/restart",
 }
 
 
@@ -98,6 +101,7 @@ class CommandGateway:
             "set_ekf_origin": "set_ekf_origin",
             "network": "set_network_mode",
             "set_network_mode": "set_network_mode",
+            "restart": "restart",
         }
 
         for key, value in configured_topics.items():
@@ -164,6 +168,9 @@ class CommandGateway:
         elif cmd_type == "set_network_mode":
             # The safety gate let only auto, rover or home through.
             cmd.set_network_mode.mode = str(params.get("mode", ""))
+        elif cmd_type == "restart":
+            # The safety gate let only the scopes of RESTART_SCOPES through.
+            cmd.restart.scope = str(params.get("scope", ""))
 
         # Serialize and publish
         payload = cmd.SerializeToString()

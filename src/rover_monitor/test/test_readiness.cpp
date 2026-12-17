@@ -1600,6 +1600,29 @@ TEST(Supervisor, ActingOnAPartBlocksAndSaysTheRoverIsRestartingIt)
   }
 }
 
+TEST(Supervisor, RestartOfTheWholeStackReplacesEveryPartsItem)
+{
+  // The operator restarts everything from the page (design D8): one item,
+  // and none that sends the operator to a cable or a camera.
+  Input in = ready_input();
+  in.px4.connected = false;
+  in.depth_camera = readiness::DepthCameraFacts();
+  in.tracking_camera = readiness::TrackingCameraFacts();
+  in.navigation_available = false;
+  in.supervisor = supervisor("acting");
+  in.supervisor.acting_on = "stack";
+  in.supervisor.action = "restarting the rover software (asked from the page)";
+  const Result result = readiness::evaluate(in);
+  const Item item = only_item(result, "RECOVERING_STACK", Severity::Blocker);
+  EXPECT_TRUE(item.healing);
+  EXPECT_EQ(item.part, "Rover");
+  EXPECT_EQ(item.message, "The rover is restarting its software. Cameras, map and navigation "
+    "come back one after the other.");
+  EXPECT_EQ(item.action, "No action is needed. Wait until it is ready.");
+  EXPECT_EQ(result.state, State::Recovering);
+  EXPECT_FALSE(result.ready_to_arm);
+}
+
 TEST(Supervisor, ActingOnAnUnknownPartStillBlocks)
 {
   Input in = ready_input();

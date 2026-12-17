@@ -6,6 +6,8 @@
 #include <cmath>
 #include <chrono>
 #include <csignal>
+#include <filesystem>
+#include <system_error>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <thread>
@@ -153,6 +155,17 @@ TelemetryPublisher::TelemetryPublisher(const rclcpp::NodeOptions & options)
       "The vehicle file is rewritten only every %.1f s (publisher.heartbeat_interval_s): "
       "rover-network.service treats it as stale after 5 s", heartbeat_interval_s_);
   }
+  restart_request_file_ = this->declare_parameter(
+    "publisher.restart.request_file", std::string("/dev/shm/rover_units/restart.request"));
+  restart_supervisor_state_file_ = this->declare_parameter(
+    "publisher.restart.supervisor_state_file",
+    std::string("/dev/shm/rover_units/supervisor.state"));
+  restart_pause_file_ = this->declare_parameter(
+    "publisher.restart.pause_file", std::string("/dev/shm/rover_units/supervisor.pause"));
+  RCLCPP_INFO(this->get_logger(),
+    "Restart from the page: request file '%s', supervisor state file '%s', pause file '%s'",
+    restart_request_file_.c_str(), restart_supervisor_state_file_.c_str(),
+    restart_pause_file_.c_str());
   start_time_ = std::chrono::steady_clock::now();
 
   // The ego view goes under rover/health/ so that every Control Center
@@ -384,6 +397,7 @@ TelemetryPublisher::TelemetryPublisher(const rclcpp::NodeOptions & options)
         mqtt_client_->subscribe("rover/cmd/unregister_mode", cmd_qos_);
         mqtt_client_->subscribe("rover/cmd/ekf_origin", cmd_qos_);
         mqtt_client_->subscribe("rover/cmd/network", cmd_qos_);
+        mqtt_client_->subscribe("rover/cmd/restart", cmd_qos_);
       } catch (const mqtt::exception & e) {
         RCLCPP_WARN(this->get_logger(), "MQTT subscribe failed: %s", e.what());
       }
@@ -447,6 +461,7 @@ void TelemetryPublisher::connect_mqtt()
       mqtt_client_->subscribe("rover/cmd/unregister_mode", cmd_qos_);
       mqtt_client_->subscribe("rover/cmd/ekf_origin", cmd_qos_);
       mqtt_client_->subscribe("rover/cmd/network", cmd_qos_);
+      mqtt_client_->subscribe("rover/cmd/restart", cmd_qos_);
       RCLCPP_INFO(this->get_logger(), "Subscribed to rover/cmd/* topics (QoS %d)",
         cmd_qos_);
     } catch (const mqtt::exception & e) {
@@ -566,6 +581,9 @@ void TelemetryPublisher::dispatch_command(const std::string & cmd_id, int cmd_ty
       break;
     case rover_monitor_proto::CMD_SET_NETWORK_MODE:
       handle_set_network_mode(cmd_id, payload);
+      break;
+    case rover_monitor_proto::CMD_RESTART:
+      handle_restart(cmd_id, payload);
       break;
     default:
       RCLCPP_WARN(this->get_logger(), "Unknown command type %d for cmd_id=%s",
@@ -1466,6 +1484,51 @@ void TelemetryPublisher::handle_set_network_mode(const std::string & cmd_id,
   // follows the outcome in RoverHealth.network.
   send_ack(cmd_id, rover_monitor_proto::CMD_SET_NETWORK_MODE,
     rover_monitor_proto::ACK_ACCEPTED, network::accepted_message(mode, state));
+}
+
+void TelemetryPublisher::handle_restart(const std::string & cmd_id, const std::string & payload)
+{
+  rover_monitor_proto::RoverCommand cmd;
+  cmd.ParseFromString(payload);
+  if (!cmd.has_restart()) {
+    send_ack(cmd_id, rover_monitor_proto::CMD_RESTART,
+      rover_monitor_proto::ACK_REJECTED, "Missing restart field");
+    return;
+  }
+  const std::string & scope = cmd.restart().scope();
+
+  // Never while armed, and never on a guess: the supervisor checks all of
+  // this again when it takes the file, and refuses as well.
+  restart::Facts facts;
+  facts.armed = px4_armed_;
+  facts.px4_heard = px4_status_fresh(std::chrono::steady_clock::now());
+  facts.supervisor = restart::read_supervisor_state(restart_supervisor_state_file_);
+  facts.now_epoch_s = epoch_now_s();
+  std::error_code exists_error;
+  facts.pause_file = !restart_pause_file_.empty() &&
+    std::filesystem::exists(restart_pause_file_, exists_error);
+  const std::string refused = restart::refusal(scope, facts);
+  if (!refused.empty()) {
+    RCLCPP_WARN(this->get_logger(), "RESTART refused: cmd_id=%s scope=%s: %s",
+      cmd_id.c_str(), network::one_line(scope, 32).c_str(), refused.c_str());
+    send_ack(cmd_id, rover_monitor_proto::CMD_RESTART, rover_monitor_proto::ACK_REJECTED,
+      refused);
+    return;
+  }
+
+  const std::string error = network::write_file_atomically(
+    restart_request_file_, restart::format_request(cmd_id, scope, facts.now_epoch_s));
+  if (!error.empty()) {
+    RCLCPP_ERROR(this->get_logger(), "RESTART failed: cmd_id=%s scope=%s: %s",
+      cmd_id.c_str(), scope.c_str(), error.c_str());
+    send_ack(cmd_id, rover_monitor_proto::CMD_RESTART, rover_monitor_proto::ACK_FAILED,
+      "The request could not be handed to the rover's supervisor: " + error);
+    return;
+  }
+  RCLCPP_INFO(this->get_logger(), "RESTART command: cmd_id=%s scope=%s: request in %s",
+    cmd_id.c_str(), scope.c_str(), restart_request_file_.c_str());
+  send_ack(cmd_id, rover_monitor_proto::CMD_RESTART, rover_monitor_proto::ACK_ACCEPTED,
+    restart::accepted_message(scope));
 }
 
 bool TelemetryPublisher::px4_status_fresh(std::chrono::steady_clock::time_point now) const

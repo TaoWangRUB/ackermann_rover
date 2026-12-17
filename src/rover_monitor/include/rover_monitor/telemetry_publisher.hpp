@@ -8,6 +8,7 @@
 #include <rover_monitor/msg/ego_semantic_map.hpp>
 #include <rover_monitor/msg/ego_state.hpp>
 #include <rover_monitor/network_files.hpp>
+#include <rover_monitor/restart_request.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <nav2_msgs/action/navigate_to_pose.hpp>
@@ -91,6 +92,7 @@ private:
   void handle_unregister_mode(const std::string & cmd_id, const std::string & payload);
   void handle_set_ekf_origin(const std::string & cmd_id, const std::string & payload);
   void handle_set_network_mode(const std::string & cmd_id, const std::string & payload);
+  void handle_restart(const std::string & cmd_id, const std::string & payload);
 
   // EKF global origin. The rover has no GPS, so PX4 has no global position
   // and cannot run Hold (its RC-loss failsafe then falls back to Land and
@@ -225,6 +227,12 @@ private:
   // vehicle_status arrived within kPx4StatusGap.
   bool px4_status_fresh(std::chrono::steady_clock::time_point now) const;
   std::string network_request_file_;
+  // Restart from the page (design D8 of add-appliance-mode): the request goes
+  // to the supervisor on the host, which carries it out; formats and checks
+  // in restart_request.hpp. Empty paths turn it off.
+  std::string restart_request_file_;
+  std::string restart_supervisor_state_file_;
+  std::string restart_pause_file_;
   std::string network_state_file_;
   std::string vehicle_state_file_;
   double network_state_stale_s_{15.0};

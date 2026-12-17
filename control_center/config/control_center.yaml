@@ -62,6 +62,9 @@ cmd_gateway:
     # existed (the TX1's, the rover's generated one) get the same topic from
     # the default in cc/cmd_gateway.py.
     network: "rover/cmd/network"
+    # Restart card (design D8). Copies without this key get the same topic
+    # from the default in cc/cmd_gateway.py.
+    restart: "rover/cmd/restart"
     ack: "rover/cmd/ack"
 
 notifier:
