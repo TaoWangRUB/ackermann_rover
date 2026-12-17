@@ -2,6 +2,7 @@
 import logging
 from typing import Any
 
+from cc import camera_exposure
 from cc.network import NETWORK_MODES
 from cc.readiness import arm_allowed, arm_refusal, get_readiness
 from cc.telemetry_cache import TelemetryCache
@@ -56,6 +57,8 @@ class SafetyGate:
             return await self._check_set_network_mode(params, health_data, health_stale)
         elif cmd_type == "restart":
             return await self._check_restart(params, health_data, health_stale)
+        elif cmd_type == "set_camera_exposure":
+            return await self._check_camera_exposure(params, health_data, health_stale)
 
         return False, f"Unknown command type: {cmd_type}"
 
@@ -143,6 +146,33 @@ class SafetyGate:
             return False, "Disarm before restarting: the rover restarts nothing while it is armed."
 
         return True, "Restart preconditions met"
+
+    async def _check_camera_exposure(self, params: Any, health: Any,
+                                     stale: bool) -> tuple[bool, str]:
+        values = camera_exposure.parse_params(params)
+        if values is None:
+            shown = ({k: params.get(k) for k in ("exposure", "gain")}
+                     if isinstance(params, dict) else params)
+            return False, f"Exposure and gain must be whole numbers, got {shown!r}"
+        exposure, gain = values
+
+        if stale or health is None:
+            return False, camera_exposure.STALE
+        # The same rule as a restart: never while armed. The rover refuses it
+        # while armed as well, and while PX4 is silent after it was armed.
+        if health.px4.armed:
+            return False, camera_exposure.ARMED
+
+        color = camera_exposure.get_color_exposure(health)
+        if color is None:
+            return False, camera_exposure.NO_CAMERA
+        if color.auto_exposure:
+            return False, camera_exposure.AUTO_EXPOSURE
+        refusal = camera_exposure.range_refusal(exposure, gain, color)
+        if refusal:
+            return False, refusal
+
+        return True, camera_exposure.ACCEPTED
 
     async def _check_drive(self, health: Any, stale: bool) -> tuple[bool, str]:
         px4, px4_stale = await self._cache.get_effective_px4()

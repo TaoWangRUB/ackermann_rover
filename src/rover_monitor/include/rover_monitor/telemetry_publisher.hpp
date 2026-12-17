@@ -9,6 +9,7 @@
 #include <rover_monitor/msg/ego_state.hpp>
 #include <rover_monitor/network_files.hpp>
 #include <rover_monitor/restart_request.hpp>
+#include <rover_monitor/camera_exposure.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <nav2_msgs/action/navigate_to_pose.hpp>
@@ -93,6 +94,7 @@ private:
   void handle_set_ekf_origin(const std::string & cmd_id, const std::string & payload);
   void handle_set_network_mode(const std::string & cmd_id, const std::string & payload);
   void handle_restart(const std::string & cmd_id, const std::string & payload);
+  void handle_set_camera_exposure(const std::string & cmd_id, const std::string & payload);
 
   // EKF global origin. The rover has no GPS, so PX4 has no global position
   // and cannot run Hold (its RC-loss failsafe then falls back to Land and
@@ -233,6 +235,38 @@ private:
   std::string restart_request_file_;
   std::string restart_supervisor_state_file_;
   std::string restart_pause_file_;
+  // Colour exposure from the page (camera_exposure.hpp): the camera driver's
+  // parameters, read every few seconds for the health message and set by the
+  // command. An empty node name turns it off.
+  void on_color_exposure_timer();
+  void poll_color_exposure();
+  void on_color_exposure_set(
+    const std::string & cmd_id, uint64_t token,
+    const rcl_interfaces::msg::SetParametersResult & result);
+  void on_color_exposure_read_back(
+    const std::string & cmd_id, uint64_t token, const std::vector<rclcpp::Parameter> & values);
+  // The driver's answer when recent enough to report and to check against.
+  std::optional<camera_exposure::State> recent_color_state(
+    std::chrono::steady_clock::time_point now) const;
+  std::string color_exposure_node_;
+  std::string color_exposure_camera_id_;
+  std::string color_exposure_settings_file_;
+  rclcpp::AsyncParametersClient::SharedPtr color_param_client_;
+  rclcpp::TimerBase::SharedPtr color_exposure_timer_;
+  std::optional<camera_exposure::State> color_state_;
+  std::chrono::steady_clock::time_point color_state_time_{};
+  std::chrono::steady_clock::time_point color_poll_sent_{};
+  bool color_poll_in_flight_{false};
+  uint64_t color_poll_token_{0};
+  // The command waiting for the driver; one at a time.
+  struct PendingExposure
+  {
+    std::string cmd_id;
+    uint64_t token{0};
+    std::chrono::steady_clock::time_point deadline;
+  };
+  std::optional<PendingExposure> pending_exposure_;
+  uint64_t exposure_token_{0};
   std::string network_state_file_;
   std::string vehicle_state_file_;
   double network_state_stale_s_{15.0};

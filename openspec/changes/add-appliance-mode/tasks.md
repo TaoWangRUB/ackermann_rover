@@ -63,6 +63,14 @@ Branch: `task/motion-control-tuning`. See `design.md` for the contracts.
 - [x] 6c.6 Page restarts reset systemd's start rate limit (`reset-failed`) of the units they start, right before the start; the supervisor's own actions keep the limit. From the rover on 2026-12-17 15:10: a navigation restart hit rover-nav2's start limit and left Nav2 down. Tests.
 - [ ] 6c.5 Tried on the rover, disarmed: each scope from the page (cameras, mapping, navigation), a refusal while armed, the readiness strip during the restart.
 
+## 6d. Colour exposure and gain from the page (design D9)
+
+- [x] 6d.1 Contract: `ColorExposure` in `CamStatus`, `SetCameraExposure`, `CMD_SET_CAMERA_EXPOSURE` in both protos; settings file in design D9.
+- [x] 6d.2 realsense_camera_node: limits from the camera (capped at one frame period), range check in the parameter callback, gain 0 applied, settings file read at start; tests (`color_exposure.hpp`).
+- [x] 6d.3 rover_monitor: reads the driver's parameters for the health message, command `rover/cmd/camera_exposure` with its refusals (`camera_exposure.cpp`), settings file written; tests.
+- [x] 6d.4 Control Center: gate, gateway type and topic, exposure fields on the Cameras card (`camera_exposure.js`), the rover's answer as a toast, fixture with the gate's answer; mirror bridge carries `rover/cmd/camera_exposure`.
+- [ ] 6d.5 Tried on the rover, disarmed: the D435i's reported range and limits, a change from the page in a dim room (brightness on the card follows), a refusal while armed, a restart of the cameras keeps the setting.
+
 ## 7. Verification
 
 - [x] 7.1 Build and unit tests in the dev container (`px4_bringup`, `rover_monitor`, `realsense_camera_bringup`), Control Center and supervisor tests on the host.

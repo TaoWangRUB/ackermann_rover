@@ -9,9 +9,10 @@ The network samples (design D6) follow the state file of rover-network.service
 in the same way: the detail texts are examples.
 
 The same samples, as the JSON the page receives together with the gate's
-answers to Arm, to a change of the Wi-Fi mode and to a restart, are stored in
-fixtures/health_samples.json and read by the page's tests
-(ui/test/readiness.test.js, ui/test/network.test.js, ui/test/restart.test.js), so the backend and the
+answers to Arm, to a change of the Wi-Fi mode, to a restart and to a change of
+the camera exposure, are stored in fixtures/health_samples.json and read by the
+page's tests (ui/test/readiness.test.js, ui/test/network.test.js,
+ui/test/restart.test.js, ui/test/camera_exposure.test.js), so the backend and the
 page are tested against one set of messages. After changing a sample, the gate
 or the proto, write the file again (from control_center/):
 
@@ -92,6 +93,7 @@ def _with_readiness(state: str, nav: tuple[int, str] = NAV_DRIVE_MODE,
     health = _base(nav)
     health.cameras[0].brightness = 26.0  # a room with the light on
     health.cameras[1].brightness = -1.0  # not measured on the tracking camera
+    _color_exposure(health)
     readiness = health.readiness
     readiness.state = state
     readiness.ready_to_arm = state == "READY"
@@ -99,6 +101,17 @@ def _with_readiness(state: str, nav: tuple[int, str] = NAV_DRIVE_MODE,
     readiness.drive_mode_state = drive_mode_state
     readiness.supervisor_state = "watching"
     return health
+
+
+def _color_exposure(health: pb.RoverHealth, exposure: int = 80, gain: int = 32,
+                    auto_exposure: bool = False) -> None:
+    """The colour settings as the D435i's driver has them (rover launch values, 30 fps)."""
+    color = health.cameras[0].color_exposure
+    color.exposure = exposure
+    color.gain = gain
+    color.auto_exposure = auto_exposure
+    color.exposure_min, color.exposure_max = 1, 333
+    color.gain_min, color.gain_max = 0, 128
 
 
 def _item(health: pb.RoverHealth, code: str, severity: str, part: str, message: str,
@@ -127,6 +140,8 @@ def _depth_camera_down(health: pb.RoverHealth) -> None:
     depth.stream_fps = 0.0
     depth.depth_fps = 0.0
     depth.brightness = -1.0
+    # Its driver does not answer: no colour settings.
+    depth.ClearField("color_exposure")
 
 
 def _no_navigation(health: pb.RoverHealth) -> None:
@@ -415,6 +430,33 @@ def network_empty() -> pb.RoverHealth:
     return health
 
 
+# ── Colour exposure (Cameras card) ───────────────────────────────────
+# Every sample with a readiness verdict reports the launch values (80, 32);
+# the legacy ones (older software) report none.
+
+
+def exposure_dark_room() -> pb.RoverHealth:
+    """Evening: the operator raised exposure and gain, the picture is still dim."""
+    health = ready()
+    health.cameras[0].brightness = 14.0
+    _color_exposure(health, exposure=300, gain=96)
+    return health
+
+
+def exposure_gain_zero() -> pb.RoverHealth:
+    """Gain at its lowest: proto3 JSON leaves the zero out."""
+    health = ready()
+    _color_exposure(health, exposure=40, gain=0)
+    return health
+
+
+def exposure_auto() -> pb.RoverHealth:
+    """Someone turned auto exposure on by hand: the page does not change it."""
+    health = ready()
+    _color_exposure(health, auto_exposure=True)
+    return health
+
+
 SAMPLES: dict[str, Callable[[], pb.RoverHealth]] = {
     sample.__name__: sample for sample in (
         legacy_ready, legacy_hold, legacy_checks_failing, legacy_armed, empty_readiness,
@@ -425,6 +467,7 @@ SAMPLES: dict[str, Callable[[], pb.RoverHealth]] = {
         drive_mode_failed, drive_mode_off, drive_mode_not_reported, armed_in_manual,
         network_home, network_rover, network_waiting_for_device, network_switching,
         network_reverted, network_none, network_armed, network_empty,
+        exposure_dark_room, exposure_gain_zero, exposure_auto,
     )
 }
 
@@ -455,6 +498,15 @@ def restart_gate_answer(health: pb.RoverHealth) -> tuple[bool, str]:
     return gate_answer(health, "restart", {"scope": "slam"})
 
 
+# The values the page's test sends: within the limits of every sample that reports them.
+EXPOSURE_PARAMS = {"exposure": 120, "gain": 64}
+
+
+def camera_exposure_gate_answer(health: pb.RoverHealth) -> tuple[bool, str]:
+    """The backend's answer to setting exposure 120 (12 ms), gain 64."""
+    return gate_answer(health, "set_camera_exposure", EXPOSURE_PARAMS)
+
+
 def as_page_fixture() -> dict[str, dict]:
     """Every sample as the page receives it, with the gate's answers to it."""
     fixture = {}
@@ -463,11 +515,13 @@ def as_page_fixture() -> dict[str, dict]:
         allowed, reason = arm_gate_answer(health)
         network_allowed, network_reason = network_gate_answer(health)
         restart_allowed, restart_reason = restart_gate_answer(health)
+        exposure_allowed, exposure_reason = camera_exposure_gate_answer(health)
         fixture[name] = {
             "health": MessageToDict(health),
             "arm": {"allowed": allowed, "reason": reason},
             "set_network_mode": {"allowed": network_allowed, "reason": network_reason},
             "restart": {"allowed": restart_allowed, "reason": restart_reason},
+            "set_camera_exposure": {"allowed": exposure_allowed, "reason": exposure_reason},
         }
     return fixture
 

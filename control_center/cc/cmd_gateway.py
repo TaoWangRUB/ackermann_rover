@@ -30,6 +30,7 @@ CMD_TYPE_MAP = {
     "set_ekf_origin": 12,   # CMD_SET_EKF_ORIGIN
     "set_network_mode": 13,  # CMD_SET_NETWORK_MODE
     "restart": 14,  # CMD_RESTART
+    "set_camera_exposure": 15,  # CMD_SET_CAMERA_EXPOSURE
 }
 
 TOPIC_MAP = {
@@ -49,6 +50,8 @@ TOPIC_MAP = {
     "set_network_mode": "rover/cmd/network",
     # Likewise for copies written before cmd_gateway.topics.restart existed.
     "restart": "rover/cmd/restart",
+    # Likewise for copies written before cmd_gateway.topics.camera_exposure existed.
+    "set_camera_exposure": "rover/cmd/camera_exposure",
 }
 
 
@@ -102,6 +105,8 @@ class CommandGateway:
             "network": "set_network_mode",
             "set_network_mode": "set_network_mode",
             "restart": "restart",
+            "camera_exposure": "set_camera_exposure",
+            "set_camera_exposure": "set_camera_exposure",
         }
 
         for key, value in configured_topics.items():
@@ -171,6 +176,10 @@ class CommandGateway:
         elif cmd_type == "restart":
             # The safety gate let only the scopes of RESTART_SCOPES through.
             cmd.restart.scope = str(params.get("scope", ""))
+        elif cmd_type == "set_camera_exposure":
+            # The safety gate let only whole numbers within the reported limits through.
+            cmd.set_camera_exposure.exposure = int(params["exposure"])
+            cmd.set_camera_exposure.gain = int(params["gain"])
 
         # Serialize and publish
         payload = cmd.SerializeToString()

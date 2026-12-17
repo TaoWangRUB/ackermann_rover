@@ -65,6 +65,9 @@ cmd_gateway:
     # Restart card (design D8). Copies without this key get the same topic
     # from the default in cc/cmd_gateway.py.
     restart: "rover/cmd/restart"
+    # Colour exposure and gain (Cameras card). Copies without this key get the
+    # same topic from the default in cc/cmd_gateway.py.
+    camera_exposure: "rover/cmd/camera_exposure"
     ack: "rover/cmd/ack"
 
 notifier:

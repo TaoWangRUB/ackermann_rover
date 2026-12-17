@@ -1,7 +1,12 @@
 #include "realsense_camera_bringup/realsense_camera_node.hpp"
 #include "realsense_camera_bringup/pose_twist.hpp"
 #include <sensor_msgs/image_encodings.hpp>
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <fstream>
+#include <limits>
+#include <string_view>
 #include <thread>
 #include <cstdio>
 #include <cstring>
@@ -198,9 +203,17 @@ void RealsenseCameraNode::declare_parameters()
   }
 
   // --- RGB sensor controls ---
+  // Exposure in units of 100 us, gain without a unit (color_exposure.hpp);
+  // exposure 0 leaves the camera's own value.
   rgb_auto_exposure_ = declare_parameter<bool>("rgb_camera.enable_auto_exposure", true);
   rgb_exposure_      = declare_parameter<int>("rgb_camera.exposure", 0);
   rgb_gain_          = declare_parameter<int>("rgb_camera.gain", 0);
+  launch_rgb_exposure_ = rgb_exposure_;
+  launch_rgb_gain_ = rgb_gain_;
+  // Exposure and gain set on the Control Center page, kept until the next
+  // reboot (color_exposure.hpp). Empty: launch values only.
+  rgb_settings_file_ = declare_parameter<std::string>("rgb_camera.settings_file", "");
+  load_rgb_settings_file();
 
   // --- Depth sensor controls ---
   depth_auto_exposure_ = declare_parameter<bool>("depth_module.enable_auto_exposure", true);
@@ -517,6 +530,9 @@ void RealsenseCameraNode::start_pipeline()
 
   // Apply sensor options (exposure, gain, auto_exposure)
   apply_sensor_options(profile);
+  // Outside sensor_options_mutex_: declaring or setting a parameter takes the
+  // node's parameter lock, and the parameter callback takes the sensor lock.
+  publish_rgb_limits();
 
   // T265 streams IMU through the pipeline (pose+motion are fused internally).
   // Only D435i/L515 need the direct sensor API for IMU.
@@ -543,6 +559,11 @@ void RealsenseCameraNode::apply_sensor_options(rs2::pipeline_profile & profile)
     if (is_color && enable_color_) {
       try {
         color_sensor_ = sensor;
+        try {
+          read_rgb_ranges(sensor, profile);
+        } catch (const rs2::error & e) {
+          RCLCPP_WARN(get_logger(), "Cannot read the colour exposure and gain range: %s", e.what());
+        }
         apply_rgb_sensor_options(sensor, rgb_auto_exposure_, rgb_exposure_, rgb_gain_);
       } catch (const rs2::error & e) {
         RCLCPP_WARN(get_logger(), "Failed to set RGB sensor option: %s", e.what());
@@ -583,13 +604,140 @@ void RealsenseCameraNode::apply_rgb_sensor_options(
   if (!auto_exposure) {
     if (exposure > 0 && sensor.supports(RS2_OPTION_EXPOSURE)) {
       sensor.set_option(RS2_OPTION_EXPOSURE, static_cast<float>(exposure));
-      RCLCPP_INFO(get_logger(), "RGB exposure=%d", exposure);
+      RCLCPP_INFO(get_logger(), "RGB exposure=%d (%.1f ms)", exposure, exposure / 10.0);
     }
-    if (gain > 0 && sensor.supports(RS2_OPTION_GAIN)) {
+    // Gain 0 is a value of the colour sensor's range, so it is applied too
+    // (the parameter callback refuses a negative gain). Every launch that
+    // turns auto exposure off gives a gain.
+    if (gain >= 0 && sensor.supports(RS2_OPTION_GAIN)) {
       sensor.set_option(RS2_OPTION_GAIN, static_cast<float>(gain));
       RCLCPP_INFO(get_logger(), "RGB gain=%d", gain);
     }
   }
+}
+
+void RealsenseCameraNode::load_rgb_settings_file()
+{
+  if (rgb_settings_file_.empty()) {
+    return;
+  }
+  std::ifstream file(rgb_settings_file_, std::ios::in | std::ios::binary);
+  if (!file) {
+    RCLCPP_INFO(get_logger(),
+      "No colour settings kept in %s: exposure %d, gain %d from the launch.",
+      rgb_settings_file_.c_str(), rgb_exposure_, rgb_gain_);
+    return;
+  }
+  char buffer[color_exposure::kMaxSettingsBytes + 1];
+  file.read(buffer, sizeof(buffer));
+  const auto size = static_cast<std::size_t>(std::max<std::streamsize>(file.gcount(), 0));
+  const auto settings = color_exposure::parse_settings(std::string_view(buffer, size));
+  if (!settings) {
+    RCLCPP_WARN(get_logger(),
+      "Colour settings file %s is not understood and is ignored: exposure %d, gain %d "
+      "from the launch.", rgb_settings_file_.c_str(), rgb_exposure_, rgb_gain_);
+    return;
+  }
+  // Checked against the camera's range once the sensor is found
+  // (read_rgb_ranges); out of range, the launch values come back.
+  rgb_exposure_ = settings->exposure;
+  rgb_gain_ = settings->gain;
+  rgb_from_settings_file_ = true;
+  set_parameters({
+    rclcpp::Parameter("rgb_camera.exposure", rgb_exposure_),
+    rclcpp::Parameter("rgb_camera.gain", rgb_gain_)});
+  RCLCPP_INFO(get_logger(),
+    "Colour exposure %d (%.1f ms), gain %d from %s (set on the Control Center page, kept "
+    "until reboot) instead of the launch values %d, %d.",
+    rgb_exposure_, rgb_exposure_ / 10.0, rgb_gain_, rgb_settings_file_.c_str(),
+    launch_rgb_exposure_, launch_rgb_gain_);
+}
+
+void RealsenseCameraNode::read_rgb_ranges(rs2::sensor & sensor, rs2::pipeline_profile & profile)
+{
+  // Called with sensor_options_mutex_ held.
+  rgb_exposure_range_.reset();
+  rgb_gain_range_.reset();
+  rgb_limits_.reset();
+  if (!sensor.supports(RS2_OPTION_EXPOSURE) || !sensor.supports(RS2_OPTION_GAIN)) {
+    RCLCPP_WARN(get_logger(), "The colour sensor has no exposure or gain option.");
+    return;
+  }
+  const rs2::option_range exposure = sensor.get_option_range(RS2_OPTION_EXPOSURE);
+  const rs2::option_range gain = sensor.get_option_range(RS2_OPTION_GAIN);
+  rgb_exposure_range_ = color_exposure::Range{
+    static_cast<int>(std::ceil(exposure.min)), static_cast<int>(std::floor(exposure.max))};
+  rgb_gain_range_ = color_exposure::Range{
+    static_cast<int>(std::ceil(gain.min)), static_cast<int>(std::floor(gain.max))};
+
+  int fps = color_fps_;
+  for (auto && stream : profile.get_streams()) {
+    if (stream.stream_type() == RS2_STREAM_COLOR) {
+      fps = stream.fps();
+    }
+  }
+  const color_exposure::Limits limits =
+    color_exposure::operator_limits(exposure.min, exposure.max, gain.min, gain.max, fps);
+  RCLCPP_INFO(get_logger(),
+    "Colour sensor: exposure %.0f..%.0f step %.0f default %.0f (100 us units), gain "
+    "%.0f..%.0f step %.0f default %.0f; the page may set exposure %d..%d (one frame "
+    "period at %d fps), gain %d..%d",
+    exposure.min, exposure.max, exposure.step, exposure.def, gain.min, gain.max, gain.step,
+    gain.def, limits.exposure.min, limits.exposure.max, fps, limits.gain.min, limits.gain.max);
+  if (limits.valid()) {
+    rgb_limits_ = limits;
+  } else {
+    RCLCPP_WARN(get_logger(), "No exposure or gain is left for the page to set.");
+  }
+
+  // The kept values were set within the limits of the camera of that time;
+  // a different camera or frame rate may not take them.
+  if (rgb_from_settings_file_ &&
+    (!rgb_limits_ || !rgb_limits_->exposure.contains(rgb_exposure_) ||
+    !rgb_limits_->gain.contains(rgb_gain_)))
+  {
+    RCLCPP_WARN(get_logger(),
+      "Kept colour settings (exposure %d, gain %d) are outside what this camera allows: "
+      "launch values %d, %d instead.", rgb_exposure_, rgb_gain_, launch_rgb_exposure_,
+      launch_rgb_gain_);
+    rgb_exposure_ = launch_rgb_exposure_;
+    rgb_gain_ = launch_rgb_gain_;
+    rgb_from_settings_file_ = false;
+    rgb_parameters_reverted_ = true;
+  }
+}
+
+void RealsenseCameraNode::publish_rgb_limits()
+{
+  std::optional<color_exposure::Limits> limits;
+  bool reverted = false;
+  {
+    std::lock_guard<std::mutex> lock(sensor_options_mutex_);
+    limits = rgb_limits_;
+    reverted = rgb_parameters_reverted_;
+    rgb_parameters_reverted_ = false;
+  }
+  if (reverted) {
+    // The callback applies them to the sensor again: the same values.
+    set_parameters({
+      rclcpp::Parameter("rgb_camera.exposure", launch_rgb_exposure_),
+      rclcpp::Parameter("rgb_camera.gain", launch_rgb_gain_)});
+  }
+  if (!limits || has_parameter("rgb_camera.exposure_limits")) {
+    // Declared once per process; the camera and its frame rate stay the same
+    // across a pipeline restart.
+    return;
+  }
+  rcl_interfaces::msg::ParameterDescriptor descriptor;
+  descriptor.read_only = true;
+  descriptor.description =
+    "[min, max] colour exposure the Control Center may set, in 100 us: the camera's "
+    "range, capped at one frame period";
+  declare_parameter("rgb_camera.exposure_limits",
+    std::vector<int64_t>{limits->exposure.min, limits->exposure.max}, descriptor);
+  descriptor.description = "[min, max] colour gain the Control Center may set: the camera's range";
+  declare_parameter("rgb_camera.gain_limits",
+    std::vector<int64_t>{limits->gain.min, limits->gain.max}, descriptor);
 }
 
 rcl_interfaces::msg::SetParametersResult RealsenseCameraNode::handle_runtime_parameters(
@@ -618,7 +766,7 @@ rcl_interfaces::msg::SetParametersResult RealsenseCameraNode::handle_runtime_par
         result.reason = "rgb_camera.exposure must be an integer";
         return result;
       }
-      if (parameter.as_int() < 0) {
+      if (parameter.as_int() < 0 || parameter.as_int() > std::numeric_limits<int>::max()) {
         result.successful = false;
         result.reason = "rgb_camera.exposure must be >= 0";
         return result;
@@ -631,7 +779,7 @@ rcl_interfaces::msg::SetParametersResult RealsenseCameraNode::handle_runtime_par
         result.reason = "rgb_camera.gain must be an integer";
         return result;
       }
-      if (parameter.as_int() < 0) {
+      if (parameter.as_int() < 0 || parameter.as_int() > std::numeric_limits<int>::max()) {
         result.successful = false;
         result.reason = "rgb_camera.gain must be >= 0";
         return result;
@@ -646,6 +794,26 @@ rcl_interfaces::msg::SetParametersResult RealsenseCameraNode::handle_runtime_par
   }
 
   std::lock_guard<std::mutex> lock(sensor_options_mutex_);
+  // The camera's own range, once the sensor is known (read_rgb_ranges). Only
+  // values that are applied are checked: exposure 0 leaves the camera's value.
+  // The page's tighter limits (one frame period) are checked by rover_monitor
+  // and the Control Center, so that tuning scripts may still go further.
+  if (new_rgb_exposure != rgb_exposure_ && new_rgb_exposure > 0 && rgb_exposure_range_ &&
+    !rgb_exposure_range_->contains(new_rgb_exposure))
+  {
+    result.successful = false;
+    result.reason = "rgb_camera.exposure " + std::to_string(new_rgb_exposure) +
+      " is outside the camera's range " + std::to_string(rgb_exposure_range_->min) + ".." +
+      std::to_string(rgb_exposure_range_->max) + " (100 us units)";
+    return result;
+  }
+  if (new_rgb_gain != rgb_gain_ && rgb_gain_range_ && !rgb_gain_range_->contains(new_rgb_gain)) {
+    result.successful = false;
+    result.reason = "rgb_camera.gain " + std::to_string(new_rgb_gain) +
+      " is outside the camera's range " + std::to_string(rgb_gain_range_->min) + ".." +
+      std::to_string(rgb_gain_range_->max);
+    return result;
+  }
   if (running_ && color_sensor_) {
     try {
       apply_rgb_sensor_options(

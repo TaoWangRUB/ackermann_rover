@@ -166,6 +166,26 @@ TelemetryPublisher::TelemetryPublisher(const rclcpp::NodeOptions & options)
     "Restart from the page: request file '%s', supervisor state file '%s', pause file '%s'",
     restart_request_file_.c_str(), restart_supervisor_state_file_.c_str(),
     restart_pause_file_.c_str());
+  // Colour exposure from the page (camera_exposure.hpp). The settings file is
+  // the one realsense_camera.launch.py gives the driver (d435i_rgb_settings_file).
+  color_exposure_node_ = this->declare_parameter(
+    "publisher.color_exposure.camera_node", std::string("/d435i"));
+  color_exposure_camera_id_ = this->declare_parameter(
+    "publisher.color_exposure.camera_id", std::string("d435i"));
+  color_exposure_settings_file_ = this->declare_parameter(
+    "publisher.color_exposure.settings_file",
+    std::string("/dev/shm/rover_units/d435i_color_exposure"));
+  if (!color_exposure_node_.empty()) {
+    color_param_client_ = std::make_shared<rclcpp::AsyncParametersClient>(
+      this, color_exposure_node_, rclcpp::ParametersQoS(), cb_group_);
+    color_exposure_timer_ = this->create_wall_timer(
+      std::chrono::milliseconds(500),
+      std::bind(&TelemetryPublisher::on_color_exposure_timer, this), cb_group_);
+  }
+  RCLCPP_INFO(this->get_logger(),
+    "Colour exposure from the page: camera driver '%s' (camera '%s'), kept in '%s'",
+    color_exposure_node_.empty() ? "(off)" : color_exposure_node_.c_str(),
+    color_exposure_camera_id_.c_str(), color_exposure_settings_file_.c_str());
   start_time_ = std::chrono::steady_clock::now();
 
   // The ego view goes under rover/health/ so that every Control Center
@@ -398,6 +418,7 @@ TelemetryPublisher::TelemetryPublisher(const rclcpp::NodeOptions & options)
         mqtt_client_->subscribe("rover/cmd/ekf_origin", cmd_qos_);
         mqtt_client_->subscribe("rover/cmd/network", cmd_qos_);
         mqtt_client_->subscribe("rover/cmd/restart", cmd_qos_);
+        mqtt_client_->subscribe("rover/cmd/camera_exposure", cmd_qos_);
       } catch (const mqtt::exception & e) {
         RCLCPP_WARN(this->get_logger(), "MQTT subscribe failed: %s", e.what());
       }
@@ -462,6 +483,7 @@ void TelemetryPublisher::connect_mqtt()
       mqtt_client_->subscribe("rover/cmd/ekf_origin", cmd_qos_);
       mqtt_client_->subscribe("rover/cmd/network", cmd_qos_);
       mqtt_client_->subscribe("rover/cmd/restart", cmd_qos_);
+      mqtt_client_->subscribe("rover/cmd/camera_exposure", cmd_qos_);
       RCLCPP_INFO(this->get_logger(), "Subscribed to rover/cmd/* topics (QoS %d)",
         cmd_qos_);
     } catch (const mqtt::exception & e) {
@@ -584,6 +606,9 @@ void TelemetryPublisher::dispatch_command(const std::string & cmd_id, int cmd_ty
       break;
     case rover_monitor_proto::CMD_RESTART:
       handle_restart(cmd_id, payload);
+      break;
+    case rover_monitor_proto::CMD_SET_CAMERA_EXPOSURE:
+      handle_set_camera_exposure(cmd_id, payload);
       break;
     default:
       RCLCPP_WARN(this->get_logger(), "Unknown command type %d for cmd_id=%s",
@@ -1531,6 +1556,201 @@ void TelemetryPublisher::handle_restart(const std::string & cmd_id, const std::s
     restart::accepted_message(scope));
 }
 
+// The driver's parameters are read every kColorPollPeriod and reported while
+// the last answer is younger than kColorStateMaxAge. A command waits at most
+// kColorCommandTimeout for the driver (the Control Center gives up after 5 s).
+static constexpr auto kColorPollPeriod = std::chrono::seconds(2);
+static constexpr auto kColorPollTimeout = std::chrono::seconds(3);
+static constexpr auto kColorStateMaxAge = std::chrono::seconds(6);
+static constexpr auto kColorCommandTimeout = std::chrono::seconds(3);
+
+void TelemetryPublisher::handle_set_camera_exposure(
+  const std::string & cmd_id, const std::string & payload)
+{
+  rover_monitor_proto::RoverCommand cmd;
+  cmd.ParseFromString(payload);
+  if (!cmd.has_set_camera_exposure()) {
+    send_ack(cmd_id, rover_monitor_proto::CMD_SET_CAMERA_EXPOSURE,
+      rover_monitor_proto::ACK_REJECTED, "Missing set_camera_exposure field");
+    return;
+  }
+  const int64_t exposure = cmd.set_camera_exposure().exposure();
+  const int64_t gain = cmd.set_camera_exposure().gain();
+  if (!color_param_client_) {
+    send_ack(cmd_id, rover_monitor_proto::CMD_SET_CAMERA_EXPOSURE,
+      rover_monitor_proto::ACK_REJECTED,
+      "This rover sets no camera exposure (publisher.color_exposure.camera_node is empty).");
+    return;
+  }
+
+  const auto now = std::chrono::steady_clock::now();
+  camera_exposure::Facts facts;
+  facts.armed = px4_armed_;
+  facts.px4_heard = px4_status_fresh(now);
+  facts.busy = pending_exposure_.has_value();
+  if (color_param_client_->service_is_ready()) {
+    facts.camera = recent_color_state(now);
+  }
+  const std::string refused = camera_exposure::refusal(exposure, gain, facts);
+  if (!refused.empty()) {
+    RCLCPP_WARN(this->get_logger(),
+      "CAMERA EXPOSURE refused: cmd_id=%s exposure=%ld gain=%ld: %s", cmd_id.c_str(),
+      static_cast<long>(exposure), static_cast<long>(gain), refused.c_str());
+    send_ack(cmd_id, rover_monitor_proto::CMD_SET_CAMERA_EXPOSURE,
+      rover_monitor_proto::ACK_REJECTED, refused);
+    return;
+  }
+
+  const uint64_t token = ++exposure_token_;
+  pending_exposure_ = PendingExposure{cmd_id, token, now + kColorCommandTimeout};
+  RCLCPP_INFO(this->get_logger(),
+    "CAMERA EXPOSURE command: cmd_id=%s exposure=%ld (%s) gain=%ld -> %s", cmd_id.c_str(),
+    static_cast<long>(exposure), camera_exposure::exposure_text(exposure).c_str(),
+    static_cast<long>(gain), color_exposure_node_.c_str());
+  // Both in one call: the driver applies them together or neither.
+  color_param_client_->set_parameters_atomically(
+    {rclcpp::Parameter(camera_exposure::kExposureParam, exposure),
+      rclcpp::Parameter(camera_exposure::kGainParam, gain)},
+    [this, cmd_id, token](std::shared_future<rcl_interfaces::msg::SetParametersResult> future) {
+      rcl_interfaces::msg::SetParametersResult result;
+      try {
+        result = future.get();
+      } catch (const std::exception & e) {
+        result.successful = false;
+        result.reason = e.what();
+      }
+      on_color_exposure_set(cmd_id, token, result);
+    });
+}
+
+void TelemetryPublisher::on_color_exposure_set(
+  const std::string & cmd_id, uint64_t token,
+  const rcl_interfaces::msg::SetParametersResult & result)
+{
+  if (!pending_exposure_ || pending_exposure_->token != token) {
+    return;  // answered already (timed out)
+  }
+  if (!result.successful) {
+    pending_exposure_.reset();
+    RCLCPP_WARN(this->get_logger(), "CAMERA EXPOSURE refused by %s: cmd_id=%s: %s",
+      color_exposure_node_.c_str(), cmd_id.c_str(), result.reason.c_str());
+    send_ack(cmd_id, rover_monitor_proto::CMD_SET_CAMERA_EXPOSURE,
+      rover_monitor_proto::ACK_REJECTED,
+      "The camera refused: " + network::one_line(result.reason, 200));
+    return;
+  }
+  // Answer with what the driver has now, not with what was asked for.
+  color_param_client_->get_parameters(
+    camera_exposure::parameter_names(),
+    [this, cmd_id, token](std::shared_future<std::vector<rclcpp::Parameter>> future) {
+      std::vector<rclcpp::Parameter> values;
+      try {
+        values = future.get();
+      } catch (const std::exception &) {
+        values.clear();
+      }
+      on_color_exposure_read_back(cmd_id, token, values);
+    });
+}
+
+void TelemetryPublisher::on_color_exposure_read_back(
+  const std::string & cmd_id, uint64_t token, const std::vector<rclcpp::Parameter> & values)
+{
+  if (!pending_exposure_ || pending_exposure_->token != token) {
+    return;
+  }
+  pending_exposure_.reset();
+  const auto state = camera_exposure::state_from_parameters(values);
+  if (!state) {
+    RCLCPP_ERROR(this->get_logger(),
+      "CAMERA EXPOSURE cmd_id=%s: %s took the values but did not report them back",
+      cmd_id.c_str(), color_exposure_node_.c_str());
+    send_ack(cmd_id, rover_monitor_proto::CMD_SET_CAMERA_EXPOSURE,
+      rover_monitor_proto::ACK_FAILED,
+      "The camera took the new values but did not report them back: the Cameras card "
+      "shows what it has.");
+    return;
+  }
+  color_state_ = state;
+  color_state_time_ = std::chrono::steady_clock::now();
+
+  std::string keep_error;
+  if (color_exposure_settings_file_.empty()) {
+    keep_error = "no settings file is configured";
+  } else {
+    keep_error = network::write_file_atomically(color_exposure_settings_file_,
+      camera_exposure::format_settings(state->exposure, state->gain));
+  }
+  if (!keep_error.empty()) {
+    RCLCPP_WARN(this->get_logger(), "CAMERA EXPOSURE cmd_id=%s: not kept: %s",
+      cmd_id.c_str(), keep_error.c_str());
+  }
+  const std::string kept = keep_error.empty() ? ", kept in " + color_exposure_settings_file_ : "";
+  RCLCPP_INFO(this->get_logger(),
+    "CAMERA EXPOSURE done: cmd_id=%s exposure=%ld gain=%ld%s", cmd_id.c_str(),
+    static_cast<long>(state->exposure), static_cast<long>(state->gain), kept.c_str());
+  send_ack(cmd_id, rover_monitor_proto::CMD_SET_CAMERA_EXPOSURE,
+    rover_monitor_proto::ACK_ACCEPTED, camera_exposure::accepted_message(*state, keep_error));
+}
+
+void TelemetryPublisher::on_color_exposure_timer()
+{
+  const auto now = std::chrono::steady_clock::now();
+  if (pending_exposure_ && now >= pending_exposure_->deadline) {
+    const std::string cmd_id = pending_exposure_->cmd_id;
+    pending_exposure_.reset();
+    RCLCPP_WARN(this->get_logger(), "CAMERA EXPOSURE cmd_id=%s: %s did not answer",
+      cmd_id.c_str(), color_exposure_node_.c_str());
+    send_ack(cmd_id, rover_monitor_proto::CMD_SET_CAMERA_EXPOSURE,
+      rover_monitor_proto::ACK_FAILED,
+      "The camera driver did not answer in time: the Cameras card shows what it has.");
+  }
+  if (color_poll_in_flight_ && now - color_poll_sent_ >= kColorPollTimeout) {
+    color_poll_in_flight_ = false;  // no answer: ask again
+  }
+  if (!color_poll_in_flight_ && now - color_poll_sent_ >= kColorPollPeriod) {
+    poll_color_exposure();
+  }
+}
+
+void TelemetryPublisher::poll_color_exposure()
+{
+  color_poll_sent_ = std::chrono::steady_clock::now();
+  if (!color_param_client_->service_is_ready()) {
+    color_state_.reset();
+    return;
+  }
+  color_poll_in_flight_ = true;
+  const uint64_t token = ++color_poll_token_;
+  color_param_client_->get_parameters(
+    camera_exposure::parameter_names(),
+    [this, token](std::shared_future<std::vector<rclcpp::Parameter>> future) {
+      if (token != color_poll_token_) {
+        return;
+      }
+      color_poll_in_flight_ = false;
+      std::vector<rclcpp::Parameter> values;
+      try {
+        values = future.get();
+      } catch (const std::exception &) {
+        values.clear();
+      }
+      // Missing parameters (an older driver, or one whose colour sensor has
+      // not started yet) report nothing.
+      color_state_ = camera_exposure::state_from_parameters(values);
+      color_state_time_ = std::chrono::steady_clock::now();
+    });
+}
+
+std::optional<camera_exposure::State> TelemetryPublisher::recent_color_state(
+  std::chrono::steady_clock::time_point now) const
+{
+  if (!color_state_ || now - color_state_time_ > kColorStateMaxAge) {
+    return std::nullopt;
+  }
+  return color_state_;
+}
+
 bool TelemetryPublisher::px4_status_fresh(std::chrono::steady_clock::time_point now) const
 {
   return px4_status_time_.time_since_epoch().count() != 0 &&
@@ -1655,6 +1875,18 @@ std::string TelemetryPublisher::serialise_health(
     cam->set_error_msg(cam_msg.error_msg);
     cam->set_timestamp(cam_msg.timestamp);
     cam->set_brightness(cam_msg.brightness);
+    if (cam_msg.camera_id == color_exposure_camera_id_) {
+      if (const auto color = recent_color_state(std::chrono::steady_clock::now())) {
+        auto * exposure = cam->mutable_color_exposure();
+        exposure->set_exposure(static_cast<int32_t>(color->exposure));
+        exposure->set_gain(static_cast<int32_t>(color->gain));
+        exposure->set_auto_exposure(color->auto_exposure);
+        exposure->set_exposure_min(static_cast<int32_t>(color->limits.exposure_min));
+        exposure->set_exposure_max(static_cast<int32_t>(color->limits.exposure_max));
+        exposure->set_gain_min(static_cast<int32_t>(color->limits.gain_min));
+        exposure->set_gain_max(static_cast<int32_t>(color->limits.gain_max));
+      }
+    }
   }
 
   // PX4

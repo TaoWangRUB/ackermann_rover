@@ -69,6 +69,7 @@ add_library(${PROJECT_NAME}_components SHARED
   src/readiness.cpp
   src/network_files.cpp
   src/restart_request.cpp
+  src/camera_exposure.cpp
   src/telemetry_publisher.cpp
   src/ego_geometry.cpp
   src/ego_costmap.cpp
@@ -177,6 +178,11 @@ if(BUILD_TESTING)
   ament_add_gtest(test_network_files test/test_network_files.cpp src/network_files.cpp)
   ament_add_gtest(test_restart_request test/test_restart_request.cpp src/restart_request.cpp
     src/network_files.cpp src/readiness.cpp)
+  ament_add_gtest(test_camera_exposure test/test_camera_exposure.cpp src/camera_exposure.cpp
+    src/network_files.cpp)
+  if(TARGET test_camera_exposure)
+    ament_target_dependencies(test_camera_exposure rclcpp)
+  endif()
   ament_add_gtest(test_ego_geometry test/test_ego_geometry.cpp src/ego_geometry.cpp)
   if(TARGET test_ego_geometry)
     ament_target_dependencies(test_ego_geometry urdf)
@@ -194,7 +200,7 @@ if(BUILD_TESTING)
 
   foreach(test_target
       test_readiness test_readiness_parsers test_px4_preflight test_image_brightness
-      test_network_files test_restart_request test_ego_geometry test_ego_costmap test_nav2_reversing
+      test_network_files test_restart_request test_camera_exposure test_ego_geometry test_ego_costmap test_nav2_reversing
       test_ego_semantic_map test_ego_command)
     if(TARGET ${test_target})
       target_include_directories(${test_target} PRIVATE
@@ -218,6 +224,11 @@ if(BUILD_TESTING)
   if(TARGET test_restart_request)
     target_compile_definitions(test_restart_request PRIVATE
       TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}/test_tmp_restart")
+  endif()
+
+  if(TARGET test_camera_exposure)
+    target_compile_definitions(test_camera_exposure PRIVATE
+      TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}/test_tmp_camera_exposure")
   endif()
 
   if(TARGET test_network_files)

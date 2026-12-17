@@ -6,6 +6,7 @@ import {
 } from './readiness';
 import { buildNetworkView } from './network';
 import { buildRestartView } from './restart';
+import { buildExposureView, exposureCommand } from './camera_exposure';
 import {
   COST_CLASS_TEXT, COURSE_NOT_PLACED, DEFAULT_RANGE_M, DEFAULT_VIEW, EGO_RANGES_M, PREDICT_HORIZON_S, appendTrail,
   arrowPoints, axesKey, baseToFrame, buildEgoView, costmapClassAt, costmapDrawing, courseDrawing, coursePoseFor,
@@ -1488,7 +1489,91 @@ function OriginCard({ px4, live, stale }) {
   );
 }
 
-function CamerasCard({ health, hwMode, stale }) {
+// Colour exposure and gain of the depth camera: what the driver has, and two
+// bounded fields to set them (camera_exposure.js). Auto exposure is never
+// offered. The rover's answer comes as a toast, see EXPOSURE_ANSWER in App.
+function ExposureControl({ view }) {
+  const { send, notify } = useCommands();
+  // null: the field follows what the rover reports.
+  const [exposureDraft, setExposureDraft] = useState(null);
+  const [gainDraft, setGainDraft] = useState(null);
+  const exposureText = exposureDraft ?? String(view.exposure);
+  const gainText = gainDraft ?? String(view.gain);
+  const command = exposureCommand({ exposureText, gainText }, view);
+  const edited = exposureDraft !== null || gainDraft !== null;
+
+  const apply = async () => {
+    if (command.error) {
+      notify(command.error, 'warn');
+      return;
+    }
+    if (await send('set_camera_exposure', command.params)) {
+      // Follow the rover again: its answer shows what the camera took.
+      setExposureDraft(null);
+      setGainDraft(null);
+    }
+  };
+
+  return (
+    <>
+      <Row label="Exposure" value={view.exposureText} unit={`(${view.exposure})`} />
+      <Row label="Gain" value={view.gain} />
+      <div className="exposure-form">
+        <label className="field">
+          <span className="label">Exposure (0.1 ms)</span>
+          <input
+            type="number"
+            inputMode="numeric"
+            min={view.limits.exposure.min}
+            max={view.limits.exposure.max}
+            step={1}
+            value={exposureText}
+            disabled={!view.canSet}
+            onChange={(e) => setExposureDraft(e.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="label">Gain</span>
+          <input
+            type="number"
+            inputMode="numeric"
+            min={view.limits.gain.min}
+            max={view.limits.gain.max}
+            step={1}
+            value={gainText}
+            disabled={!view.canSet}
+            onChange={(e) => setGainDraft(e.target.value)}
+          />
+        </label>
+      </div>
+      <div className="btn-row">
+        <button
+          type="button"
+          className="btn btn-sm btn-primary"
+          disabled={!view.canSet || !edited || !!command.error}
+          onClick={apply}
+        >
+          Apply
+        </button>
+        {edited && (
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={() => { setExposureDraft(null); setGainDraft(null); }}
+          >
+            Reset
+          </button>
+        )}
+      </div>
+      <p className="note">
+        {edited && command.error ? command.error : `Exposure in 0.1 ms steps. ${view.limitsText}`}
+      </p>
+      {view.disabledReason && <p className="note">{view.disabledReason}</p>}
+    </>
+  );
+}
+
+function CamerasCard({ health, link, hwMode, stale }) {
   const list = health?.cameras || [];
   const tooDark = isTooDark(health);
   return (
@@ -1498,6 +1583,7 @@ function CamerasCard({ health, hwMode, stale }) {
         {list.map((cam, index) => {
           const tracking = cam.cameraId === 't265';
           const brightness = cameraBrightness(health, cam);
+          const exposureView = tracking ? null : buildExposureView({ health, link, cam });
           return (
             <div key={cam.cameraId || index}>
               <div className="cam-head">
@@ -1529,6 +1615,7 @@ function CamerasCard({ health, hwMode, stale }) {
                   <Row label="Brightness" value={num(brightness, 1)} unit="of 255" tone={tooDark && !tracking ? 'warn' : 'idle'} />
                 )}
                 <Row label="IMU" value={cam.imuActive ? 'Active' : 'Off'} />
+                {exposureView && <ExposureControl view={exposureView} />}
               </div>
               {cam.errorMsg && <p className="note tone-warn">{cam.errorMsg}</p>}
             </div>
@@ -1981,6 +2068,10 @@ const DISARM_COMMANDS = { disarm: 'Disarm', estop: 'E-STOP' };
 // refuses it with the reason (no supervisor, paused, already restarting, ...).
 const RESTART_ANSWER = 'restart';
 
+// The rover answers a change of the colour exposure with the values the camera
+// took, or refuses it with the reason (armed, camera driver not running, ...).
+const EXPOSURE_ANSWER = 'set_camera_exposure';
+
 export default function App() {
   const health = useWebSocket('/ws/health', '/api/health/history');
   const ackData = useWebSocket('/ws/cmd_ack');
@@ -2011,6 +2102,19 @@ export default function App() {
       && !entry.message.startsWith('Safety gate rejected')) {
       const why = entry.message === 'ACK timeout' ? 'no answer from the rover' : entry.message;
       notify(`Restart refused: ${why}`, 'warn');
+    }
+  }, [ackData, notify]);
+
+  useEffect(() => {
+    const entry = normalizeCommandLogEntry(ackData);
+    if (!entry || entry.cmdType !== EXPOSURE_ANSWER) return;
+    if (entry.ackStatus === 'ACK_ACCEPTED') {
+      notify(entry.message || 'Colour camera set.', 'ok');
+    } else if (/REJECTED|FAILED/.test(entry.ackStatus)
+      // The backend's own refusal: send() has shown it already.
+      && !entry.message.startsWith('Safety gate rejected')) {
+      const why = entry.message === 'ACK timeout' ? 'no answer from the rover' : entry.message;
+      notify(`Camera exposure not set: ${why}`, 'warn');
     }
   }, [ackData, notify]);
 
@@ -2084,7 +2188,7 @@ export default function App() {
             {networkView && <NetworkCard view={networkView} stale={stale} />}
           </div>
           <VehicleCard px4={px4} hwMode={hwMode.px4} stale={stale} showRemote={!!getReadiness(health)} />
-          <CamerasCard health={health} hwMode={hwMode.camera} stale={stale} />
+          <CamerasCard health={health} link={link} hwMode={hwMode.camera} stale={stale} />
           <ComputerCard jetson={health?.jetson} hwMode={hwMode.jetson} stale={stale} />
           <ModesCard px4={px4} extMode={extMode} />
           <DriveCard canDrive={armed && link.live} />

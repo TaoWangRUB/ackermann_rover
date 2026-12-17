@@ -17,6 +17,37 @@ message CamStatus {
   // Mean brightness of the colour image, 0..255 (-1: not measured). The
   // D435i runs at fixed exposure, so this works as a light meter.
   float brightness = 13;
+  // v1.7.0: the colour sensor's exposure and gain as the camera driver has
+  // them. Set only on the depth camera whose driver answered within the last
+  // few seconds (rover_monitor reads its parameters).
+  ColorExposure color_exposure = 14;
+}
+
+// --- v1.7.0: colour exposure set from the page ---
+
+// The colour sensor's exposure and gain (realsense_camera_node parameters
+// rgb_camera.exposure, .gain, .enable_auto_exposure, .exposure_limits,
+// .gain_limits). Exposure counts 100 microseconds (librealsense, D400 colour
+// sensor: 80 = 8 ms); gain has no unit.
+message ColorExposure {
+  int32 exposure = 1;
+  int32 gain = 2;
+  bool auto_exposure = 3;   // the page never turns it on
+  // What the page may set: the camera's own range, the exposure capped at
+  // one frame period of the colour stream (333 at 30 fps).
+  int32 exposure_min = 4;
+  int32 exposure_max = 5;
+  int32 gain_min = 6;
+  int32 gain_max = 7;
+}
+
+// Sets the colour sensor's exposure and gain (CMD_SET_CAMERA_EXPOSURE). The
+// rover sets the camera driver's parameters, never auto exposure, never the
+// depth sensor, and keeps the values until the next reboot. Refused while
+// armed, outside the limits of ColorExposure, or without a camera driver.
+message SetCameraExposure {
+  int32 exposure = 1;  // units of 100 us
+  int32 gain = 2;
 }
 
 message Px4Status {
@@ -365,6 +396,7 @@ enum CommandType {
   CMD_SET_EKF_ORIGIN = 12;
   CMD_SET_NETWORK_MODE = 13;
   CMD_RESTART = 14;
+  CMD_SET_CAMERA_EXPOSURE = 15;
 }
 
 message DriveCmd {
@@ -435,6 +467,7 @@ message RoverCommand {
   SetEkfOrigin set_ekf_origin = 12;
   SetNetworkMode set_network_mode = 13;
   Restart restart = 14;
+  SetCameraExposure set_camera_exposure = 15;
 }
 
 message CommandAck {

@@ -409,6 +409,62 @@ actions.
 Nothing in this sends an arm, a mode change or a drive command; the units
 start exactly as at boot.
 
+### D9. Colour exposure and gain from the page
+
+In the evening or in a dark room the D435i's fixed colour exposure gives a
+dark picture. The owner wants to read the brightness and set exposure and
+gain on the fly, without auto exposure (it would change the picture RTAB-Map
+maps with). The depth sensor is not touched.
+
+Units and limits. `RS2_OPTION_EXPOSURE` of the D400 colour sensor counts
+100 us (librealsense v2.51.1 `src/ds5/ds5-color.cpp`: the option is a plain
+UVC "Exposure Time, Absolute", and the metadata conversion says "the units
+of the exposure of the RGB sensor are 100 microseconds"); the depth
+exposure is in microseconds. Gain has no unit. librealsense hard-codes no
+range for this sensor: `get_option_range` returns what the camera reports.
+`realsense_camera_node` reads that range when the colour sensor starts and
+declares two read-only parameters, `rgb_camera.exposure_limits` and
+`rgb_camera.gain_limits` ([min, max]): the camera's range, the exposure at
+least 1 (0 means "leave the camera's value" to the node) and at most one
+frame period of the colour stream, `floor(10000 / fps)` = 333 (33.3 ms) at
+30 fps, since a longer exposure lowers the frame rate. The node itself
+accepts the camera's full range, so tuning scripts can still go further.
+
+Chain: Cameras card, D435i entry -> two bounded number fields and Apply ->
+`POST /api/command`, `cmd_type: "set_camera_exposure"`, `params: {exposure,
+gain}` -> gate -> `CMD_SET_CAMERA_EXPOSURE` (15) on `rover/cmd/camera_exposure`
+(QoS 2), `RoverCommand.set_camera_exposure` -> telemetry_publisher checks,
+then sets `rgb_camera.exposure` and `rgb_camera.gain` of `/d435i` in one
+`set_parameters_atomically` call (rclcpp parameter client: no new rights, no
+`systemctl`) -> the node's parameter callback applies them to the running
+sensor or refuses with its reason -> telemetry_publisher reads the five
+parameters back and acks ACCEPTED with them, REJECTED with the node's reason,
+or FAILED after 3 s without an answer. Auto exposure is never sent.
+
+Report: telemetry_publisher reads `rgb_camera.exposure`, `.gain`,
+`.enable_auto_exposure`, `.exposure_limits`, `.gain_limits` every 2 s and
+sets `CamStatus.color_exposure` on the depth camera while the last answer is
+younger than 6 s. Missing parameters (driver not running, colour sensor not
+started, an older driver) report nothing, and the page shows no fields.
+
+Refusals, the same words at the gate (`cc/camera_exposure.py`) and on the
+rover (`camera_exposure.cpp`): values not two whole numbers (gate); stale
+telemetry (gate); armed, or PX4 silent and last heard armed (rover); an
+earlier change still waiting (rover); no colour settings reported / driver
+not answering; auto exposure on; outside the reported limits; then the
+node's own callback (outside the camera's range, sensor error).
+
+Kept until the next reboot: after the read-back, telemetry_publisher writes
+`exposure=<n>\ngain=<n>\n` atomically to
+`/dev/shm/rover_units/d435i_color_exposure`. `realsense_camera_node` (launch
+argument `d435i_rgb_settings_file`, the same path) reads it when it starts:
+strict format, then the page's limits of the camera it finds; anything else
+is ignored with one log line and the launch values apply. A restart of the
+camera from the Restart card keeps the setting; a reboot empties /dev/shm.
+A simpler way, rover_monitor setting the values again after it sees the
+driver restart, was not taken: the driver would run with the launch values
+until then, and RTAB-Map would map that stretch with another picture.
+
 ## Risks / Trade-offs
 
 - The drive mode is now selected without a click. Mitigation: only from Hold,

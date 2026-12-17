@@ -247,6 +247,10 @@ if(BUILD_TESTING)
   target_include_directories(test_odom_drift PRIVATE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   )
+  ament_add_gtest(test_color_exposure test/test_color_exposure.cpp)
+  target_include_directories(test_color_exposure PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  )
 endif()
 
 ament_package()

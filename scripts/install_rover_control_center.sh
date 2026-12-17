@@ -88,7 +88,7 @@ IN_TOPICS=("rover/cmd/goal 2" "rover/cmd/arm 2" "rover/cmd/disarm 2"
            "rover/cmd/mode 2" "rover/cmd/estop 2" "rover/cmd/cancel_goal 2"
            "rover/cmd/drive 0" "rover/cmd/record 2" "rover/cmd/register_mode 2"
            "rover/cmd/unregister_mode 2" "rover/cmd/ekf_origin 2" "rover/cmd/network 2"
-           "rover/cmd/restart 2")
+           "rover/cmd/restart 2" "rover/cmd/camera_exposure 2")
 
 ACTION="install"
 START_NOW=false
