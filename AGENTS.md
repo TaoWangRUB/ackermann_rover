@@ -196,6 +196,18 @@ When all above checks in this section pass:
 - Stop the session with `./scripts/stop_sim_session.sh`.
 - Confirm with `./scripts/sim_doctor.sh --preflight` (`simulator_free` PASS) that none of its processes is left.
 
+## 3.1 Replaying a rover recording
+
+`./scripts/replay_rover_bag.sh --bag <name or dir>` plays a recording of the real rover
+(`scripts/record_bag.sh`, MCAP) through the rover's own `/scan` node, blind-zone hold and Nav2
+(the launch lines of `scripts/systemd/units/rover-slam.service.in` and `rover-nav2.service.in`,
+`use_sim_time:=true`) on its own ROS domain (default 88, never 0) and records what they produce
+(`/scan`, the hold's output, the local costmap, TF; the global costmap with `--slam`) in
+`log/replay/<bag>_<time>/`, with the logs and `summary.txt`. `--hold on|off` and
+`--param NODE:NAME=VALUE` are for experiments; `--help` lists the options and the timing caveats
+(the bag plays at the recorder's receive times). It takes the place of a simulator session:
+it refuses to start while one runs, and stops everything it started at the end.
+
 ---
 
 # 4. SLAM Validation
