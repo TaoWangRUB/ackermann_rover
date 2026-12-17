@@ -342,7 +342,10 @@ planner_server:
       # start (2026-12-17). 10.0 is a quarter of the table: 4.6 s against 17.6 s on the laptop, and
       # in the simulator's hall the plans did not change (36 of 36 calls for goals 1.5 to 8.6 m
       # away, paths within 3 cm of the 20.0 ones, planning times alike; log/nav2_lookup_table).
-      # Not timed on the Xavier yet.
+      # On the Xavier (2026-12-17, two Nav2 starts): 23 s and 35 s against 104 to 106 s with
+      # 20.0, and Nav2 active 100 s after its launch against 165 s. The owner had the rover
+      # switched to 10.0 directly, before any drive with it: plans on the rover itself are not
+      # yet checked.
       lookup_table_size: 10.0
       cache_obstacle_heuristic: false
       debug_visualizations: false
