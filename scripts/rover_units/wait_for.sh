@@ -21,8 +21,7 @@
 #       exists). --latched reads transient-local topics such as
 #       /robot_description.
 #   wait_for.sh nav2 [--timeout S]
-#       Wait until Nav2's bt_navigator lifecycle node is active (wait_nav2.py,
-#       one rclpy node in the container, asks about once a second).
+#       Wait until Nav2's bt_navigator lifecycle node is active.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -165,30 +164,15 @@ topic)
 
 nav2)
     log "waiting for Nav2 (bt_navigator active, timeout ${timeout_s}s)"
-    # One rclpy node for the whole wait (wait_nav2.py asks bt_navigator's
-    # get_state about once a second and prints the "Nav2 active" / TIMEOUT
-    # lines). Before, a `ros2 lifecycle get` per poll took up to ~20 s on the
-    # Xavier and saw "active" 23 to 33 s late. It is started again only if it
-    # ends without an answer (exit code other than 0 or 1, e.g. the container
-    # was not reachable).
-    # ROVER_UNITS_IN_CONTAINER: where this directory is in the container (a
-    # worktree under .worktrees/ for tests; the units use the default).
-    units_dir="${ROVER_UNITS_IN_CONTAINER:-/workspace/scripts/rover_units}"
     while (( $(remaining) > 0 )); do
-        # Same deadline (seconds since boot; the container shares the
-        # kernel's /proc/uptime), so its start-up counts against the limit.
-        # SIGINT a few seconds after that deadline only if it hangs.
-        in_container timeout -s INT -k 5 $(( $(remaining) + 10 )) \
-            python3 "${units_dir}/wait_nav2.py" --until-uptime "${deadline}" --total "${timeout_s}"
-        rc=$?
-        case "${rc}" in
-            0) exit 0 ;;
-            1) exit 1 ;;
-        esac
-        log "check ended with exit code ${rc}, starting it again"
-        sleep 2
+        state="$(in_container timeout -s INT -k 5 20 ros2 lifecycle get /bt_navigator 2>/dev/null | head -1)"
+        if [[ "${state}" == active* ]]; then
+            log "Nav2 active"
+            exit 0
+        fi
+        sleep 5
     done
-    log "TIMEOUT: bt_navigator not active after ${timeout_s}s (last state: unknown)"
+    log "TIMEOUT: bt_navigator not active after ${timeout_s}s (last state: ${state:-unknown})"
     exit 1
     ;;
 
