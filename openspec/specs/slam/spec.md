@@ -45,7 +45,7 @@ The system SHALL fuse the selected odometry source and IMU data using a robot_lo
 - **THEN** `/odometry/filtered` SHALL use the selected external VIO odometry as odom0 and SHALL disable the redundant IMU yaw-rate fusion that would double-count heading information
 
 ### Requirement: Depth-to-laserscan conversion
-The system SHALL convert depth images to 2D laser scan (`/scan`) with range 0.1–20.0 m for Nav2 costmap consumption. `/scan` SHALL be labelled with the level body frame of the camera that took the depth image (origin at the camera, x forward), not with the rover's base frame.
+The system SHALL convert depth images to 2D laser scan (`/scan`) with range 0.1–20.0 m for Nav2 costmap consumption. On the rover `/scan` SHALL be made from the depth camera's own depth image (`<depth_camera>/depth/image_rect_raw`), which carries the depth frame's capture time, not from the depth aligned to colour, which carries the colour frame's time and stalls with the colour stream. `/scan` SHALL be labelled with the level body frame of the camera that took the depth image (origin at the camera, x forward), not with the rover's base frame.
 
 #### Scenario: Scan output
 - **WHEN** depth images are available
@@ -53,7 +53,8 @@ The system SHALL convert depth images to 2D laser scan (`/scan`) with range 0.1�
 
 #### Scenario: Scan frame
 - **WHEN** `robot_bringup` runs with `scan_frame:=auto` (the default)
-- **THEN** `/scan` SHALL carry the frame `<depth_camera>_depth_frame` in simulation and `<depth_camera>_color_frame` on the rover
+- **THEN** `/scan` SHALL carry the frame `<depth_camera>_depth_frame`, in simulation and on the rover
+- **AND** on the rover with `scan_depth:=aligned` (only for replaying recordings that lack the camera's own depth) it SHALL carry `<depth_camera>_color_frame`
 - **AND** an obstacle the camera sees SHALL be marked in the costmaps where it stands, not shifted by the camera's offset from `ackermann/base_link`
 
 ### Requirement: Localization stability

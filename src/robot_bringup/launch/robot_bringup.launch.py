@@ -293,13 +293,24 @@ ARGUMENTS = [
         description=(
             'frame_id of /scan, which depthimage_to_laserscan makes from the depth image (used by '
             'the local and global costmaps, collision_monitor and RTAB-Map): the level body frame '
-            'of the camera that took the depth image (origin at the camera, x forward). auto: in '
-            'simulation <depth_camera>_depth_frame (the Gazebo depth sensor stamps its images '
-            '<depth_camera>_depth_optical_frame, whose parent in the URDF is that frame); on the '
-            'rover <depth_camera>_color_frame (realsense_camera_node publishes the depth aligned to '
-            'colour, stamped <camera_name>_color_optical_frame, and camera_name is depth_camera; '
-            'the URDF has <depth_camera>_color_frame as its parent). Any other value is used as '
-            'given, e.g. ackermann/base_link for the old labelling.'
+            'of the camera that took the depth image (origin at the camera, x forward). auto: '
+            '<depth_camera>_depth_frame, the parent in the URDF of <depth_camera>_depth_optical_frame '
+            'that both the Gazebo depth sensor and realsense_camera_node stamp the camera\'s own '
+            'depth image with; with scan_depth:=aligned on the rover <depth_camera>_color_frame (the '
+            'depth aligned to colour is stamped <camera_name>_color_optical_frame). Any other value '
+            'is used as given, e.g. ackermann/base_link for the old labelling.'
+        ),
+    ),
+    DeclareLaunchArgument(
+        'scan_depth',
+        default_value='raw',
+        choices=['raw', 'aligned'],
+        description=(
+            'Rover only (the simulation has one depth image): the depth image /scan is made from. '
+            'raw = the camera\'s own depth (<depth_camera>/depth/image_rect_raw), stamped with the '
+            'depth frame\'s capture time. aligned = the depth aligned to colour that RTAB-Map gets; '
+            'it carries the colour frame\'s time and stalls with the colour stream (2026-12-17), so '
+            'it is only for replaying recordings made before the raw depth was recorded.'
         ),
     ),
     DeclareLaunchArgument(
@@ -1048,13 +1059,17 @@ def generate_launch_description() -> LaunchDescription:
     #   ros2 launch px4_bringup px4_bringup.launch.py mode_type:=speed_steering
 
     # /scan's frame (scan_frame argument): the level body frame of the camera that took the depth
-    # image. Simulation: the Gazebo depth sensor stamps <depth_camera>_depth_optical_frame (URDF
-    # optical_frame_id), parent <depth_camera>_depth_frame. Rover: realsense_camera_node stamps
-    # the depth aligned to colour <camera_name>_color_optical_frame (camera_name = depth_camera,
-    # as the topics above assume), parent <depth_camera>_color_frame in the URDF.
+    # image /scan is made from. The camera's own depth image (Gazebo's, and on the rover
+    # <depth_camera>/depth/image_rect_raw) is stamped <depth_camera>_depth_optical_frame, parent
+    # <depth_camera>_depth_frame in the URDF. Only with scan_depth:=aligned on the rover is it the
+    # depth aligned to colour, stamped <camera_name>_color_optical_frame (camera_name =
+    # depth_camera), parent <depth_camera>_color_frame.
+    scan_from_aligned = PythonExpression([
+        '"', use_gazebo, '" == "false" and "', LaunchConfiguration('scan_depth'), '" == "aligned"'
+    ])
     scan_frame = PythonExpression([
-        '("', depth_camera, '_depth_frame" if "', use_gazebo, '" == "true" else "',
-        depth_camera, '_color_frame") if "', LaunchConfiguration('scan_frame'), '" == "auto" else "',
+        '("', depth_camera, '_color_frame" if ', scan_from_aligned, ' else "',
+        depth_camera, '_depth_frame") if "', LaunchConfiguration('scan_frame'), '" == "auto" else "',
         LaunchConfiguration('scan_frame'), '"'
     ])
 
@@ -1097,6 +1112,18 @@ def generate_launch_description() -> LaunchDescription:
                 '"', depth_camera, '/imu"'
                 ' if "', use_gazebo, '" == "false"'
                 ' else "/', depth_camera, '/imu/raw"'
+            ]),
+            # /scan from the camera's own depth on the rover (scan_depth); empty = the depth RTAB-Map
+            # gets, as in the simulation.
+            'scan_depth_image_topic': PythonExpression([
+                '"', depth_camera, '/depth/image_rect_raw"'
+                ' if "', use_gazebo, '" == "false" and "', LaunchConfiguration('scan_depth'), '" == "raw"'
+                ' else ""'
+            ]),
+            'scan_depth_camera_info_topic': PythonExpression([
+                '"', depth_camera, '/depth/camera_info"'
+                ' if "', use_gazebo, '" == "false" and "', LaunchConfiguration('scan_depth'), '" == "raw"'
+                ' else ""'
             ]),
             'scan_frame':                  scan_frame,
             'rtabmap_vis_estimation_type': LaunchConfiguration('rtabmap_vis_estimation_type'),

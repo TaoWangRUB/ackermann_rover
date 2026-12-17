@@ -279,12 +279,23 @@ done
 declare -A COUNT=()
 while read -r topic n; do COUNT["${topic}"]="${n}"; done < <(
     awk '/^ *name: /{n=$2} /^ *message_count: /{ if (n != "") { print n, $2; n = "" } }' "${BAG}/metadata.yaml")
+# The scan's depth (robot_bringup scan_depth): the camera's own depth when the recording has it,
+# else the depth aligned to colour, which the rover used for /scan until 2026-12-17.
+if (( ${COUNT[/d435i/depth/image_rect_raw]:-0} > 0 && ${COUNT[/d435i/depth/camera_info]:-0} > 0 )); then
+    SCAN_DEPTH=raw
+else
+    SCAN_DEPTH=aligned
+fi
+log "scan from: ${SCAN_DEPTH} depth (robot_bringup scan_depth:=${SCAN_DEPTH}; raw when the recording has /d435i/depth/image_rect_raw)"
 for t in /d435i/aligned_depth_to_color/image_raw /d435i/aligned_depth_to_color/camera_info \
          /t265/odom_base /tf /tf_static; do
+    if [[ "${SCAN_DEPTH}" == raw && "${t}" == /d435i/aligned_depth_to_color/* ]]; then continue; fi
     (( ${COUNT[${t}]:-0} > 0 )) || die "${BAG} has no messages on ${t}: the chain cannot run on it"
 done
 if ${SLAM}; then
-    for t in /d435i/color/image_raw /d435i/color/camera_info; do
+    # RTAB-Map takes the colour image and the depth aligned to it, whatever /scan is made from.
+    for t in /d435i/color/image_raw /d435i/color/camera_info \
+             /d435i/aligned_depth_to_color/image_raw /d435i/aligned_depth_to_color/camera_info; do
         (( ${COUNT[${t}]:-0} > 0 )) || die "--slam: ${BAG} has no messages on ${t}"
     done
 fi
@@ -348,8 +359,8 @@ unit_args() {
     args="${args/use_sim_time:=false/use_sim_time:=true}"
     echo "${args}"
 }
-PERCEPTION_ARGS="$(unit_args rover-slam.service.in)"
-NAV2_ARGS="$(unit_args rover-nav2.service.in)"
+PERCEPTION_ARGS="$(unit_args rover-slam.service.in) scan_depth:=${SCAN_DEPTH}"
+NAV2_ARGS="$(unit_args rover-nav2.service.in) scan_depth:=${SCAN_DEPTH}"
 
 # Nav2's parameter file: the installed one, copied with the --param overrides of its sections.
 # shellcheck disable=SC2016  # expanded in the container
