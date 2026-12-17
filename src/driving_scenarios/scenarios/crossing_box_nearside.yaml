@@ -35,7 +35,7 @@
 # rover stood 1.00 to 1.64 m after the box appeared, and no run hit it.
 # The lane controller's profile alone would be short: braking to 0.30 m/s 0.65 m + stop
 # approach 0.5 m + 2.0 m/s x 0.40 s of latencies 0.80 m + obstacle_stop_margin_m 0.15 m =
-# 2.10 m to the footprint's contact, against about 0.84 m left when the walker enters the
+# 2.10 m to the footprint's contact, against about 0.83 m left when the walker enters the
 # footprint's band (1.17 - 0.05 walker - 0.287 footprint front; 0.56 m with the half width
 # 0.087 m used until 2026-12-17, 1.73 m with the circle).
 # Limits: where each comes from is said beside it (geometry, a parameter or design value of

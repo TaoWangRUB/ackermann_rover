@@ -178,7 +178,7 @@ story:                          # the acts, in order
     timeout_s: 120              # sim s; required for acquire_position and for an own stop_trigger
     expect:                     # this act's verdicts
       goal: succeeded
-      stop_error: {along_m: 0.10, across_m: 0.089, yaw_deg: 20}
+      stop_error: {along_m: 0.10, across_m: 0.068, yaw_deg: 20}
   - act: wait_at_the_line
     action: {wait: 3.0}
     expect: {moved_m: 0.01}

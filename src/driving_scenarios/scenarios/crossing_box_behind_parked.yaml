@@ -33,7 +33,7 @@
 # appearing 1.4 to 2.0 m ahead at 2.0 m/s, 18 runs): the monitor acted first in 15 of 18, the
 # rover stood 1.00 to 1.64 m after the box appeared, and no run hit it. The lane controller's
 # profile alone would need 2.10 m to the footprint's contact (see crossing_box_nearside), more
-# than the 0.84 m left when the walker enters the footprint's band (0.56 m with the half width
+# than the 0.83 m left when the walker enters the footprint's band (0.56 m with the half width
 # 0.087 m used until 2026-12-17, 1.73 m with the circle).
 # Limits: where each comes from is said beside it (geometry, a parameter or design value of
 # the stack, or the lead's own rule).

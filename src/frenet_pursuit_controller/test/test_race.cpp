@@ -583,7 +583,8 @@ double laneExcursion(
 }  // namespace
 
 // In this fixture (rover on the lane centre at hairpin s = 7 m) no candidate reaches the border
-// (all stay within about 0.186 m) and every candidate is beyond reach: a rover too fast for every
+// (with the border 0.197 m and the room 0.147 m used until 2026-12-17 all stayed within about
+// 0.186 m; not measured again with 0.176 / 0.126) and every candidate is beyond reach: a rover too fast for every
 // candidate still gets a plan of least violation that stays within the border. The rule "none that
 // leaves the track while one can stay on it" itself is held by
 // NothingThatLeavesTheTrackIsTakenWhileOneCanStayOnIt.
