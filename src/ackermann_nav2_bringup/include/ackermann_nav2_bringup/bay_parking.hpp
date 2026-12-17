@@ -76,12 +76,13 @@ bool insidePolygon(const std::vector<Point2> & polygon, double x, double y);
 bool handoverPose(
   const Bay & bay, double perpendicular_m, double parallel_m, Pose2 & out, std::string & error);
 
-/// The rover's outline from base_link (the costmaps' footprint without padding).
+/// The rover's outline from base_link (the costmaps' footprint without padding; half width the
+/// tyres' outer faces, measured 2026-12-17, 0.087 until then).
 struct Outline
 {
   double front_m{0.237};
   double rear_m{0.066};
-  double half_width_m{0.087};
+  double half_width_m{0.108};
 };
 
 struct BayPathParams

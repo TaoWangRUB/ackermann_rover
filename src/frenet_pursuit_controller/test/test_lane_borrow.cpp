@@ -49,8 +49,9 @@ constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 // Course geometry (lane width 0.40 m, lines 0.02 m), from the own lane's centre.
 constexpr double kCentreLineFace = 0.19;      // inner face of the centre line
 constexpr double kOncomingEdgeFace = 0.59;    // inner face of the oncoming lane's edge line
-// base_link offset with the body inside its own lane on a straight (0.17 - 0.087).
-constexpr double kOwnLaneBase = 0.083;
+// base_link offset with the body inside its own lane on a straight (0.17 - 0.108; 0.083 with the
+// half width 0.087 m used until 2026-12-17).
+constexpr double kOwnLaneBase = 0.062;
 
 SimConfig measuredPlant(unsigned seed, double period_s)
 {
@@ -1401,11 +1402,12 @@ BesideCase besideTheLane(const std::string & label, double lane_y, double face_y
 // clears it there), where an offset inside the own lane keeps the band free: passed in the lane,
 // no borrow. (With the 0.22 m circle and its 0.02 m band the cells were 0.21 m right of the
 // centre, touched by the circle from the centre and clear of the band 0.05 m left of it; with the
-// footprint (side 0.137 m) the cells are clear from the centre and inside the band, 0.10 m.)
+// footprint (side 0.158 m; 0.137 m with the half width 0.087 m used until 2026-12-17) the cells
+// are clear from the centre and inside the band, 0.10 m.)
 TEST(LaneBorrow, PassesABoxBesideTheLaneWithinTheLane)
 {
-  // The lethal cells 0.21 m right of the lane centre: the footprint (side 0.137 m) clears them
-  // from the centre, the band (0.237 m) does not; 0.05 m left of the centre the band is free.
+  // The lethal cells 0.21 m right of the lane centre: the footprint (side 0.158 m) clears them
+  // from the centre, the band (0.258 m) does not; 0.05 m left of the centre the band is free.
   const BesideCase c = besideTheLane("beside", 0.01, -0.21);
   ASSERT_DOUBLE_EQ(c.first_free, 0.0);
   ASSERT_DOUBLE_EQ(c.first_band_free, 0.05);
@@ -1432,7 +1434,7 @@ TEST(LaneBorrow, PassesABoxBesideTheLaneWithinTheLane)
 // free.
 TEST(LaneBorrow, BorrowsWhenTheLaneLeavesNoRoomBesideABox)
 {
-  // The lethal cells 0.06 m right of the lane centre: the footprint (side 0.137 m) touches them
+  // The lethal cells 0.06 m right of the lane centre: the footprint (side 0.158 m) touches them
   // from every offset inside the own lane (with the 0.22 m circle: cells 0.16 m right).
   const BesideCase c = besideTheLane("beside, borrow", 0.01, -0.06);
   ASSERT_GT(c.first_free, kOwnLaneBase);
@@ -1455,8 +1457,8 @@ TEST(LaneBorrow, BorrowsWhenTheLaneLeavesNoRoomBesideABox)
 // band, closer to the box than the clearance. Documents what happens.
 TEST(LaneBorrow, PassesInItsLaneInsideTheBandWhenTheLaneIsNotBlocked)
 {
-  // The lethal cells 0.11 m right of the lane centre: the footprint (side 0.137 m) touches them
-  // from the centre and is free 0.05 m left of it, by 0.023 m, inside the band (with the 0.22 m
+  // The lethal cells 0.11 m right of the lane centre: the footprint (side 0.158 m) touches them
+  // from the centre and is free 0.05 m left of it, by 0.002 m (0.023 m with the side 0.137 m), inside the band (with the 0.22 m
   // circle: cells 0.15 m right, lane centre at y 0.03).
   const BesideCase c = besideTheLane("inside the band", 0.01, -0.11);
   ASSERT_DOUBLE_EQ(c.first_free, 0.05);
@@ -1878,11 +1880,13 @@ TEST(LaneBorrow, FootprintAlreadyInContactStaysStopped)
   Scenario sc = straight(8.0);
   sc.t_max = 15.0;
   World world;
-  // The cell x 0.00..0.05, y -0.15..-0.10: the footprint's right side (0.087 m + the padding)
-  // lies in it, the body 0.013 m clear of it (with the 0.22 m circle the cell was y -0.20..-0.15).
-  ASSERT_GT(obstacles::footprint().half_width, 0.10);
-  ASSERT_LT(obstacles::footprint().half_width, 0.15);
-  world.boxes.push_back(obstacles::box(0.025, -0.125, 0.0, 0.04, 0.04));
+  // The cell x 0.00..0.05, y -0.20..-0.15: the footprint's right side (0.108 m + the padding)
+  // lies in it, the body 0.042 m clear of it. (With the half width 0.087 m used until 2026-12-17
+  // the cell was y -0.15..-0.10, the body 0.013 m clear; with the 0.22 m circle y -0.20..-0.15.)
+  ASSERT_GT(obstacles::footprint().half_width, 0.15);
+  ASSERT_LT(obstacles::footprint().half_width, 0.20);
+  ASSERT_LT(obstacles::kHalfWidth, 0.15);
+  world.boxes.push_back(obstacles::box(0.025, -0.175, 0.0, 0.04, 0.04));
   for (const double period : kPeriods) {
     const Pass p = drive(sc, withBorrow(measuredPlant(1, period), {}), world);
     printPass("[in contact] " + periodLabel(period, 1), p);
@@ -2199,7 +2203,9 @@ TEST(LaneBorrow, FallbackStopsBeforeTheRoadsEdge)
   PlannerBench b(cfg);
   FrenetState start;
   start.s = 1.0;
-  start.d = -0.06;
+  // -0.039: the front corner about 0.03 m beyond the corridor, as -0.06 was with the half width
+  // 0.087 m used until 2026-12-17 (shifted by the 0.021 m the body grew).
+  start.d = -0.039;
   start.dd = -0.25;
   start.v = 0.30;
   const double at_start = b.corridor.excess(b.ref, start.s, start.d, start.dd, true);

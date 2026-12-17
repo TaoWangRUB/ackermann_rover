@@ -191,7 +191,7 @@ def test_duration_and_tilt():
 
 
 # -- clearance between the rover's outline and a box -------------------------------------------
-# Rover outline from base_link: front 0.237, rear 0.066, half width 0.087.
+# Rover outline from base_link: front 0.237, rear 0.066, half width 0.108 (course_map geometry.py).
 
 def test_clearance_box_straight_ahead():
     s = S(0, 0.0, 0.0, 0.0, entities={'b': (1.0, 0.0, 0.0)})
@@ -202,7 +202,7 @@ def test_clearance_box_straight_ahead():
 
 def test_clearance_box_beside():
     s = S(0, 0.0, 0.0, 0.0, entities={'b': (0.0, 0.5, 0.0)})
-    assert judges.clearance(s, {'b': (0.2, 0.2)})[0] == pytest.approx(0.5 - 0.1 - 0.087)
+    assert judges.clearance(s, {'b': (0.2, 0.2)})[0] == pytest.approx(0.5 - 0.1 - 0.108)
 
 
 def test_clearance_rotated_box_corner():

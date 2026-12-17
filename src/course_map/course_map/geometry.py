@@ -41,12 +41,17 @@ SAMPLE_M = 0.02
 # (base_link = rear axle centre, 0.0385 m above the floor at rest):
 #  front: base collision box .3 long centred at wheel_base/2 = 0.087 -> 0.237
 #  rear:  base visual mesh (BaseReduced.dae, scaled as in the URDF) -> -0.066
-#  sides: wheel outer faces at +-wheel_separation/2 = +-0.087 (wheels sit inside)
+#  sides: the tyres' outer faces, measured on the rover 2026-12-17. Tyres 0.040 m
+#         wide centred on the wheel joints at +-wheel_separation/2 = +-0.087, so
+#         +-0.107 in the URDF; the kit's data sheet (HSP 94186) says 216 mm wide
+#         (0.108 each side), the ruler photo of that day 21.5 cm. 0.108 takes the
+#         larger. Until 2026-12-17 this was 0.087 (the wheel centres, from another
+#         car's wheel model that sat inside the joints).
 ROVER_FRONT_M = 0.237
 ROVER_REAR_M = 0.066
-ROVER_HALF_WIDTH_M = 0.087
+ROVER_HALF_WIDTH_M = 0.108
 ROVER_LENGTH_M = ROVER_FRONT_M + ROVER_REAR_M     # 0.303
-ROVER_WIDTH_M = 2.0 * ROVER_HALF_WIDTH_M          # 0.174
+ROVER_WIDTH_M = 2.0 * ROVER_HALF_WIDTH_M          # 0.216
 # Footprint centre ahead of base_link: a parked rover is centred in its bay.
 ROVER_CENTRE_AHEAD_M = (ROVER_FRONT_M - ROVER_REAR_M) / 2.0
 BAY_MIN_MARGIN_M = 0.03   # each side, rover footprint inside the bay
@@ -60,10 +65,12 @@ MARKER_GAP_M = 0.10       # marker centre beyond road surface, bays, objects, wa
 PLATE_GAP_M = 0.02        # every point of a marker's plate beyond road surface, bays, objects, walls
 
 # Colour camera (gz rgbd sensor on d435i_link): base_link -> D435i mount
-# (0.187, 0, 0.095) + mount -> d435i_link (0.0106, 0.0175, 0.0125).
+# (0.187, 0, 0.111) + mount -> d435i_link (0.0106, 0.0175, 0.0125). The mount
+# height is measured 2026-12-17 (floor-plane fit on the recorded depth, 0.1616 m;
+# 0.095 and 0.146 before).
 CAMERA_X_M = 0.198
 CAMERA_Y_M = 0.0175
-CAMERA_Z_M = 0.146        # above the floor (0.0385 + 0.095 + 0.0125)
+CAMERA_Z_M = 0.162        # above the floor (0.0385 + 0.111 + 0.0125)
 CAMERA_HFOV = 1.39626
 CAMERA_W_PX = 640
 CAMERA_H_PX = 480

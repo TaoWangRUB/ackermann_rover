@@ -31,14 +31,16 @@ controller_server:
       # chicane r 1.5 2.12 m/s, T1 r 3 3.0 m/s, sweeper r 25 8.66 m/s.
       max_speed_mps: 10.0
       # Race sampling round the offline race line (start_sim_session.sh --race-speed on a course with
-      # one switches it on and names the files). Two numbers: race_lane_limit_m (0.197 m, the lane
-      # border: 0.325 - 0.015 - 0.087 - 0.026) is the hard limit, a plan whose path is beyond it
-      # anywhere is refused; race_half_room_m (0.147 m) is the band the plans end in, the border less
+      # one switches it on and names the files). Two numbers: race_lane_limit_m (0.176 m, the lane
+      # border: lane centre to line centre 0.325, line half width 0.015, rover half width 0.108,
+      # front swing 0.026 in race_original's 1.0 m hairpin; 0.197 m with the half width 0.087 m
+      # before 2026-12-17) is the hard limit, a plan whose path is beyond it
+      # anywhere is refused; race_half_room_m (0.126 m) is the band the plans end in, the border less
       # 0.05 m for the tracking error (measured up to 0.059 m). Every plan ends in the band; a rover
       # that drifted past the band still gets a normal plan (not one of least violation) as long as a
       # candidate that stays within the border is valid; a rover close to the edge and heading out may get a plan that passes it.
       race_sampling: false
-      race_half_room_m: 0.147
+      race_half_room_m: 0.126
       # No time term in the race cost: the cost pulls to the race line (TUM arXiv 2403.18643 II-F);
       # model table in log/scenario_checks/race_ladder/cost_line/compare.txt.
       race_w_time: 0.0
@@ -50,7 +52,7 @@ controller_server:
       # 4.5 m/s^2 sideways a ramp of 6 was driven without a spin and reached 4.7 to 5.5 m/s^2;
       # log/scenario_checks/grip/table_ramps.txt); a step to zero did. 0: no limit.
       race_cmd_decel_mps2: 6.0
-      race_lane_limit_m: 0.197
+      race_lane_limit_m: 0.176
       # true: the race speed profiles share 3.0 m/s^2 between sideways and along (friction circle,
       # TUM arXiv 2403.18643 eq. 9a-c). Off: not shown to help. The 7 m/s laps of 2026-12-14, one
       # run each: on = aborted in the esses, off = lap finished (0.202 m from the lane centre).
@@ -81,7 +83,7 @@ controller_server:
       # the predicted speed, not the commanded one. At the chicane (station 139 to 142 m) pure
       # pursuit looks 1.0 m ahead where the race line's curvature peaks are 0.3 to 0.6 m long; its
       # yaw-rate command reached 0.9 to 1.05 rad/s where the line needs about 1.5, and three
-      # 6 m/s laps came out at 0.168, 0.2015 and 0.189 m from the lane centre (limit 0.197 m).
+      # 6 m/s laps came out at 0.168, 0.2015 and 0.189 m from the lane centre (limit then 0.197 m).
       # Offline lap model on the race line, 5 / 6 / 8 / 10 m/s, largest lane offset in m
       # (test_sim_speed DISABLED_RaceSteeringLaw, 2026-12-15): pure pursuit 0.196 / 0.206 / 0.197 /
       # 0.191, this setting 0.167 / 0.162 / 0.159 / 0.165 with the drive as measured, and 0.133 to
@@ -89,7 +91,7 @@ controller_server:
       # Simulator, one lap each (race_lap_original, PX4 Rover Speed Rate, 2026-12-15, real-time
       # factor 0.28 to 0.35, so indicative). With the depth camera at its old height (0.221 m):
       # 6 m/s pure pursuit 0.222 m (FAIL), this setting 0.162 at 6 m/s, 0.149 at 7 m/s and 0.163
-      # at 8 m/s (PASS). With the camera moved down (0.146 m, the model since 2026-12-15): 0.152
+      # at 8 m/s (PASS). With the camera moved down (0.146 m, the model from 2026-12-15 to 2026-12-17): 0.152
       # at 6 m/s and 0.158 at 9 m/s (PASS). 10 m/s: openspec add-race-track, task 7.6.
       # The feedback lengths are the look-ahead above by follow_lane.yaml's rule (pure pursuit with
       # look-ahead L is about l = L / 1.41, damping 0.71): 0.40 s / 1.41 and 3.0 m / 1.41.

@@ -140,8 +140,10 @@ controller_server:
       line_margin_m: 0.02           # the body outline stays this far inside the lines' inner faces
       outline_front_m: 0.237        # body outline from base_link (rear axle centre): front, rear
       outline_rear_m: 0.066         # and half width (the rover's chassis); used for the corridor
-      outline_half_width_m: 0.087   # only; collisions use the costmap footprint (the same
-                                    # outline grown by footprint_padding, nav2_params.yaml)
+      outline_half_width_m: 0.108   # only; collisions use the costmap footprint (the same
+                                    # outline grown by footprint_padding, nav2_params.yaml);
+                                    # tyres' outer faces, measured 2026-12-17 (course_map
+                                    # geometry.py; 0.087 until then)
       no_borrow_before_path_end_m: 1.0  # never in the oncoming lane on a path's last metres
       borrow_zone_margin_m: 0.30    # the no-borrow zones grow by this along the path, both ends
       borrow_confirm_s: 1.0         # a borrow starts only after every plan for this long (node
@@ -281,8 +283,8 @@ controller_server:
       race_sampling: false          # sideways candidates round an offline race line, each with its
                                     # own speed profile (start_sim_session.sh --race-speed sets it)
       race_line_file: ""            # the race line CSV (tools/raceline_map.py); needed when on
-      race_half_room_m: 0.147       # largest |offset of base_link from the lane centre| (m)
-      race_lane_limit_m: 0.197      # the track's limit for it: 0.325 - 0.015 - 0.087 - 0.026; a
+      race_half_room_m: 0.126       # largest |offset of base_link from the lane centre| (m)
+      race_lane_limit_m: 0.176      # the track's limit for it: 0.325 - 0.015 - 0.108 - 0.026; a
                                     # least-violation plan never leaves it while the rover is in it
       race_samples_file: ""         # with a file: the candidates of every 5th plan are appended
       race_w_time: 1.0              # cost weights: time over the cost distance (share of the time

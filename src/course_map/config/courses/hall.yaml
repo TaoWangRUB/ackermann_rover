@@ -104,9 +104,9 @@ junctions:
 
 parking:
   # Outside the top straight (its right side), west of the junction zone
-  # (x < 0.1). Rover outer size 0.303 x 0.174 m (URDF, see geometry.py).
-  # Parallel bays: 0.65 x 0.32 m (0.17 m each end, 0.073 m each side), from
-  # x = 0.05 to -1.25. Perpendicular bays: 0.38 x 0.55 m (0.103 m each side,
+  # (x < 0.1). Rover outer size 0.303 x 0.216 m (see geometry.py).
+  # Parallel bays: 0.65 x 0.32 m (0.17 m each end, 0.052 m each side), from
+  # x = 0.05 to -1.25. Perpendicular bays: 0.38 x 0.55 m (0.082 m each side,
   # 0.123 m each end), from x = -1.25 to -2.39.
   - {id: P, road: loop, side: right, s: 13.7332, kind: parallel, count: 2, width: 0.65, depth: 0.32}
   - {id: A, road: loop, side: right, s: 15.0332, kind: perpendicular, count: 3, width: 0.38, depth: 0.55}

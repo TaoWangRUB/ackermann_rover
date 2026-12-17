@@ -45,7 +45,7 @@ story:
       goal: succeeded
       stop_error:
         along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
-        across_m: 0.089    # geometry: body between the lane's lines in the 2.0 m curves
+        across_m: 0.068    # geometry: body between the lane's lines in the 2.0 m curves
         yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
       # Lead's own rule, the floor of pass_box_on_arc (designed obstacle stop 0.20 m; beside the
       # box the plan keeps pass_clearance_m 0.10 m beyond the footprint, the body 0.15 m from the
@@ -62,11 +62,12 @@ story:
           # -0.05 + 0.22 + 0.02 = 0.19 m left of the lane centre; the first free offset on the
           # 0.05 m grid 0.20; one cell wider when the box's cells fall so, 0.25; plus one
           # lateral_sample_step_m 0.05: base_link 0.30 m (the simulator's run of 2026-12-10 took
-          # end offset +0.30, corner 0.340). The furthest left corner then: on a straight
-          # 0.30 + 0.087 = 0.387 m; on this half circle (oncoming lane inside) the rear left
-          # corner, 2.2 - hypot(2.2 - 0.30 - 0.087, 0.066) = 0.386 m. Rounded up: 0.39. Wider
-          # means the pass moved out further than the box needs.
-          left_max_m: 0.39
+          # end offset +0.30, corner 0.340 with the half width 0.087 m of then). The furthest
+          # left corner then: on a straight 0.30 + 0.108 = 0.408 m; on this half circle
+          # (oncoming lane inside) the rear left corner, 2.2 - hypot(2.2 - 0.30 - 0.108, 0.066)
+          # = 0.407 m. Rounded up: 0.41 (0.39 with the half width 0.087 m before 2026-12-17).
+          # Wider means the pass moved out further than the box needs.
+          left_max_m: 0.41
           right_max_m: 0.19   # geometry: the inner face of the lane's right edge line (0.20 - 0.01)
         - lane: {road: loop, lane: forward}
           # The path's last metre (no_borrow_before_path_end_m 1.0 m): from road s 10.57, 1.0 m

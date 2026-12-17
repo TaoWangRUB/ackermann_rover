@@ -12,7 +12,7 @@
 # the half circle: the car arrived behind the rover in the simulator on 2026-12-10.)
 # Scale (the lead's choice): the hall course is about 1:9 of a road (lane 0.40 m against
 # 3.5 m) with times kept equal, so speeds are divided by 9: 1.5 m/s stands for about 49 km/h.
-# Heights are not scaled (the box reaches above the depth scan's plane, 0.146 m).
+# Heights are not scaled (the box reaches above the depth scan's plane, 0.162 m).
 # Designed numbers (scen_v2.py of step 8, the rover by the simulator profile from rest): the car
 # brakes when the rover has just reached 2.0 m/s after the half circle (road s 11.58, 5.41 m of
 # path, 3.79 s after the start) with base_link 2.2 m behind the car's rear. So the car starts
@@ -95,7 +95,7 @@ story:
       goal: succeeded
       stop_error:
         along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
-        across_m: 0.089    # geometry: body between the lane's lines in the 2.0 m curves
+        across_m: 0.068    # geometry: body between the lane's lines in the 2.0 m curves
         yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
       # The rover stays in its lane behind the car: the outline's corners between the lines.
       corner_offset:

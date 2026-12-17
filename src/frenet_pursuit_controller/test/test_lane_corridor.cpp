@@ -95,7 +95,7 @@ TEST(LaneCorridor, InactiveWithoutBorrowingOrLaneGeometry)
   p.lane_width_m = 0.0;
   c.build(ref, p, true);
   EXPECT_FALSE(c.active());
-  // A lane too narrow for the body (inner faces 0.08 m from the centre, body 0.087 m).
+  // A lane too narrow for the body (inner faces 0.08 m from the centre, body 0.108 m).
   p = hallBorrow();
   p.lane_width_m = 0.22;
   c.build(ref, p, true);
@@ -104,7 +104,8 @@ TEST(LaneCorridor, InactiveWithoutBorrowingOrLaneGeometry)
   EXPECT_TRUE(c.active());
 }
 
-// On a straight: own lane d in [-0.083, +0.083], with borrowing up to +0.483; end offsets
+// On a straight: own lane d in [-0.062, +0.062] (0.17 - 0.108), with borrowing up to +0.462
+// (0.57 - 0.108; 0.083 and 0.483 with the half width 0.087 m used until 2026-12-17); end offsets
 // -0.05 to +0.45 (11), within the last 1.0 m and on a path without borrowing -0.05 to +0.05 (3).
 TEST(LaneCorridor, BoundsAndEndOffsetsOnAStraight)
 {
@@ -116,11 +117,11 @@ TEST(LaneCorridor, BoundsAndEndOffsetsOnAStraight)
   EXPECT_NEAR(c.outlineMax(2.0, false), 0.17, 1e-12);
   EXPECT_NEAR(c.outlineMin(2.0), -0.17, 1e-12);
   const auto own = c.baseBounds(ref, 2.0, false);
-  EXPECT_NEAR(own.first, -0.083, 1e-6);
-  EXPECT_NEAR(own.second, 0.083, 1e-6);
+  EXPECT_NEAR(own.first, -0.062, 1e-6);
+  EXPECT_NEAR(own.second, 0.062, 1e-6);
   const auto all = c.baseBounds(ref, 2.0);
-  EXPECT_NEAR(all.first, -0.083, 1e-6);
-  EXPECT_NEAR(all.second, 0.483, 1e-6);
+  EXPECT_NEAR(all.first, -0.062, 1e-6);
+  EXPECT_NEAR(all.second, 0.462, 1e-6);
   auto offsets = c.endOffsets(ref, 2.0);
   ASSERT_EQ(offsets.size(), 11u);
   EXPECT_EQ(offsets.front().first, -1);
@@ -145,7 +146,7 @@ TEST(LaneCorridor, BoundsAndEndOffsetsOnAStraight)
   ASSERT_EQ(offsets.size(), 11u);
   EXPECT_EQ(offsets.front().first, -9);
   EXPECT_EQ(offsets.back().first, 1);
-  EXPECT_NEAR(c.baseBounds(ref, 2.0).first, -0.483, 1e-6);
+  EXPECT_NEAR(c.baseBounds(ref, 2.0).first, -0.462, 1e-6);
 }
 
 // The corner model against the exact projection of the corners onto the reference line.
@@ -237,7 +238,7 @@ TEST(LaneCorridor, NoBorrowZonesBecomeStationIntervals)
   EXPECT_EQ(c.endOffsets(ref, s_west).size(), 11u);
   const auto b = c.baseBounds(ref, s_east);
   std::printf("[zones] base_link bounds on the east half circle: %.4f .. %.4f m (straight: "
-    "-0.083 .. 0.483)\n", b.first, b.second);
+    "-0.062 .. 0.462)\n", b.first, b.second);
 }
 
 // Estimate checked here: with the version-1 cost, sampled end offsets let the rover hold 5 cm.
@@ -283,7 +284,9 @@ TEST(LaneCorridor, VersionOneCostWithSampledOffsetsHoldsAnOffset)
   LaneCorridor c;
   c.build(ref, hallBorrow(), true);
   const FrenetPlanner planner(stackPlanner());
-  for (const double d0 : {0.04, 0.05, 0.08, -0.07}) {
+  // -0.049: inside the own lane's bound (-0.062), as -0.07 was inside -0.083 with the half width
+  // 0.087 m used until 2026-12-17 (shifted by the 0.021 m the body grew).
+  for (const double d0 : {0.04, 0.05, 0.08, -0.049}) {
     PlanStats stats;
     const Trajectory k = planner.plan(ref, at(1.0, d0), 0.30, ref.length(), CollisionFn{}, &stats, &c);
     EXPECT_NEAR(k.d_end, 0.0, 1e-12) << d0;
@@ -327,9 +330,9 @@ TEST(LaneCorridor, ChoosesTheSmallestFreeOffsetAwayFromTheOncomingLane)
   PlanStats stats;
   t = planner.plan(ref, at(1.0, 0.0), 0.30, ref.length(), circle, &stats, &c);
   EXPECT_FALSE(t.obstacle_stop);
-  // Box cells up to y 0.10; the footprint's side (0.087 m + the padding) needs base_link at
-  // y > 0.10 + 0.127 = 0.227 beside them: the grid offset 0.25 (with the 0.22 m circle: 0.32,
-  // so 0.35).
+  // Box cells up to y 0.10; the footprint's side (0.108 m + the padding) needs base_link at
+  // y > 0.10 + 0.158 = 0.258 beside them: the grid offset 0.30 (0.25 with the half width 0.087 m
+  // used until 2026-12-17; with the 0.22 m circle: 0.32, so 0.35).
   const double first_grid = 0.05 * std::ceil((0.10 + obstacles::footprint().half_width) / 0.05);
   EXPECT_NEAR(t.d_end, first_grid, 1e-12);
   std::printf("[choice] box 1.4 m ahead: d_end %.2f m, T %.1f s, S %.2f m; %d candidates, %d "

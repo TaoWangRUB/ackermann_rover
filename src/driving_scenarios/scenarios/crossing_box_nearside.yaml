@@ -7,8 +7,8 @@
 # Scale (the lead's choice): the hall course is about 1:9 of a road (lane 0.40 m against
 # 3.5 m) with times kept equal, so speeds are divided by 9: the rover's 2.0 m/s stands for
 # about 65 km/h, the walker's 0.15 m/s for 5 km/h. Heights are not scaled: a person scaled 1:9
-# (0.20 m) was below the depth scan's plane when the walker was sized (0.221 m; 0.146 m since
-# the camera moved down on 2026-12-15); the walker is 0.30 m.
+# (0.20 m) was below the depth scan's plane when the walker was sized (0.221 m; 0.162 m since
+# 2026-12-17, 0.146 m from 2026-12-15); the walker is 0.30 m.
 # The rover starts on the east half circle (place check_one_b, road s 6.64): from there the only
 # route to its goal is the outer lane (route graph, as ComputeRoute: loop/F2 -> loop/F3 ->
 # loop/F4, 13.6 m); from the start place the route would take the cross road and pass the
@@ -21,11 +21,12 @@
 # 1.0 s later. The trigger is 4.40 m of the rover's path (road s 10.64 on the half circle,
 # 1.48 m/s, 3.14 s after the start): 1.0 s later the rover is 2.0 m before the crossing point
 # (road s 12.28, 6.11 m of path) at 2.0 m/s. The band the costmap footprint sweeps since
-# 2026-12-11 (the outline grown by 0.05 m: 0.137 m either side, y 2.337) is narrower: the
-# walker's near face starts 0.233 m from it and enters it 1.55 s after its start, with base_link
-# about 0.9 m before the crossing point; without a reaction base_link would reach the crossing
-# point 0.45 s later; the walker clears that band (its rear face past y 2.063) 4.05 s after its
-# start. The walker is in the scan's view (2.5 m range) from base_link 2.71 m before the crossing
+# 2026-12-11 (the outline grown by 0.05 m: 0.158 m either side, y 2.358) is narrower: the
+# walker's near face starts 0.212 m from it and enters it 1.41 s after its start, with base_link
+# about 1.17 m before the crossing point; without a reaction base_link would reach the crossing
+# point 0.59 s later; the walker clears that band (its rear face past y 2.042) 4.19 s after its
+# start. (With the half width 0.087 m used until 2026-12-17: 0.137 m, y 2.337, 0.233 m,
+# 1.55 s, 0.9 m, 0.45 s, y 2.063 and 4.05 s; the walker and the trigger were designed then.) The walker is in the scan's view (2.5 m range) from base_link 2.71 m before the crossing
 # point, 0.64 s after it started.
 # Why the 2.0 m design is expected to stop: the layer expected to brake first is the collision
 # monitor. Its approach polygon projects the commanded motion for time_before_collision 1.2 s,
@@ -34,8 +35,9 @@
 # rover stood 1.00 to 1.64 m after the box appeared, and no run hit it.
 # The lane controller's profile alone would be short: braking to 0.30 m/s 0.65 m + stop
 # approach 0.5 m + 2.0 m/s x 0.40 s of latencies 0.80 m + obstacle_stop_margin_m 0.15 m =
-# 2.10 m to the footprint's contact, against about 0.56 m left when the walker enters the
-# footprint's band (0.9 - 0.05 walker - 0.287 footprint front; 1.73 m with the circle).
+# 2.10 m to the footprint's contact, against about 0.84 m left when the walker enters the
+# footprint's band (1.17 - 0.05 walker - 0.287 footprint front; 0.56 m with the half width
+# 0.087 m used until 2026-12-17, 1.73 m with the circle).
 # Limits: where each comes from is said beside it (geometry, a parameter or design value of
 # the stack, or the lead's own rule).
 format: 1
@@ -90,7 +92,7 @@ story:
       goal: succeeded
       stop_error:
         along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
-        across_m: 0.089    # geometry: body between the lane's lines in the 2.0 m curves
+        across_m: 0.068    # geometry: body between the lane's lines in the 2.0 m curves
         yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
       backward_m: 0.02     # lead's own rule: a forward drive does not reverse
       # The rover stops in its lane: the outline's corners between the lines.

@@ -53,8 +53,9 @@ story:
       stop_error:
         along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
         # Geometry: body between the lane's lines on the backward lane's r 1.8 half circle: the
-        # outer front corner at most at the line's face, sqrt(1.99^2 - 0.237^2) - 1.8 - 0.087 = 0.088.
-        across_m: 0.088
+        # outer front corner at most at the line's face, sqrt(1.99^2 - 0.237^2) - 1.8 - 0.108 = 0.067
+        # (rounded down; 0.088 with the half width 0.087 m before 2026-12-17).
+        across_m: 0.067
         yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
       # Lead's own rule, the floor of pass_box_on_arc (designed obstacle stop 0.20 m; beside the
       # box the plan keeps pass_clearance_m 0.10 m beyond the footprint, the body 0.15 m from the

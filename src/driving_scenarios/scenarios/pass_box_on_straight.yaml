@@ -50,7 +50,7 @@ story:
       goal: succeeded
       stop_error:
         along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
-        across_m: 0.089    # geometry: body between the lane's lines in the 2.0 m curves
+        across_m: 0.068    # geometry: body between the lane's lines in the 2.0 m curves
         yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
       # Lead's own rule, the floor of pass_box_on_arc: the designed obstacle stop leaves 0.20 m
       # (obstacle_stop_margin_m 0.15 m before the contact of the costmap footprint, the body's

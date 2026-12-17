@@ -269,7 +269,7 @@ TEST(BayParking, ParkedCheck)
 {
   using ackermann_nav2_bringup::ParkLimits;
   const Bay & b = bay("A2");   // parked heading +y: along = +y, across = -x
-  const ParkLimits limits{0.123, 0.103, 28.0 * kDeg};   // park_nose_in.yaml
+  const ParkLimits limits{0.123, 0.082, 22.0 * kDeg};   // park_nose_in.yaml
   std::string text;
   auto e = ackermann_nav2_bringup::parkError({-1.82 - 0.05, 2.5895 + 0.10, 90.0 * kDeg + 0.1}, b);
   // The lane map writes the parked heading to 6 decimals (1.570796).
@@ -279,6 +279,6 @@ TEST(BayParking, ParkedCheck)
   EXPECT_TRUE(ackermann_nav2_bringup::parkedWithin(e, limits, text)) << text;
   e = ackermann_nav2_bringup::parkError({-1.83, 2.20, M_PI}, b);   // on the lane beside the bay
   EXPECT_FALSE(ackermann_nav2_bringup::parkedWithin(e, limits, text));
-  EXPECT_EQ(text, "along -0.390 m (limit 0.123), across 0.010 m (limit 0.103), heading 90.0 deg "
-    "(limit 28.0)");
+  EXPECT_EQ(text, "along -0.390 m (limit 0.123), across 0.010 m (limit 0.082), heading 90.0 deg "
+    "(limit 22.0)");
 }

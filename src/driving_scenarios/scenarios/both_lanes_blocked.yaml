@@ -18,8 +18,8 @@ session:
   lane_borrow: true      # FollowLane.lane_borrow (start_sim_session.sh --lane-borrow)
 entities:
   # Course (4.70, 0.00) and (4.30, 0.00): 0.40 m between the lane centres, so 0.20 m between
-  # the boxes, less than the costmap footprint's 0.274 m width; outside them the lanes' edge
-  # lines leave 0.09 m (geometry).
+  # the boxes, less than the costmap footprint's 0.316 m width (2 x (0.108 + 0.05)); outside
+  # them the lanes' edge lines leave 0.09 m (geometry).
   - id: box_own
     box: {length_m: 0.20, width_m: 0.20, height_m: 0.30}
     position: {lane: {road: loop, lane: forward, s: 8.1416, offset: 0.0}}
@@ -73,7 +73,7 @@ story:
       goal: succeeded
       stop_error:
         along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
-        across_m: 0.089    # geometry: body between the lane's lines in the 2.0 m curves
+        across_m: 0.068    # geometry: body between the lane's lines in the 2.0 m curves
         yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
       backward_m: 0.02     # lead's own rule: a forward drive does not reverse
       # Never out of the own lane: no corner beyond the centre line's inner face (0.20 - 0.01,

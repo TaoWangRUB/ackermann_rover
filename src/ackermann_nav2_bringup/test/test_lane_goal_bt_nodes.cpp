@@ -839,7 +839,7 @@ TEST_F(ParkingTree, StoppedBesideTheBayFailsWithTheNumbers)
   const std::string msg =
     ackermann_nav2_bringup::errorMsgFromBlackboard(*bb_, kErrorCodeNames, resultCode());
   EXPECT_EQ(msg.rfind("not parked in bay P1: along ", 0), 0u) << msg;
-  EXPECT_NE(msg.find("across 0.360 m (limit 0.073)"), std::string::npos) << msg;
+  EXPECT_NE(msg.find("across 0.360 m (limit 0.052)"), std::string::npos) << msg;
 }
 
 TEST_F(ParkingTree, NewGoalWhileParkingEndsTheGoal)

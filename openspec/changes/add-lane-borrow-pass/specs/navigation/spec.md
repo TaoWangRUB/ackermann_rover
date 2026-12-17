@@ -81,7 +81,7 @@ With `lane_borrow` true, every candidate pose SHALL also be checked with the cos
 - **THEN** the pass SHALL be completed without being given up, and neither the costmap's footprint nor the body SHALL touch the grown picture
 
 ### Requirement: One collision shape for the whole stack
-Both costmaps SHALL use the body's outline from base_link (front 0.237 m, rear 0.066 m, half width 0.087 m, the outline `FollowLane`'s corridor uses) as `footprint`, grown by `footprint_padding` (0.05 m) on every side, in every Nav2 parameter file of the stack (`nav2_params.yaml`, `nav2_params_rpp.yaml`), and SHALL set no `robot_radius`. `FollowLane`'s contact and band checks, the collision monitor's footprint approach and the behaviours SHALL take that footprint from the local costmap (directly or through `published_footprint`). `FollowLane` SHALL warn once at configure when the costmap's unpadded footprint is not the outline its corridor uses, or is a circle.
+Both costmaps SHALL use the body's outline from base_link (front 0.237 m, rear 0.066 m, half width 0.108 m since 2026-12-17, 0.087 m before; the outline `FollowLane`'s corridor uses) as `footprint`, grown by `footprint_padding` (0.05 m) on every side, in every Nav2 parameter file of the stack (`nav2_params.yaml`, `nav2_params_rpp.yaml`), and SHALL set no `robot_radius`. `FollowLane`'s contact and band checks, the collision monitor's footprint approach and the behaviours SHALL take that footprint from the local costmap (directly or through `published_footprint`). `FollowLane` SHALL warn once at configure when the costmap's unpadded footprint is not the outline its corridor uses, or is a circle.
 
 #### Scenario: The parameter files
 - **WHEN** the local and the global costmap of both parameter files are read

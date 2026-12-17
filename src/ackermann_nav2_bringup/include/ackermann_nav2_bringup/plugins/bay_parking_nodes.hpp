@@ -110,7 +110,7 @@ public:
         "min_clearance_m", 0.01, "Closest the outline may come to the edge of lane + bay"));
     ports.insert(BT::InputPort<double>("front_m", 0.237, "Outline: base_link to the front"));
     ports.insert(BT::InputPort<double>("rear_m", 0.066, "Outline: base_link to the rear"));
-    ports.insert(BT::InputPort<double>("half_width_m", 0.087, "Outline: half its width"));
+    ports.insert(BT::InputPort<double>("half_width_m", 0.108, "Outline: half its width"));
     ports.insert(BT::InputPort<std::string>(
         "topic_name", std::string(""), "Also publish the whole path here (empty: no)"));
     ports.insert(BT::OutputPort<nav_msgs::msg::Path>("path", "First part (one direction)"));

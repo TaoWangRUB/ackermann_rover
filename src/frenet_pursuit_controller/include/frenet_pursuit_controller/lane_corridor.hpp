@@ -51,7 +51,7 @@ struct LaneBorrowParams
   /// Body outline from base_link: front, rear, half width.
   double outline_front_m{0.237};
   double outline_rear_m{0.066};
-  double outline_half_width_m{0.087};
+  double outline_half_width_m{0.108};
   /// No borrowing on the last this many metres of the path.
   double no_borrow_before_path_end_m{1.0};
   /// The no-borrow zones are widened by this along the reference line at both ends.

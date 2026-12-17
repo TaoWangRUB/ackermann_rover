@@ -19,8 +19,11 @@ the front corner's swing on the tightest corner of the track:
 with front_swing = sqrt((Rmin + rover_half_width)^2 + rover_front^2)
                    - (Rmin + rover_half_width)
 
-For race_original (Rmin 1.0 m) that is 0.197 m, for Monza (Rmin 0.65 m)
-0.186 m; both match the limits in openspec/add-race-track.
+With the rover half width 0.108 m (course_map geometry.py, measured 2026-12-17)
+that is 0.177 m for race_original (Rmin 1.0 m) and 0.166 m for Monza (Rmin
+0.65 m); the scenario limits and race_lane_limit_m round the swing up to the
+millimetre first, 0.176 and 0.165 m. With the half width 0.087 m used before
+they were 0.197 and 0.186 m, the limits of openspec add-race-track.
 
 Inputs:
   * a course yaml (format 2, the track road is its first road), or

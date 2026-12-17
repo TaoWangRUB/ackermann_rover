@@ -79,8 +79,9 @@
               </Sequence>
             </Precondition>
             <Wait wait_duration="1.0"/>
-            <!-- park_nose_in.yaml and park_parallel.yaml stop_error limits, unchanged. -->
-            <ParkedInBay lane_map="" bay_id="{bay_id}" perpendicular_along_m="0.123" perpendicular_across_m="0.103" perpendicular_yaw_deg="28" parallel_along_m="0.17" parallel_across_m="0.073" parallel_yaw_deg="19" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
+            <!-- park_nose_in.yaml and park_parallel.yaml stop_error limits (for the half width
+                 0.108 m since 2026-12-17; 0.103 / 28 and 0.073 / 19 before). -->
+            <ParkedInBay lane_map="" bay_id="{bay_id}" perpendicular_along_m="0.123" perpendicular_across_m="0.082" perpendicular_yaw_deg="22" parallel_along_m="0.17" parallel_across_m="0.052" parallel_yaw_deg="13" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
           </Sequence>
           </ReactiveSequence>
         </Precondition>

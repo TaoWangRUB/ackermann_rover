@@ -44,13 +44,14 @@ story:
     timeout_s: 300
     expect:
       goal: succeeded
-      # Geometry of the perpendicular bays (course file): 0.123 m each end, 0.103 m each side of
-      # the rover's outline; the outline leaves the bay at a heading error of 28.7 deg (turned
-      # about base_link, no offset; scen_geometry.py of step 8).
+      # Geometry of the perpendicular bays (course file): 0.123 m each end, 0.082 m each side of
+      # the rover's outline ((0.38 - 0.216) / 2); the outline leaves the bay at a heading error of
+      # 22.4 deg (turned about base_link, no offset; scen_geometry.py of step 8, recomputed
+      # 2026-12-17 for the half width 0.108 m; 0.103 m and 28.7 deg with 0.087 m before).
       stop_error:
         along_m: 0.123     # geometry: room at each end of the bay (above)
-        across_m: 0.103    # geometry: room at each side of the bay (above)
-        yaw_deg: 28        # geometry: the outline inside the bay (above), rounded down
+        across_m: 0.082    # geometry: room at each side of the bay (above)
+        yaw_deg: 22        # geometry: the outline inside the bay (above), rounded down
       # Lead's own rule: nose in needs no reversing (today's back-up recovery breaks this).
       backward_m: 0.02
 expect:

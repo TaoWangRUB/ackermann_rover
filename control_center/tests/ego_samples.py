@@ -4,10 +4,11 @@
 Each sample is an EgoState as rover_monitor's ego_probe publishes it on
 rover/health/ego, an EgoCostmap as on rover/health/ego_costmap, or an
 EgoSemanticMap as on rover/health/ego_semantic_map. The rover
-outline is the one ego_probe reads from the rover's URDF
-(description_robot/models/ackermann_rover/ackermann_rover.urdf): wheelbase
-0.174 m, collision cylinders 0.077 m across and 0.03 m wide at y = +-0.072 m,
-steering limit 0.6 rad, body box 0.3 x 0.09 m. The costmaps are Nav2's local
+outline is the one ego_probe read from the rover's URDF
+(description_robot/models/ackermann_rover/ackermann_rover.urdf) before
+2026-12-17: wheelbase 0.174 m, collision cylinders 0.077 m across and 0.03 m
+wide at y = +-0.072 m, steering limit 0.6 rad, body box 0.3 x 0.09 m (the URDF
+has 0.040 m wide cylinders at y = +-0.087 m since). The costmaps are Nav2's local
 costmap as configured (ackermann_nav2_bringup/config/nav2_params.yaml): a
 rolling 8 x 8 m window at 5 cm in "odom". The semantic map is a few outlines
 of the hall course (course_map's lane map, frame "course"), one of each kind.

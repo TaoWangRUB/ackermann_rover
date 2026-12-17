@@ -93,7 +93,7 @@ struct Out
   double t_line{-1.0};
   double line_dist{0.0};
   double line_gap{0.0};
-  double t_band{-1.0};          ///< the walker's near face enters the band (0.137 m)
+  double t_band{-1.0};          ///< the walker's near face enters the band (0.158 m)
   double band_dist{0.0};
   double t_cmd_brake{-1.0};     ///< the speed command first falls below 1.95 m/s after t0
   double cmd_brake_dist{0.0};

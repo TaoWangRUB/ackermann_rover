@@ -131,7 +131,7 @@ local_costmap:
   local_costmap:
     ros__parameters:
       # Low objects (known-gaps gap 2, 2026-12-13; simulator only: the rover's depth noise on the
-      # floor is untested with it). /scan is one plane 0.146 m above the floor, so nothing lower
+      # floor is untested with it). /scan is one plane 0.162 m above the floor, so nothing lower
       # reached the costmaps and the rover drove into a 0.08 m box at 2 m/s (low_object_in_lane).
       # This layer marks what the depth camera's point cloud (/camera/cloud, rtabmap_util
       # point_cloud_xyz) has between 0.04 and 0.30 m above the floor. Heights are z in the

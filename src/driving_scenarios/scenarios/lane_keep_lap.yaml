@@ -24,7 +24,7 @@ story:
       goal: succeeded
       stop_error:
         along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
-        across_m: 0.089    # geometry: body between the lane's lines in the 2.0 m curves
+        across_m: 0.068    # geometry: body between the lane's lines in the 2.0 m curves
         yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
   - act: back_to_the_start
     action: {acquire_position: {place: start}}
@@ -33,14 +33,16 @@ story:
       goal: succeeded
       stop_error:
         along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
-        across_m: 0.089    # geometry: body between the lane's lines in the 2.0 m curves
+        across_m: 0.068    # geometry: body between the lane's lines in the 2.0 m curves
         yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
 expect:
   lane_deviation:
     # Geometry: lane centre to line centre 0.20 m, line half width 0.01 m, rover half
-    # width 0.087 m, the front swings out 0.014 m in a 2.0 m curve: 0.089 m.
-    max_m: 0.089
-    p95_m: 0.05            # lead's own rule: half the room
+    # width 0.108 m, the front swings out 0.014 m in a 2.0 m curve
+    # (sqrt(2.108^2 + 0.237^2) - 2.108, rounded up): 0.068 m. (0.089 m with the half width
+    # 0.087 m before 2026-12-17.)
+    max_m: 0.068
+    p95_m: 0.04            # lead's own rule: half the room, rounded up to the cm (0.05 before)
   backward_m: 0.02         # lead's own rule: a forward drive does not reverse
   position_state: confirmed   # stack: lane goals need a confirmed position (add-lane-goal-rules)
   tilt_deg: 5              # lead's own rule: the hall floor is flat (the runner's upright check)

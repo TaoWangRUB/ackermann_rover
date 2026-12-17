@@ -135,7 +135,7 @@
 #                       yaml, tools/raceline_map.py) is then driven along that line: the route
 #                       graph's nodes lie on it (robot_bringup course_race_line:=true) and
 #                       the frenet controller samples sideways round it (FollowLane.race_sampling,
-#                       race_half_room_m 0.147 in nav2_params_sim_race.yaml). RACE_LINE=true|false
+#                       race_half_room_m 0.126 in nav2_params_sim_race.yaml). RACE_LINE=true|false
 #                       in session.env.
 #   --race-combined-accel true|false
 #                       with --race-speed: FollowLane.race_combined_accel of the session's copy

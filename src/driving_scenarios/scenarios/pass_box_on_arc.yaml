@@ -42,7 +42,7 @@ story:
       goal: succeeded
       stop_error:
         along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
-        across_m: 0.089    # geometry: body between the lane's lines in the 2.0 m curves
+        across_m: 0.068    # geometry: body between the lane's lines in the 2.0 m curves
         yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
       # Lead's own rule, the floor of stop_for_box: the designed obstacle stop leaves 0.20 m
       # (the simulator profile's obstacle_stop_margin_m 0.15 m before the contact of the costmap
@@ -61,12 +61,13 @@ story:
           # the first free 0.05 m grid offset plus one step. Free: box half width 0.10 + circle
           # 0.22 + pass_clearance_m 0.02 = 0.34 -> 0.35 on the grid, 0.40 when the box's cells
           # fall one 0.05 m cell wider, + lateral_sample_step_m 0.05 = 0.45 m. The furthest left
-          # corner at base_link 0.45 m: 0.45 + 0.087 = 0.537 m on a straight; on this half
-          # circle (oncoming lane inside) the rear left corner, 2.2 - hypot(1.75 - 0.087,
-          # 0.066) = 0.536 m. Rounded up: 0.54. Wider than that means the pass moved out
-          # further than needed; the corridor itself (D2: 0.02 m inside the oncoming lane's
-          # edge line face at 0.59 m, so 0.57 m) is the weaker bound.
-          left_max_m: 0.54
+          # corner at base_link 0.45 m: 0.45 + 0.108 = 0.558 m on a straight; on this half
+          # circle (oncoming lane inside) the rear left corner, 2.2 - hypot(1.75 - 0.108,
+          # 0.066) = 0.557 m. Rounded up: 0.56 (0.54 with the half width 0.087 m before
+          # 2026-12-17). Wider than that means the pass moved out further than needed; the
+          # corridor itself (D2: 0.02 m inside the oncoming lane's edge line face at 0.59 m, so
+          # 0.57 m) is the weaker bound.
+          left_max_m: 0.56
           right_max_m: 0.19   # geometry: the inner face of the lane's right edge line (0.20 - 0.01)
         - lane: {road: loop, lane: forward}
           # The path's last metre (no_borrow_before_path_end_m 1.0 m): from road s 10.57, 1.0 m

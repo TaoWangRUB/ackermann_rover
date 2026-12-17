@@ -1476,7 +1476,7 @@ RunOutDrive holdBesideAWalker(
   geometry_msgs::msg::Twist v;
   v.linear.x = 1.0;
   const auto t0 = std::chrono::steady_clock::now();
-  const double y0 = 0.137 + gap0 + 0.05;
+  const double y0 = obstacles::footprint().half_width + gap0 + 0.05;
   for (int k = 0; k < 45; ++k) {
     const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     feed(0.2, 0.0, 0.0, {obstacles::box(2.3, y0 - u * t, 0.0, 0.10, 0.10)});

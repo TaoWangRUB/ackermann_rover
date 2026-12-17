@@ -146,13 +146,15 @@ def test_box_sdf(tmp_path):
 # -- the runner adds and removes boxes ------------------------------------------------------------
 
 def test_boxes_are_spawned_and_removed_and_clearance_is_measured(tmp_path):
-    # A box beside the path: clearance 0.5 - 0.1 (half the box) - 0.087 (half the rover).
-    sc = load(tmp_path, [box()], expect={'min_clearance_m': 0.30})
+    # A box beside the path: clearance 0.5 - 0.1 (half the box) - 0.108 (half the rover). The
+    # limit lies 0.012 m below it (0.30 against 0.313 with the half width 0.087 m used until
+    # 2026-12-17, shifted by the 0.021 m the body grew).
+    sc = load(tmp_path, [box()], expect={'min_clearance_m': 0.28})
     runner, sim, rover, world, lines = make_runner(sc)
     r = runner.run()
     assert r['verdict'] == 'PASS', r['reason']
     v = r['story']['verdicts'][0]
-    assert v['key'] == 'min_clearance_m' and v['measured'] == pytest.approx(0.313, abs=1e-4)
+    assert v['key'] == 'min_clearance_m' and v['measured'] == pytest.approx(0.292, abs=1e-4)
     assert world.spawned == ['scenario_box1']
     assert world.removed == ['scenario_box1']
     assert sim.boxes == {} and r['end']['boxes_left'] == []
