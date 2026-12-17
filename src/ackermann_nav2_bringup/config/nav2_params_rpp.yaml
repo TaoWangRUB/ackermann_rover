@@ -231,7 +231,15 @@ planner_server:
       non_straight_penalty: 1.05
       cost_penalty: 2.0
       retrospective_penalty: 0.015
-      lookup_table_size: 20.0
+      # Side (m) of the window around the goal whose Reeds-Shepp distances are computed in advance
+      # when the planner is configured (size x size/2 cells x angle bins). Outside it the search is
+      # guided by the obstacle heuristic alone (nav2_smac_planner node_hybrid.cpp). With Nav2's
+      # default 20.0 the table took 88 to 155 s to build on the Xavier, the largest part of Nav2's
+      # start (2026-12-17). 10.0 is a quarter of the table: 4.6 s against 17.6 s on the laptop, and
+      # in the simulator's hall the plans did not change (36 of 36 calls for goals 1.5 to 8.6 m
+      # away, paths within 3 cm of the 20.0 ones, planning times alike; log/nav2_lookup_table).
+      # Not timed on the Xavier yet.
+      lookup_table_size: 10.0
       cache_obstacle_heuristic: false
       debug_visualizations: false
       smoother:
