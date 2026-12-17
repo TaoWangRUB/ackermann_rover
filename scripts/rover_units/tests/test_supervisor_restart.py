@@ -17,6 +17,7 @@ from test_supervisor_policy import (  # noqa: E402
 from test_supervisor_process import ProcessCase, Rig  # noqa: E402
 
 WALL = 1795000000.0
+T265 = 'rover-t265.service'
 GROUP = 'rover-t265.service rover-d435i.service rover-slam.service rover-nav2.service'
 # Scopes of the first version of the Restart card, removed: a page that still
 # sends one is refused at every layer.
@@ -61,18 +62,22 @@ class Scopes(unittest.TestCase):
     def test_tracking_camera_is_the_t265_group_action(self):
         action = self.taken('tracking_camera')
         self.assertEqual(commands(action), ['stop ' + GROUP, 'wait 20 s',
+                                            'reset-failed ' + GROUP,
                                             'start --no-block ' + GROUP])
         self.assertEqual((action.part, action.settle_s, action.affects),
                          ('tracking_camera', 480.0, ('depth_camera', 'slam', 'navigation')))
 
     def test_slam(self):
         action = self.taken('slam')
-        self.assertEqual(commands(action), ['restart --no-block ' + SLAM])
+        # Nav2 restarts with SLAM (PartOf=): its start limit is reset too.
+        self.assertEqual(commands(action), ['reset-failed %s %s' % (SLAM, NAV2),
+                                            'restart --no-block ' + SLAM])
         self.assertEqual((action.settle_s, action.affects), (420.0, ('navigation',)))
 
     def test_navigation(self):
         action = self.taken('navigation')
-        self.assertEqual(commands(action), ['restart --no-block ' + NAV2])
+        self.assertEqual(commands(action), ['reset-failed ' + NAV2,
+                                            'restart --no-block ' + NAV2])
         self.assertEqual((action.settle_s, action.affects), (270.0, ()))
 
     def test_a_failed_unit_is_reset_and_started(self):
@@ -82,6 +87,46 @@ class Scopes(unittest.TestCase):
         action = ask(rover, request('navigation')).action
         self.assertEqual(commands(action), ['reset-failed ' + NAV2,
                                             'start --no-block ' + NAV2])
+
+    def test_a_failed_slam_is_reset_with_nav2_and_started(self):
+        rover = Rover()
+        rover.unit(SLAM, active='failed', sub='failed', result='exit-code')
+        rover.run(3)
+        action = ask(rover, request('slam')).action
+        self.assertEqual(commands(action), ['reset-failed %s %s' % (SLAM, NAV2),
+                                            'start --no-block ' + SLAM])
+
+    def test_a_failed_t265_resets_the_group_after_the_pause(self):
+        rover = Rover()
+        rover.unit(T265, active='failed', sub='failed', result='start-limit-hit')
+        rover.run(3)
+        action = ask(rover, request('tracking_camera')).action
+        self.assertEqual(commands(action), ['stop ' + GROUP, 'wait 20 s',
+                                            'reset-failed ' + GROUP,
+                                            'start --no-block ' + GROUP])
+
+    def test_the_supervisors_own_actions_keep_the_start_limit(self):
+        # Only an operator's request resets the limiter: it caps the automatic loops.
+        rover = Rover()
+        rover.set('nav2.available', False)
+        rover.run(181)
+        self.assertEqual(commands(rover.actions[-1][1]), ['restart --no-block ' + NAV2])
+        rover = Rover()
+        rover.set('tf_age_ms', -1.0)
+        rover.run(91)
+        self.assertEqual(commands(rover.actions[-1][1]), ['restart --no-block ' + SLAM])
+        rover = Rover()
+        rover.run(10)
+        rover.set('cams.t265.odom', False)
+        rover.run(46)
+        self.assertEqual(commands(rover.actions[-1][1]),
+                         ['stop ' + GROUP, 'wait 20 s', 'start --no-block ' + GROUP])
+        rover = Rover()
+        rover.unit(T265, active='failed', sub='failed', result='start-limit-hit')
+        rover.run(11)
+        self.assertEqual(commands(rover.actions[-1][1]),
+                         ['reset-failed ' + T265, 'stop ' + GROUP, 'wait 20 s',
+                          'start --no-block ' + GROUP])
 
     def test_the_table(self):
         self.assertEqual(list(sp.RESTART_SCOPES), ['tracking_camera', 'slam', 'navigation'])
@@ -233,7 +278,8 @@ class LikeAnyAction(unittest.TestCase):
         rover.run(5)
         self.assertGreater(rover.policy.hold_until['depth_camera'], rover.now)
         d = ask(rover, request('navigation'))
-        self.assertEqual(commands(d.action), ['restart --no-block ' + NAV2])
+        self.assertEqual(commands(d.action), ['reset-failed ' + NAV2,
+                                            'restart --no-block ' + NAV2])
 
     def test_settle_time_and_state_of_the_cameras(self):
         rover = Rover()
@@ -332,7 +378,10 @@ class TheProcessTakesTheFile(ProcessCase):
         rig = self.rig()
         self.write(rig, 'id=c-7\nscope=navigation\nrequested=%d\n' % rig.wall)
         rig.run(1)
-        self.assertEqual(self.fake.calls(), ['restart --no-block ' + NAV2])
+        self.assertEqual(self.fake.calls(), ['reset-failed ' + NAV2])
+        rig.run(1)
+        self.assertEqual(self.fake.calls(), ['reset-failed ' + NAV2,
+                                             'restart --no-block ' + NAV2])
         self.assertFalse(os.path.exists(os.path.join(rig.run_dir, 'restart.request')))
         self.assertFalse(os.path.exists(os.path.join(rig.run_dir, 'restart.request.taken')))
         fields = rig.state_fields()
@@ -349,7 +398,8 @@ class TheProcessTakesTheFile(ProcessCase):
         self.assertEqual(self.fake.calls(), ['stop ' + GROUP])
         self.assertEqual(rig.state_fields()['acting_on'], 'tracking_camera')
         rig.run(22)
-        self.assertEqual(self.fake.calls(), ['stop ' + GROUP, 'start --no-block ' + GROUP])
+        self.assertEqual(self.fake.calls(), ['stop ' + GROUP, 'reset-failed ' + GROUP,
+                                             'start --no-block ' + GROUP])
 
     def test_removed_scope_is_refused(self):
         rig = self.rig()

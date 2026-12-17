@@ -36,6 +36,8 @@ Branch: `task/motion-control-tuning`. See `design.md` for the contracts.
 - [x] 5.2 `supervisor_policy.py`: ladder and rules without I/O, unit tests with a fake clock.
 - [x] 5.3 `supervisor.py`, `health_feed.py`, `rover-supervisor.service`; state file; dry-run and pause.
 - [x] 5.4 Installer and `status.sh` know the supervisor and the new settings.
+- [x] 5.5 Tracking camera row "no odometry, not too dark" (45 s, 2 per hour, the T265 group action), counted only after the T265 delivered odometry once since its (re)start; several rows per part in the engine; tests. From the rover's 2026-12-17 stall (odometry stopped in normal light, IMU publisher stayed, a "Cameras" restart cured it).
+- [ ] 5.6 Seen on the rover: the supervisor restarts the T265 group by itself after a stall of its odometry in normal light, and does nothing in a dark room.
 
 ## 6. Away from home
 
@@ -58,6 +60,7 @@ Branch: `task/motion-control-tuning`. See `design.md` for the contracts.
 - [x] 6c.2 Supervisor: `RESTART_SCOPES`, `parse_restart_request`, `Policy.request` (refusals, no try used), `restart.request` taken by supervisor.py; tests.
 - [x] 6c.3 rover_monitor: command `rover/cmd/restart` with its refusals (`restart_request.cpp`), `hold` parsed from the state file; tests.
 - [x] 6c.4 Control Center: gate, gateway type and topic, Restart card with confirm step (`restart.js`), the rover's answer as a toast, fixture with the gate's answer; mirror bridge carries `rover/cmd/restart`.
+- [x] 6c.6 Page restarts reset systemd's start rate limit (`reset-failed`) of the units they start, right before the start; the supervisor's own actions keep the limit. From the rover on 2026-12-17 15:10: a navigation restart hit rover-nav2's start limit and left Nav2 down. Tests.
 - [ ] 6c.5 Tried on the rover, disarmed: each scope from the page (cameras, mapping, navigation), a refusal while armed, the readiness strip during the restart.
 
 ## 7. Verification
@@ -93,7 +96,10 @@ Branch: `task/motion-control-tuning`. See `design.md` for the contracts.
   including map and navigation, which do not block.
 - TOO_DARK has no hysteresis; a room near the threshold would flip.
 - The T265 IMU check in cam_probe means "a publisher exists", not "data
-  flows", so the supervisor's tracking camera row rarely triggers.
+  flows", so the supervisor's "no IMU data" row rarely triggers. On
+  2026-12-17 the T265 stopped sending odometry with its IMU publisher still
+  there and the row stayed quiet; the "no odometry" row (5.5) covers that
+  case, from the monitor's odometry flag (data within 0.5 s), not the IMU's.
 - A dead dev container is not restarted by the supervisor
   (rover-container is a oneshot unit).
 - Mode node stopped while the PX4 link is down (rover-px4-bringup Requires

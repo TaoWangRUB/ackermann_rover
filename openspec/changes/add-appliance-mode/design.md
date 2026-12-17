@@ -166,6 +166,7 @@ policy is a table in `supervisor_policy.py` without I/O, so it runs under
 | drive_mode | no mode announced, PX4 connected | 60 s | restart `rover-px4-bringup` | 2 per hour |
 | depth_camera | no frames | 45 s | restart `rover-d435i` | 2 per hour |
 | tracking_camera | no IMU data | 45 s | stop `rover-t265`, wait 20 s, start it and `rover-d435i` | 2 per hour |
+| tracking_camera | no odometry, not too dark (counted once the T265 delivered odometry after its start) | 45 s | the same as no IMU data | 2 per hour (shared) |
 | slam | no fresh map to odom transform, inputs good | 90 s | restart `rover-slam` | 2 per hour |
 | navigation | Nav2 not available, SLAM good | 180 s | restart `rover-nav2` | 2 per hour |
 
@@ -176,7 +177,17 @@ Rules for every row:
 - One action at a time. After an action, the part and everything that depends
   on it are left alone for the settle time.
 - A unit in `activating` is waiting at its own gate and is left alone.
-- A T265 without a pose is not restarted: in the dark a restart does not help.
+- A T265 without a pose is not restarted in the dark (TOO_DARK among the
+  readiness codes; codes unknown counts as not known): there a restart does
+  not help. In enough light it is, once it delivered odometry after its
+  start: on 2026-12-17 the rover's T265 stopped sending odometry in normal
+  light (its IMU publisher stayed, so "no IMU data" did not see it), SLAM and
+  Nav2 stalled, and the group restart cured it. Before the first odometry
+  after a start (boot, systemd's own restart, any action on the part, a
+  supervisor start or a gap between decisions) the row does not count: the
+  pose may still be coming, in the dark only with the D435i's projector.
+- A part may have several rows; they share its tries per hour, the first due
+  acts, and the part is good only when every row's "good" holds.
 - When a limit is used up the part is `gave_up` until the next boot or until
   it has been good for 10 minutes.
 - `ROVER_SUPERVISOR_MODE=active|dry-run|off` (default `active`); `dry-run`
@@ -349,14 +360,20 @@ file reaches a command line except through it:
 
 | Scope | Page label | Steps | Settle |
 |---|---|---|---|
-| `tracking_camera` | Cameras | the supervisor's T265 group action: `stop` rover-t265, rover-d435i, rover-slam, rover-nav2, wait 20 s, `start --no-block` the same four (both cameras, mapping, navigation) | 480 s |
-| `slam` | Mapping | `restart --no-block rover-slam.service` (Nav2 follows, PartOf) | 420 s |
-| `navigation` | Navigation | `restart --no-block rover-nav2.service` | 270 s |
+| `tracking_camera` | Cameras | the supervisor's T265 group action: `stop` rover-t265, rover-d435i, rover-slam, rover-nav2, wait 20 s, `reset-failed` the same four, `start --no-block` the same four (both cameras, mapping, navigation) | 480 s |
+| `slam` | Mapping | `reset-failed rover-slam.service rover-nav2.service`, `restart --no-block rover-slam.service` (Nav2 follows, PartOf) | 420 s |
+| `navigation` | Navigation | `reset-failed rover-nav2.service`, `restart --no-block rover-nav2.service` | 270 s |
 
 Any other scope (among them `all`, `depth_camera` and `px4_link` of the
 card's first version) is refused as unknown by the gate, rover_monitor and
-the supervisor. A unit that failed gets `reset-failed` and `start` instead of
-`restart`, as in the supervisor's own unit rows. `affects` is the UNITS
+the supervisor. Every unit a request starts gets `reset-failed` right before
+the start: it also sets systemd's start rate limit counter to zero, failed
+or not. On the rover on 2026-12-17 a navigation restart from the page
+stopped Nav2 and systemd refused the start ("Start request repeated too
+quickly", start-limit-hit: rover-nav2's four starts an hour were used), so
+Nav2 stayed down. The operator asked for that start; the limit is for the
+automatic loops, and the supervisor's own actions keep it. A unit that
+failed gets `start` instead of `restart`. `affects` is the UNITS
 table's. The monitor, the container and the PX4 units are never restarted
 from the page: the monitor carries telemetry and the disarm command and is
 the command path itself.
