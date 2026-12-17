@@ -1,0 +1,56 @@
+# One lap of the race track race_monza (openspec change add-race-track, task 3.4; SIMULATOR ONLY):
+# Monza at 1:20 (course_map/config/courses/race_monza.yaml), from the start on the start / finish
+# straight once round the track (one goal, the place finish just before the start), at the
+# simulator's race profile (start_sim_session.sh --course race_monza --race-speed 10).
+# Limits: as race_lap_original.yaml, each from the geometry, a parameter of the stack or the
+# lead's own rule, with this track's numbers; none is "what a run showed plus a bit". Lane centre
+# to line centre 0.325 m, line half width 0.015 m, as on race_original.
+format: 1
+name: race_lap_monza
+description: >
+  One lap of the race track race_monza (Monza at 1:20, 289 m) at the session's race speed: from the
+  start once round the track to the place finish (one goal), judged on how closely base_link keeps
+  to the lane centre and on reaching the top speed on the start / finish straight. The session
+  drives along the course's race line (race_monza_race_line.csv) and the controller samples
+  sideways round it (start_sim_session.sh --race-speed).
+course: race_monza
+session:
+  lane_controller: frenet
+  course_markers: any
+  speed_profile: race    # lane goals up to the session's --race-speed (nav2_params_sim_race.yaml)
+init:
+  position: {place: start}     # tolerance and otherwise: the defaults (README)
+story:
+  # One goal for the whole lap: from the start round the track to the place finish (s 7.0, on the
+  # race line), so the rover drives the loop without stopping.
+  - act: the_lap
+    action: {acquire_position: {place: finish}}
+    # Sim seconds; a safety stop, not a verdict: 285.7 m of lane (the 289.5 m lap less the 3.8 m
+    # from the finish to the start) at the controller's lowest driving speed (FollowLane
+    # min_speed_mps 0.30 m/s) is 952 s; 1020 s leave room.
+    timeout_s: 1020
+    expect:
+      goal: succeeded
+      stop_error:
+        along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
+        across_m: 0.223    # geometry: body between the lines on a straight, 0.325 - 0.015 - 0.087
+        yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
+      top_speed:
+        # PX4's steady speed error is within 2 % (2026-12-11 tuning). Physically possible at
+        # 3 m/s^2: from standing at s 10.8 with the first chicane (r 0.65 m, sqrt(3 x 0.65) =
+        # 1.4 m/s) at s 60.7 the straight allows 12.3 m/s.
+        min_share: 0.98
+        lane: {road: track, lane: forward}
+        from_s: 10.8       # geometry: the start
+        to_s: 60.6         # geometry: the straight's last piece ends at s 60.68 (first chicane)
+expect:
+  lane_deviation:
+    # Geometry: lane centre to line centre 0.325 m, line half width 0.015 m, rover half
+    # width 0.087 m, the front swings out 0.037 m in the tightest bend, r 0.65 m
+    # (sqrt(0.737^2 + 0.237^2) - 0.737): 0.186 m.
+    max_m: 0.186
+    # No p95 limit: as race_lap_original (user, 2026-12-14: a race need not keep the lane centre;
+    # the race line is up to 0.10 m beside it); the room is the track's edge, max_m.
+  backward_m: 0.02         # lead's own rule: a forward drive does not reverse
+  position_state: confirmed   # stack: lane goals need a confirmed position (add-lane-goal-rules)
+  tilt_deg: 5              # lead's own rule: the track's floor is flat (the runner's upright check)

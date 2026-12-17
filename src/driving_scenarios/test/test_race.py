@@ -225,6 +225,15 @@ def test_package_lap_judges_the_top_speed_on_the_main_straight():
     assert sc.story[0].expect['top_speed']['min_share'] == 0.98
 
 
+def test_package_monza_lap_judges_the_top_speed_on_the_start_straight():
+    """From the place start to the first chicane (race_monza.yaml: the straight's pieces end at s 60.68)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scenarios', 'race_lap_monza.yaml')
+    sc = load_scenario(path, course_dir=COURSE_DIR)
+    (w,) = [a.expect['top_speed']['window'] for a in sc.story if 'top_speed' in a.expect]
+    assert (w.from_s, w.to_s) == (10.8, 60.6) and sc.story[0].expect['top_speed']['min_share'] == 0.98
+    assert sc.course == 'race_monza' and sc.session.speed_profile == 'race'
+
+
 def test_package_brake_to_place_judges_the_top_speed_up_to_its_place():
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scenarios', 'race_brake_to_place.yaml')
     sc = load_scenario(path, course_dir=COURSE_DIR)
@@ -241,13 +250,17 @@ def test_package_brake_to_place_judges_the_top_speed_up_to_its_place():
     assert sc.story[0].expect['top_speed']['min_share'] == 0.98
 
 
-@pytest.mark.parametrize('name', ['race_brake_to_place', 'race_lap_original'])
+@pytest.mark.parametrize('name', ['race_brake_to_place', 'race_lap_monza', 'race_lap_original'])
 @pytest.mark.parametrize('profile, wheels', [('sim', 'false'), ('sim', 'true'), ('rover', 'false')])
 def test_a_race_scenario_is_refused_outside_a_race_session(name, profile, wheels):
     sc = load_scenario(os.path.join(SCENARIO_DIR, name + '.yaml'), course_dir=COURSE_DIR)
-    session = dict(SESSION, COURSE_NAME='race_original', SPEED_PROFILE=profile, RACE_WHEELS=wheels)
+    session = dict(SESSION, COURSE_NAME=sc.course, SPEED_PROFILE=profile, RACE_WHEELS=wheels)
     assert any(m.startswith('speed profile:') for m in session_misfits(sc, session, ENVIRON))
-    assert session_misfits(sc, dict(SESSION, COURSE_NAME='race_original', SPEED_PROFILE='race', RACE_WHEELS='true'), ENVIRON) == []
+    race = dict(SESSION, SPEED_PROFILE='race', RACE_WHEELS='true')
+    assert session_misfits(sc, dict(race, COURSE_NAME=sc.course), ENVIRON) == []
+    # a race session on the other race track is refused for its course
+    other = 'race_monza' if sc.course == 'race_original' else 'race_original'
+    assert any(m.startswith('course:') for m in session_misfits(sc, dict(race, COURSE_NAME=other), ENVIRON))
 
 
 # -- the user's rule: without a race switch nothing differs ------------------------------------
@@ -304,7 +317,7 @@ def test_follow_lane_defaults_have_race_off():
 def test_every_scenario_but_the_race_scenarios_refuses_a_race_session():
     race_session = dict(SESSION, SPEED_PROFILE='race', RACE_WHEELS='true')
     names = sorted(f for f in os.listdir(SCENARIO_DIR) if f.endswith('.yaml'))
-    race_names = ('race_brake_to_place.yaml', 'race_lap_original.yaml')
+    race_names = ('race_brake_to_place.yaml', 'race_lap_monza.yaml', 'race_lap_original.yaml')
     assert all(n in names for n in race_names) and len(names) > 10
     for name in names:
         sc = load_scenario(os.path.join(SCENARIO_DIR, name), course_dir=COURSE_DIR)

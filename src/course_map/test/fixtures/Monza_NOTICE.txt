@@ -1,0 +1,6 @@
+Monza.csv (centre line and widths of the Monza circuit)
+Source: https://github.com/TUMFTM/racetrack-database, file tracks/Monza.csv, downloaded 2026-12-16
+Licence of the repository: LGPL-3.0 (https://www.gnu.org/licenses/lgpl-3.0.html)
+Centre line from OpenStreetMap data, (c) OpenStreetMap contributors, ODbL 1.0,
+https://www.openstreetmap.org/copyright
+Columns: x_m, y_m, w_tr_right_m, w_tr_left_m. The file is kept as downloaded.

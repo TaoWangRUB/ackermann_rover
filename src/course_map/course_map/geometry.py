@@ -81,7 +81,18 @@ MIN_DASH_M = 0.03              # shorter remnants of a dash pattern are not pain
 
 # Track barriers (sim.track): boxes along chords of the offset curve; an arc's
 # chord leaves it by at most BARRIER_SAG_M. A barrier whose curve would have a
-# radius below BARRIER_MIN_RADIUS_M (the inside of a hairpin) is left out.
+# radius below BARRIER_MIN_RADIUS_M (the inside of a hairpin) is left out. So is
+# a box that would stand closer than CLEARANCE_M to the edge line of the SAME road
+# on the SAME side (measured as _check_track does: box to line points, less half the
+# line width) while its own piece's edge line is clear of it: it lies in the inside
+# of a neighbouring bend, e.g. the stub of a short connecting piece between the two
+# halves of a chicane. A box too near its own piece's edge line (a gap that is too
+# small) stays, and _check_track refuses the course. The rule looks at EVERY other
+# piece of the road, not only the neighbours, and drops the whole box: two legs
+# of one road that run closer than 0.3 m (line to barrier) lose the barriers
+# between them and the course is accepted. track_barriers' left_out says which
+# boxes went; the tests pin them for both race courses (2 on race_monza, none on
+# race_original).
 BARRIER_SAG_M = 0.02
 BARRIER_MIN_RADIUS_M = 0.30
 CHECK_SAMPLE_M = 0.05          # lane and line points of the barrier clearance check
@@ -856,16 +867,32 @@ def _check_hall(lay: Layout, w) -> Dict[str, float]:
     return {'min_clearance_to_walls_m': wall_min, 'min_clearance_to_objects_m': obj_min}
 
 
-def track_barriers(course: Course, refs: Dict[str, RefLine], w: float) -> List[Barrier]:
+def _near_edge(poly, edge_pts, half) -> bool:
+    """Is any edge line point (half = half line width) nearer than CLEARANCE_M to the box polygon?"""
+    cx = sum(x for x, _ in poly) / len(poly)
+    cy = sum(y for _, y in poly) / len(poly)
+    reach = max(math.hypot(x - cx, y - cy) for x, y in poly) + CLEARANCE_M + half
+    return any(_poly_signed_dist(x, y, poly) - half < CLEARANCE_M
+               for x, y in edge_pts if abs(x - cx) < reach and abs(y - cy) < reach)
+
+
+def track_barriers(course: Course, refs: Dict[str, RefLine], w: float, left_out=None) -> List[Barrier]:
     """Barrier boxes of a track course: on both sides of every road, their face barrier_gap_m beyond
     the edge line (centre), split into chords of at most barrier_segment_m (and BARRIER_SAG_M from
-    an arc). A side whose curve would turn tighter than BARRIER_MIN_RADIUS_M is left out."""
+    an arc). A side whose curve would turn tighter than BARRIER_MIN_RADIUS_M is left out, and so is a
+    box closer than CLEARANCE_M to the edge line of another piece of the same road on the same side while
+    its own piece's edge line is clear of it (see BARRIER_SAG_M);
+    left_out, if given, gets (road id, side, x, y) of each such box."""
     t = course.track
+    half_line = course.style.line_width_m / 2.0
     d_mid = w + t.barrier_gap_m + t.barrier_thickness_m / 2.0
     out = []
     for r in course.roads:
         for side, d in (('left', d_mid), ('right', -d_mid)):
             k_out = 0
+            # edge line points of this side, per segment of the road
+            edge = [[(x, y) for x, y, _ in sample([seg.sub(0.0, seg.length, math.copysign(w, d))], CHECK_SAMPLE_M)]
+                    for seg in refs[r.id].segs]
             for i, seg in enumerate(refs[r.id].segs):
                 f = 1.0 - seg.k * d
                 if f <= 0.0 or (abs(seg.k) > 1e-12 and f / abs(seg.k) < BARRIER_MIN_RADIUS_M):
@@ -877,9 +904,17 @@ def track_barriers(course: Course, refs: Dict[str, RefLine], w: float) -> List[B
                 n = max(1, int(math.ceil(off.length / longest - 1e-9)))
                 pts = [off.at(off.length * j / n)[:2] for j in range(n + 1)]
                 for (ax, ay), (bx, by) in zip(pts, pts[1:]):
-                    out.append(Barrier(f'{r.id}_{side}_{k_out}', (ax + bx) / 2.0, (ay + by) / 2.0,
-                                       math.atan2(by - ay, bx - ax), math.hypot(bx - ax, by - ay),
-                                       t.barrier_thickness_m, t.barrier_height_m))
+                    box = Barrier(f'{r.id}_{side}_{k_out}', (ax + bx) / 2.0, (ay + by) / 2.0,
+                                  math.atan2(by - ay, bx - ax), math.hypot(bx - ax, by - ay),
+                                  t.barrier_thickness_m, t.barrier_height_m)
+                    # Left out only when the edge line of ANOTHER piece is too near and the box's own piece's is
+                    # not (a box too near its own edge line, a gap that is too small, stays and _check_track refuses it).
+                    others = [pt for j, e in enumerate(edge) if j != i for pt in e]
+                    if _near_edge(box.polygon(), others, half_line) and not _near_edge(box.polygon(), edge[i], half_line):
+                        if left_out is not None:
+                            left_out.append((r.id, side, box.x, box.y))
+                        continue
+                    out.append(box)
                     k_out += 1
     return out
 
