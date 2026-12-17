@@ -12,6 +12,7 @@ import yaml
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.join(HERE, '..')
 RACE = os.path.join(PKG, 'config', 'courses', 'race_original.yaml')
+COURSES = {'race_original': RACE, 'race_monza': os.path.join(PKG, 'config', 'courses', 'race_monza.yaml')}
 SHELL = os.path.normpath(os.path.join(PKG, '..', 'description_robot', 'worlds', 'warehouse.sdf'))
 
 from course_map import geometry as geo  # noqa: E402
@@ -28,8 +29,14 @@ def race_dict():
         return yaml.safe_load(f)
 
 
+@pytest.fixture(scope='module', params=sorted(COURSES))
+def race(request):
+    """Both race courses (task 1.3 is for race_original and race_monza)."""
+    return geo.build(load_course(COURSES[request.param]))
+
+
 @pytest.fixture(scope='module')
-def race():
+def original():
     return geo.build(load_course(RACE))
 
 
@@ -133,7 +140,8 @@ def test_one_lane_radius_is_the_centre_line():
 # Task 1.2: race_original loads; closure; radii
 # ---------------------------------------------------------------------------
 
-def test_race_original_loads_and_closes(race):
+def test_race_original_loads_and_closes(original):
+    race = original
     c = race.course
     road = c.roads[0]
     assert road.one_lane and road.closed
@@ -207,19 +215,43 @@ def test_race_lane_map_one_lane_on_the_centre(race):
 # Markers: each pair seen from its viewpoint (design aid of course_sim_check's marker_pairs)
 # ---------------------------------------------------------------------------
 
+def pair_station(ref, m, d):
+    """Station s of a marker's pair: where ref.pose(s, d) is nearest the marker (refined to 0.1 mm)."""
+    near = min((math.hypot(x - m.x, y - m.y), s) for s in [i * 0.01 for i in range(int(ref.length / 0.01))]
+               for x, y, _ in [ref.pose(s, d)])[1]
+    return min((math.hypot(x - m.x, y - m.y), s) for s in [near + i * 1e-4 for i in range(-100, 101)]
+               for x, y, _ in [ref.pose(s % ref.length, d)])[1] % ref.length
+
+
 def test_race_marker_pairs_visible(race):
     c = race.course
+    ref = race.refs['track']
+    # Pairs: ids 2k+1 (left) and 2k+2 (right) at the station s_k, 0.3 m beyond the edge lines.
+    assert len(c.markers) % 2 == 0
+    stations = [pair_station(ref, c.markers[2 * k], 0.625) for k in range(len(c.markers) // 2)]
+    if c.name == 'race_original':
+        assert stations == pytest.approx(PAIR_STATIONS, abs=0.001)
+    assert len(stations) >= 12
     places = {p.name: p.pose for p in race.places}
-    for view, ids in BRAKING_PAIRS.items():
+    views = {}      # place name -> ids of the pair it looks at (the place is 1.2 m before the pair)
+    for p in race.places:
+        if p.name == 'start' or p.name.startswith('view_'):
+            k = min(range(len(stations)), key=lambda i: abs(stations[i] - (p.s_lane + 1.2)))
+            assert abs(stations[k] - (p.s_lane + 1.2)) < 0.01, p.name
+            views[p.name] = [2 * k + 1, 2 * k + 2]
+    if c.name == 'race_original':
+        assert views == BRAKING_PAIRS
+    if c.name == 'race_monza':    # 16 pairs; the start and the four corners of 3.0 m or less (tasks 1.5)
+        assert len(stations) == 16
+        assert sorted(views) == ['start', 'view_brake_1', 'view_brake_2', 'view_brake_3', 'view_brake_4']
+    assert views
+    for view, ids in views.items():
         seen = sorted(i for i, _ in geo.visible_markers(c, *places[view]))
         assert seen == ids, (view, seen)
         assert geo.localisable(c, geo.visible_markers(c, *places[view]))
-    # Every pair (ids 2k+1, 2k+2 at PAIR_STATIONS[k]; the last, s 4, is the one before the finish) from
-    # 1.5 m before it on the lane (with 0.25 m markers the stretch where both are in view ends about
-    # 1.2 m before the pair); the pair stands 0.3 m beyond the edge lines.
-    ref = race.refs['track']
-    assert len(c.markers) == 2 * len(PAIR_STATIONS)
-    for k, s in enumerate(PAIR_STATIONS):
+    # Every pair from 1.5 m before it on the lane (with 0.25 m markers the stretch where both are in view
+    # ends about 1.2 m before the pair); the pair stands 0.3 m beyond the edge lines.
+    for k, s in enumerate(stations):
         for m, d in ((2 * k + 1, 0.625), (2 * k + 2, -0.625)):
             mk = next(x for x in c.markers if x.id == m)
             assert (mk.x, mk.y) == pytest.approx(ref.pose(s, d)[:2], abs=0.001)
@@ -241,11 +273,11 @@ def test_race_marker_pairs_visible(race):
 # ---------------------------------------------------------------------------
 
 @pytest.fixture(scope='module')
-def race_world(tmp_path_factory):
+def race_world(tmp_path_factory, race):
     pytest.importorskip('cv2')
     from course_map import generate as gen
     out = tmp_path_factory.mktemp('race')
-    files = gen.generate(RACE, str(out), SHELL)
+    files = gen.generate(COURSES[race.course.name], str(out), SHELL)
     return out, files
 
 
@@ -257,7 +289,7 @@ def test_race_world_generated(race, race_world):
     assert world.get('name') == 'warehouse'
     names = [m.get('name') for m in world.findall('model')]
     assert 'course_track' in names
-    assert sum(n.startswith('course_marker_') for n in names) == 26
+    assert sum(n.startswith('course_marker_') for n in names) == len(race.course.markers)
     track = next(m for m in world.findall('model') if m.get('name') == 'course_track')
     cols = [c.get('name') for c in track.iter('collision')]
     assert sum(n.startswith('barrier_') for n in cols) == len(race.barriers)
@@ -280,7 +312,8 @@ def test_race_tile_paint_where_the_lines_are(race, race_world):
     from course_map import hall
     out, _ = race_world
     T = race.course.track.tile_m
-    x, y = 10.0, 0.325           # left edge line on the main straight
+    hx, hy, hh = race.refs['track'].pose(10.0, 0.325)   # left edge line on the main straight (s 10)
+    x, y = hx, hy
     ix, iy = int(math.floor(x / T)), int(math.floor(y / T))
     img = cv2.cvtColor(cv2.imread(os.path.join(out, f'tile_{ix}_{iy}.jpg')), cv2.COLOR_BGR2RGB)
     from types import SimpleNamespace
@@ -288,7 +321,7 @@ def test_race_tile_paint_where_the_lines_are(race, race_world):
                                           floor_px_per_m=race.course.track.floor_px_per_m))
     r, c = grid.pixel(x, y)
     assert img[r, c].min() > 200
-    r, c = grid.pixel(x, y + 0.1)
+    r, c = grid.pixel(x - 0.1 * math.sin(hh), y + 0.1 * math.cos(hh))     # 0.1 m further left
     assert img[r, c].max() < 150
 
 

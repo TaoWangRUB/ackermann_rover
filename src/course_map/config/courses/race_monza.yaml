@@ -1,0 +1,150 @@
+# Centre line derived from TUMFTM racetrack-database (LGPL-3.0), https://github.com/TUMFTM/racetrack-database,
+# itself from OpenStreetMap data,
+# (c) OpenStreetMap contributors, ODbL 1.0, https://www.openstreetmap.org/copyright. This file is made
+# available under the ODbL 1.0.
+# Race track "race_monza": a real circuit at 1:20 (openspec change add-race-track, design.md section 1).
+# SIMULATOR ONLY. Generated, not edited: track_from_centerline.py Monza.csv race_monza.yaml --name race_monza --finish-offset 0.07
+# 289.5 m, one lane 0.65 m wide (edge lines 0.325 m either side of the centre line, line
+# centres), no centre line, barriers 0.30 m high 0.5 m beyond each edge line (sim.track).
+# Fit: 46 pieces, largest distance from a CSV point to the centre line 7.7 cm,
+# 95th percentile 3.8 cm, smallest radius 0.650 m (the minimum is 0.585 m).
+# Course frame: origin at the start of the main straight (the longest run of pieces of radius >= 30 m), x along it. A CSV point (x, y)
+# is at course frame (u, v) = R(-h) * ((x, y) / 20 - (-0.08659435, -14.545174344)), h = -4.640062651 rad,
+# R(a) the rotation by a; the driving direction is the CSV point order.
+format: 2
+name: race_monza
+frame_id: course
+
+style:
+  lane_width_m: 0.325     # centre line to edge line (line centres): a 0.65 m track
+  line_width_m: 0.03
+
+sim:
+  world_pose: {x: 2.0, y: -3.0, yaw_deg: 10.0}
+  start: start
+  track:
+    seed: 5
+    barrier_height_m: 0.30   # 6 m at scale: camera features and the 0.146 m depth-scan plane
+    barrier_gap_m: 0.5       # edge line centre to the barrier face
+
+markers:
+  dictionary: DICT_APRILTAG_36h11
+  size_m: 0.25
+  max_range_m: 2.5
+  # Pairs as in race_original.yaml: one marker each side at station s, 0.3 m beyond the edge line, both
+  # facing the camera of a rover on the lane 1.2 m before s. Pairs about 20 m before the corners with a
+  # radius of 3.0 m or less (places view_brake_N), the others in steps of at most 25 m where a
+  # pair can stand (largest gap 26.15 m), a
+  # pair at s 12 (seen from the place start) and one before the finish place (s 4).
+  list:
+    # pair 1, s 12 (fixed)
+    - {id: 1, x: 12.047, y: -0.149, z: 0.25, facing_deg: -155.9}
+    - {id: 2, x: 11.887, y: -1.388, z: 0.25, facing_deg: 140.2}
+    # pair 2, s 26.34 (fill)
+    - {id: 3, x: 26.216, y: -2.508, z: 0.25, facing_deg: -158.4}
+    - {id: 4, x: 26.006, y: -3.741, z: 0.25, facing_deg: 137.7}
+    # pair 3, s 40.68 (brake)
+    - {id: 5, x: 40.357, y: -4.863, z: 0.25, facing_deg: -158.0}
+    - {id: 6, x: 40.156, y: -6.097, z: 0.25, facing_deg: 138.1}
+    # pair 4, s 60.58 (fill)
+    - {id: 7, x: 60.007, y: -7.967, z: 0.25, facing_deg: -157.5}
+    - {id: 8, x: 59.818, y: -9.203, z: 0.25, facing_deg: 138.6}
+    # pair 5, s 78.73 (fill)
+    - {id: 9, x: 76.118, y: -10.333, z: 0.25, facing_deg: -158.1}
+    - {id: 10, x: 75.901, y: -11.564, z: 0.25, facing_deg: 138.0}
+    # pair 6, s 104.88 (brake)
+    - {id: 11, x: 89.82, y: -30.766, z: 0.25, facing_deg: 122.1}
+    - {id: 12, x: 88.57, y: -30.783, z: 0.25, facing_deg: 58.2}
+    # pair 7, s 121.3 (fill)
+    - {id: 13, x: 89.747, y: -47.157, z: 0.25, facing_deg: 121.9}
+    - {id: 14, x: 88.499, y: -47.23, z: 0.25, facing_deg: 58.0}
+    # pair 8, s 137.72 (brake)
+    - {id: 15, x: 94.76, y: -61.942, z: 0.25, facing_deg: 134.7}
+    - {id: 16, x: 93.544, y: -62.232, z: 0.25, facing_deg: 70.8}
+    # pair 9, s 155.44 (fill)
+    - {id: 17, x: 81.433, y: -68.975, z: 0.25, facing_deg: 31.6}
+    - {id: 18, x: 81.425, y: -67.725, z: 0.25, facing_deg: -32.2}
+    # pair 10, s 173.16 (fill)
+    - {id: 19, x: 71.278, y: -55.443, z: 0.25, facing_deg: -33.6}
+    - {id: 20, x: 72.409, y: -54.911, z: 0.25, facing_deg: -97.5}
+    # pair 11, s 190.87 (brake)
+    - {id: 21, x: 61.662, y: -40.801, z: 0.25, facing_deg: -21.6}
+    - {id: 22, x: 62.658, y: -40.045, z: 0.25, facing_deg: -85.5}
+    # pair 12, s 211.39 (fill)
+    - {id: 23, x: 49.286, y: -24.476, z: 0.25, facing_deg: -20.2}
+    - {id: 24, x: 50.239, y: -23.667, z: 0.25, facing_deg: -84.1}
+    # pair 13, s 231.91 (fill)
+    - {id: 25, x: 31.052, y: -18.308, z: 0.25, facing_deg: 20.9}
+    - {id: 26, x: 31.275, y: -17.078, z: 0.25, facing_deg: -43.0}
+    # pair 14, s 252.43 (fill)
+    - {id: 27, x: 10.854, y: -14.714, z: 0.25, facing_deg: 21.3}
+    - {id: 28, x: 11.068, y: -13.482, z: 0.25, facing_deg: -42.6}
+    # pair 15, s 269.94 (fill)
+    - {id: 29, x: -6.418, y: -11.751, z: 0.25, facing_deg: 21.1}
+    - {id: 30, x: -6.175, y: -10.525, z: 0.25, facing_deg: -42.8}
+    # pair 16, s 4 (fixed)
+    - {id: 31, x: 4.025, y: 0.539, z: 0.25, facing_deg: -151.0}
+    - {id: 32, x: 3.972, y: -0.71, z: 0.25, facing_deg: 145.1}
+
+roads:
+  - id: track
+    lanes: one
+    start: {x: 0.0, y: 0.0, yaw_deg: 0.0}
+    closed: true
+    pieces:
+      - {kind: arc, radius_m: 93.554044, angle_deg: -9.938011}   # s 0.00
+      - {kind: arc, radius_m: 2050.058043, angle_deg: 1.242438}   # s 16.23
+      - {kind: arc, radius_m: 0.671036, angle_deg: -17.072374}   # s 60.68
+      - {kind: arc, radius_m: 0.649986, angle_deg: -53.08578}   # s 60.88
+      - {kind: arc, radius_m: 0.649998, angle_deg: -25.957359}   # s 61.48
+      - {kind: arc, radius_m: 4.033765, angle_deg: 10.496002}   # s 61.78
+      - {kind: arc, radius_m: 0.738487, angle_deg: 85.715765}   # s 62.52
+      - {kind: arc, radius_m: 1.20258, angle_deg: 11.403111}   # s 63.62
+      - {kind: arc, radius_m: 6.323787, angle_deg: 8.704625}   # s 63.86
+      - {kind: arc, radius_m: 186.23764, angle_deg: -1.01178}   # s 64.82
+      - {kind: arc, radius_m: 13.924192, angle_deg: -17.35669}   # s 68.11
+      - {kind: arc, radius_m: 161.525575, angle_deg: -2.178221}   # s 72.33
+      - {kind: arc, radius_m: 15.247872, angle_deg: -65.063015}   # s 78.47
+      - {kind: arc, radius_m: 30.299276, angle_deg: -14.954605}   # s 95.78
+      - {kind: arc, radius_m: 427.746281, angle_deg: -2.302033}   # s 103.69
+      - {kind: arc, radius_m: 5.116262, angle_deg: 6.800842}   # s 120.88
+      - {kind: arc, radius_m: 1.201926, angle_deg: 9.533835}   # s 121.49
+      - {kind: arc, radius_m: 0.65, angle_deg: 44.765812}   # s 121.69
+      - {kind: arc, radius_m: 3.517725, angle_deg: 12.958672}   # s 122.19
+      - {kind: arc, radius_m: 3.874301, angle_deg: -10.536822}   # s 122.99
+      - {kind: arc, radius_m: 0.732406, angle_deg: -46.370115}   # s 123.70
+      - {kind: arc, radius_m: 0.860049, angle_deg: -13.323475}   # s 124.30
+      - {kind: arc, radius_m: 18.601141, angle_deg: 13.019848}   # s 124.50
+      - {kind: arc, radius_m: 244.467893, angle_deg: -2.485712}   # s 128.72
+      - {kind: arc, radius_m: 4.021865, angle_deg: -7.762788}   # s 139.33
+      - {kind: arc, radius_m: 3.580989, angle_deg: -92.582905}   # s 139.87
+      - {kind: arc, radius_m: 241.590277, angle_deg: -2.860543}   # s 145.66
+      - {kind: arc, radius_m: 2.465268, angle_deg: -6.229442}   # s 157.72
+      - {kind: arc, radius_m: 1.58245, angle_deg: -50.774878}   # s 157.99
+      - {kind: arc, radius_m: 7.705466, angle_deg: -7.976291}   # s 159.39
+      - {kind: arc, radius_m: 1910.258071, angle_deg: 0.457062}   # s 160.46
+      - {kind: arc, radius_m: 31.720615, angle_deg: 11.986455}   # s 175.70
+      - {kind: arc, radius_m: 8084.240016, angle_deg: -0.202246}   # s 182.34
+      - {kind: arc, radius_m: 8.994087, angle_deg: 6.218799}   # s 210.87
+      - {kind: arc, radius_m: 1.049036, angle_deg: 42.509047}   # s 211.85
+      - {kind: arc, radius_m: 6.276597, angle_deg: 8.635987}   # s 212.63
+      - {kind: arc, radius_m: 11.32454, angle_deg: -8.71625}   # s 213.58
+      - {kind: arc, radius_m: 5.32997, angle_deg: -54.606518}   # s 215.30
+      - {kind: arc, radius_m: 7.129745, angle_deg: 7.484007}   # s 220.38
+      - {kind: arc, radius_m: 1.534116, angle_deg: 34.31389}   # s 221.31
+      - {kind: arc, radius_m: 20.183734, angle_deg: 6.673176}   # s 222.23
+      - {kind: arc, radius_m: 2966.937838, angle_deg: 0.871615}   # s 224.58
+      - {kind: arc, radius_m: 7.852221, angle_deg: -8.381679}   # s 269.71
+      - {kind: arc, radius_m: 4.091709, angle_deg: -93.819004}   # s 270.86
+      - {kind: arc, radius_m: 8.036259, angle_deg: -46.293558}   # s 277.56
+      - {kind: arc, radius_m: 14.096222, angle_deg: -21.948894}   # s 284.06
+
+places:
+  - {name: start, road: track, lane: forward, s: 10.8}
+  # finish: on the offline race line (race_monza_race_line.csv: offset d 0.07 m at s 7). The line is
+  # the route's path in a race session and the lap's goal must lie on it (as race_original.yaml's finish).
+  - {name: finish, road: track, lane: forward, s: 7, offset: 0.07}
+  - {name: view_brake_1, road: track, lane: forward, s: 39.48}
+  - {name: view_brake_2, road: track, lane: forward, s: 103.68}
+  - {name: view_brake_3, road: track, lane: forward, s: 136.52}
+  - {name: view_brake_4, road: track, lane: forward, s: 189.67}

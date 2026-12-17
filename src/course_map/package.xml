@@ -13,6 +13,10 @@
   </description>
   <maintainer email="dev@example.com">Dev</maintainer>
   <license>Apache-2.0</license>
+  <!-- config/courses/race_monza.yaml and race_monza_race_line.csv (from OpenStreetMap data) -->
+  <license>ODbL-1.0</license>
+  <!-- test/fixtures/Monza.csv (TUMFTM racetrack-database, kept as downloaded) -->
+  <license>LGPL-3.0-only</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   <buildtool_depend>ament_cmake_python</buildtool_depend>

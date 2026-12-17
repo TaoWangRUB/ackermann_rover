@@ -66,8 +66,8 @@ NO_ONCOMING_TRAFFIC_SCENARIOS = ('both_lanes_blocked_then_clear', 'box_appears_o
                                  'pass_box_on_arc', 'pass_box_on_right_curve', 'pass_box_on_straight')
 ROVER_SPEED_SCENARIOS = ('drive_and_stop', 'goal_refused_unconfirmed', 'lane_keep_lap', 'stop_for_box',
                          'stop_for_box_abort', 'stop_on_cancel')
-# On the race track race_original (openspec change add-race-track); the others are on the hall.
-RACE_SCENARIOS = ('race_brake_to_place', 'race_lap_original')
+# On the race tracks race_original and race_monza (openspec change add-race-track); the others are on the hall.
+RACE_SCENARIOS = ('race_brake_to_place', 'race_lap_monza', 'race_lap_original')
 
 
 def test_the_scenarios_are_there():
@@ -77,7 +77,8 @@ def test_the_scenarios_are_there():
         'crossing_box_nearside', 'drive_and_stop', 'follow_slow_box', 'goal_refused_unconfirmed', 'lane_keep_lap',
         'low_object_in_lane', 'no_pass_in_junction', 'no_pass_near_goal', 'oncoming_box_during_pass', 'park_nose_in',
         'park_parallel', 'pass_box_at_lane_edge', 'pass_box_on_arc', 'pass_box_on_right_curve', 'pass_box_on_straight',
-        'race_brake_to_place', 'race_lap_original', 'stop_for_box', 'stop_for_box_abort', 'stop_on_cancel']
+        'race_brake_to_place', 'race_lap_monza', 'race_lap_original', 'stop_for_box', 'stop_for_box_abort',
+        'stop_on_cancel']
     assert scenario_names(SCENARIO_DIR) == [os.path.basename(f)[:-5] for f in PACKAGE_FILES]
 
 
@@ -85,7 +86,8 @@ def test_the_scenarios_are_there():
 def test_package_scenario_loads(path):
     sc = load_scenario(path, course_dir=COURSE_DIR)
     assert sc.name == os.path.basename(path)[:-5]
-    assert sc.course == ('race_original' if sc.name in RACE_SCENARIOS else 'hall')
+    assert sc.course == ('race_monza' if sc.name == 'race_lap_monza'
+                         else 'race_original' if sc.name in RACE_SCENARIOS else 'hall')
     assert sc.session.lane_controller == 'frenet'
     # The six older ones are the regression set at the rover's 0.30 m/s, where their limits are
     # set; the lane-borrow scenarios and every new one drive at the simulator's speed (2.0 m/s,
