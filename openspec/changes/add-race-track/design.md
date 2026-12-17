@@ -374,10 +374,19 @@ Full design with numbers and sources: `artifacts/ai/race-track/design.md` (2026-
   rule. Why: a fit whose two markers are shifted together passes the fit's own checks
   (they test the pair's spacing), and without the gate a filter that states 0.055 m moves
   0.27 m for a fit 0.5 m off along the lane, where covariance intersection moves nothing
-  (probe of the review of 2026-12-16). The gate refuses no fit that was recorded: the
+  (probe of the review of 2026-12-16). In the laps recorded before the gate was built the
   largest value at a first fit is 5.4 (96 first fits in 8 laps at 10 m/s, 6 of them with
-  drift). No fit of that wrong kind was recorded either (largest fit minus truth 0.082 m,
-  no loop closure): the gate is a precaution and is proven in the unit tests only.
+  drift), and no fit of that wrong kind was recorded (largest fit minus truth 0.082 m, no
+  loop closure): the gate is a precaution, proven in the unit tests.
+  What it costs, measured on its own build (2026-12-17, one drift lap at 10 m/s, tasks
+  6.10): the gate refused one first fit that was right (3.8 sigma: residual 0.32 m against
+  a stated 0.086 m along). The position error along the lane, 0.63 m by then, stayed for
+  2.5 s until the next pair was fused; the other 11 pairs were fused at once and the lap
+  passed. Cause: after the independent update the filter is surer than the odometry's
+  drift between two pairs allows (a scale error is not a state of the filter; its process
+  noise is for random error). Not changed. A filter that states its error honestly under
+  drift would make the gate free of this cost: the gap named above (the odometry's scale
+  as a state of the filter, not built).
   The node remembers the markers of the last fused fit only. Within a lap an earlier pair
   does not come back: a marker is stale 5.0 m of driving after it first appeared, and the
   nearest next pair is 8 m on (computed in the review). On a second lap in one session no

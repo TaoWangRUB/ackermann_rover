@@ -6,14 +6,67 @@
   (log/scenario_checks/race/test_P1.txt).
 - [x] 1.2 race_original.yaml loads; loop closes within 1 mm / 0.01 deg; all radii >= 0.585 m.
   Evidence: test_race_original_loads_and_closes (257.8 m, smallest radius 1.0 m).
-- [ ] 1.3 `sim.track`: world generated for race_original and race_monza; no texture wider than
+- [x] 1.3 `sim.track`: world generated for race_original and race_monza; no texture wider than
   8192 px; barriers >= 0.3 m from every lane (generator check + tests).
   race_original done (test_race_world_generated, test_race_barriers_clear_the_track: 226 barriers,
   least clearance 0.465 m; 215 floor tiles 500 px, barrier atlas 4096 x 1620 px); race_monza pending.
+  race_monza, 2026-12-17 (log/scenario_checks/monza/p2/, generator and tests, no session):
+  283 barriers, least clearance 0.379 m; 331 floor tiles of 500 px, barrier atlas 4096 x 1860 px.
+  The race world tests now run for both courses. One generator rule was added for it: a barrier
+  box that would stand within 0.30 m of another piece's edge line on its own side, while clear
+  of its own piece's, is left out, as the inside of a hairpin already is. Without it a 0.45 m
+  stub stood 0.296 m from the track in the inside pocket of Monza's first chicane and the
+  checker refused the world; the rule leaves out 2 boxes there. A gap that is too small is
+  still refused (test_barrier_too_close_refused unchanged). race_original comes out unchanged
+  (226 barriers, 0.465 m, generator time 0.78 against 0.77 s, measured); a hall has no track
+  barriers (read from the code: track_barriers runs only for sim.track).
+  race_monza, 2026-12-17 (dev container, log/scenario_checks/monza/p4/xml2/): the five tests
+  parametrised over both courses pass for race_monza, none skipped (test_race_world_generated,
+  test_race_barriers_clear_the_track, test_race_lane_map_one_lane_on_the_centre,
+  test_race_marker_pairs_visible, test_race_tile_paint_where_the_lines_are). 283 barriers,
+  least clearance 0.379 m (p4/tool_console2.txt); floor tiles of 500 px, barrier atlas
+  4096 x 1860 px (p2/world_stats.txt). Two boxes are left out by the generator's new rule
+  (pinned by test_race_monza_barriers_and_the_boxes_left_out; race_original: none). The
+  session of 3.4 ran on this world.
 - [x] 1.4 lane_map has one lane per race road, centre = road centre within 1 mm (test).
   Evidence: test_race_lane_map_one_lane_on_the_centre (also: the route graph is one directed cycle).
-- [ ] 1.5 track_from_centerline.py: Monza fit max error <= 0.10 m against the scaled CSV, closure
+- [x] 1.5 track_from_centerline.py: Monza fit max error <= 0.10 m against the scaled CSV, closure
   check passes, attribution header present (test on the CSV fixture).
+  2026-12-17 (log/scenario_checks/monza/p1/ and p2/; tooling and tests, no session):
+  scripts/track_from_centerline.py makes config/courses/race_monza.yaml from
+  test/fixtures/Monza.csv (TUM racetrack-database, with a notice file beside it). Measured:
+  46 pieces, largest distance from a centre line point to the course 7.7 cm (p95 3.8 cm), the
+  loop closed to 0.00001 mm after the snap, lap 289.46 m, smallest radius 0.650 m, the
+  attribution header in the file, and the file is what the tool makes (test: same text with the
+  numbers masked, markers and places the same bytes, centre line within 1 mm; not byte for byte:
+  host numpy 2.4.6 and the container's 1.26.4 give radii that differ in the last digits, the
+  centre lines by 0.23 mm at most; the file in the repo is the container's,
+  log/scenario_checks/monza/p3/).
+  16 marker pairs by race_original's rules, largest gap 26.15 m (race_original: 28 m).
+  The first version met the 0.10 m (8.0 cm) and was sent back by me: it turned gentle arcs
+  into straights and the heading change went into a neighbour 0.2 m long, a bend of 6.9 deg
+  at 1.66 m radius on the start/finish straight (2.2 m/s at 3 m/s^2 sideways, a braking
+  point Monza does not have); the start sat on the straight before the Ascari chicane and
+  the first chicane's braking pair 60 m before the corner. Added to the finish condition
+  for it (mine, both as tests):
+  - Where the centre line data is straight by the design's definition (radius above 600 m
+    at full scale, 30 m smoothing; evidence/analyse.py) the course's radius is 30 m or
+    more: 689 points checked, smallest 30.3 m (the first version: 1.66 m, the second 11.0 m).
+  - The course starts on the start/finish straight: the longest run of pieces of 30 m radius
+    or more, 60.7 m (the design measured 58.7 m; the straight before Ascari is 50.5 m).
+  Choices in the tool (mine and the agent's): a bend of at most 4 deg between two
+  near-straight pieces is merged into the longer neighbour (4 deg is the fit's own heading
+  tolerance); a piece of 27 to 30 m radius is lengthened to 30 m (one piece, 29.77 m, after
+  the Curva Grande at s 95.8); braking-zone pairs 20 m before corners of 3.0 m radius or less (the two
+  chicanes, Lesmo 2, Ascari), the Parabolica (4.1 m) is served by a 25 m pair 17 m before it.
+  The design's speed model on the new file (10 m/s, 3 m/s^2 all ways): lap 50.3 s, 87 m at
+  9.5 m/s or more (the prototype fit: 50.4 s, 72 m).
+  Python tests of the package on the host: 151, no failure (p2/junit.xml).
+  Met 2026-12-17 in the dev container (log/scenario_checks/monza/p4/xml2/: course_map 302
+  tests, 0 failures, 0 errors, 0 skipped; p4/tool_console2.txt): fit max 7.71 cm (p95 3.83),
+  loop closed to 0.0002 mm after the snap, attribution header test passes, the file is what
+  the tool makes (39.8 s). The file was made again with the finish place on the race line
+  (--finish-offset 0.07, see 3.4) and with the corrections of the review (4.3).
 ## 2. Simulator bring-up (2 m/s sim profile)
 - [x] 2.1 `start_sim_session.sh --course race_original` ends without FAILED; sim_doctor no FAIL;
   Nav2 lifecycle active; /scan, /lane_marking/pose, camera carry data.
@@ -43,12 +96,17 @@
   1.51 s, top 10.48 m/s, wheels 272 rad/s, PX4 setpoint 10.0, upright); needs the PX4 fork patch
   SIM_GZ_WH_SCALE (local branch sim/gz-wheel-scale) and the URDF wheel limit raised (Gazebo enforces
   it: 3.85 m/s with 100 rad/s, p0A_run.txt).
-- [ ] 3.2 Steps 3, 5, 7, 10 m/s: race_lap_original passes at each before raising the next; results
+- [x] 3.2 Steps 3, 5, 7, 10 m/s: race_lap_original passes at each before raising the next; results
   name mode (speed_rate) and profile (race, max_speed_mps).
   State 2026-12-15, Rover Speed Rate, race profile: 5 m/s PASS (lane centre V5a; race line
   section 5); 7 m/s 0 of 3 (5.3); 3 and 10 m/s not run. 10 m/s waits for section 6.
   State 2026-12-16: 5, 7 and 10 m/s pass (section 7: W5a, W5b, W7b; 10 m/s 7.6). 3 m/s was
   never run: the steps the user set on 2026-12-15 start at 5 m/s. Open: one lap at 3 m/s.
+  Met 2026-12-17 (log/scenario_checks/stop_ramp/r7/res_S3/result.json; PX4 Rover Speed Rate,
+  race profile at 3 m/s, no drift, on e5be031 with the gate): PASS, lane max 0.116 m (limit
+  0.197), stop 0.003 m along, top speed 3.01 m/s (limit 2.94), position confirmed in 1795 of
+  1795 samples, real-time factor 0.22 (counts by the user's decision of 2026-12-17, see
+  6.10). Not in the order the task names: 3 m/s was driven after 5, 7 and 10 m/s.
 - [x] 3.3 race_brake_to_place passes at 10 m/s.
   Finish condition, fixed 2026-12-16 before the change (design table: start -> place
   `pit_board` 45 m down the main straight, 10 m/s reached, then braking to a stop):
@@ -97,7 +155,20 @@
      findings, confirmed and fixed: a test compared the goal's x with the place's station
      (equal only on this straight; it now checks the place and its pose), and the text
      claimed a braking rate nothing judges.
-- [ ] 3.4 race_lap_monza passes at 10 m/s.
+- [x] 3.4 race_lap_monza passes at 10 m/s.
+  Met 2026-12-17 (log/scenario_checks/monza/p4/RESULTS.md and res/result.json; PX4 Rover
+  Speed Rate, race profile at 10 m/s, course race_monza with its race line, one lap, one
+  attempt, simulator only): PASS. Lane max 0.119 m (limit 0.186 m: the geometry of
+  race_lap_original with the 0.65 m bend), stop 0.010 m along and 0.003 m across, top speed
+  10.05 m/s on the start straight (limit 9.80), position confirmed in 1080 of 1080 samples,
+  no setpoint limited, lap 53.9 simulated seconds, real-time factor 0.195 (counts by the
+  user's decision of 2026-12-17, see 6.10). Unit tests on the same files, dev container:
+  course_map 302, driving_scenarios 462, robot_bringup 7, no failure, error or skip.
+  Made for it: race_monza_race_line.csv (tools/raceline_map.py --max-offset 0.10 on the
+  course file; largest offset 0.10 m), the finish place on that line (offset 0.07 m at s 7,
+  test_the_finish_place_lies_on_the_race_line), the scenario race_lap_monza.yaml (limits from
+  the geometry and the stack, as race_lap_original) and its guard tests. One lap only: no
+  drift lap and no second lap on this course (user, 2026-12-17: no repeated runs).
 - [x] 3.5 race_lap_drift runs; estimate_error reported (no limit).
   Finish condition, fixed 2026-12-16 before the run: the drift is a switch of the session,
   not of a scenario file, so this is race_lap_original on a session started with
@@ -138,7 +209,7 @@
   0.40, 0.36, 0.37, so indicative; PASS runs on record at this profile 0.074 to 0.138 m, the
   four in Rover Speed Rate 0.082 to 0.092 m at RTF 0.41 to 0.49). No trend of the clearance
   with the real-time factor in the record. log/scenario_checks/race_secure/hall_compare.txt.
-- [ ] 4.3 A reviewer who did not do the work checks the diff against these tasks.
+- [x] 4.3 A reviewer who did not do the work checks the diff against these tasks.
   P0/P1 reviewed 2026-12-14: no finding against the defaults (hall and rover values unchanged
   without --race-wheels; no PX4 parameter left behind through the scripts, S1_params.txt).
   Fixed from it: a race-wheels session fits no scenario (run_scenario.sh, runner.py, tests),
@@ -155,6 +226,38 @@
   every limit that are all blocked count as "one that stays" (no test: the candidates' layout
   hardly leaves a gap between the room and the limit); the curvature overload of the speed
   profile resets its reach speed. Left open: task 6.7.
+  Final review 2026-12-17 (an agent that had not seen the work, reading only; scope: the
+  Monza tool, course file and tests, the barrier rule in geometry.py, race_lap_monza and its
+  guard tests, the gate of commit 1bc511d, and these tasks). Clean: the gate's maths and its
+  isolation (hall and rover sessions do not reach it), no hall or rover file touched, the
+  limits of race_lap_monza recompute. Findings, each checked by me in the code:
+  - The barrier rule looks at every other piece of the road, not only a neighbouring bend,
+    and drops whole boxes: two legs of a road closer than 0.3 m (line to barrier) would lose
+    the barriers between them and the course would be accepted. Confirmed, not changed (no
+    such course exists; a limit along the road would need a number without a reference).
+    Said in the code; the boxes left out are now pinned by a test for both courses
+    (race_monza: two, right of the main straight's last 3 m before the first chicane;
+    race_original: none).
+  - That test only printed the boxes left out: it now asserts them. The marker test asserted
+    little for Monza: it now pins 16 pairs and the five view places.
+  - Comments that did not match the code or the file, corrected: the piece the tool
+    lengthens is after the Curva Grande (s 95.8), not at the Ascari exit; the lengthening
+    runs only after a merge; the output has arcs only; the braking window; the course file
+    said "steps of at most 25 m" where one gap is 26.15 m (it now states the largest gap);
+    FOREIGN_TRACK_M's sum is 1.11 m, taken as 1.2.
+  - The fit's constants (heading tolerance, penalty and closure weights, shortest piece) are
+    the prototype's and not derived: said so in the tool; what they must achieve is tested
+    on the output (fit within 0.10 m, loop closed, straights straight).
+  - Attribution: the source's address added to the course file's header, the LGPL's to the
+    notice, the attribution lines to the race line file, ODbL-1.0 and LGPL-3.0-only to
+    package.xml beside Apache-2.0. Left for the user: whether a file derived from the
+    LGPL-3.0 repository may be offered under the ODbL alone (decision of 2026-12-13).
+  - Not changed: the braking radius of 3.0 m (the Parabolica, 4.1 m, and Lesmo 1, 3.6 m,
+    get no braking pair of their own; 1.5), the fit's unused straight branches, the braking
+    window not being cyclic (no effect on this file).
+  - A guard test of mine named race_original for the Monza scenario (3 failures in the
+    first container run, log/scenario_checks/monza/p4/first_test/): it now takes the
+    scenario's course and also checks that a session on the other race track is refused.
 - [x] 4.5 Tests that hold "race off = nothing changes": `RaceOff.DefaultGivesTheSamePlanAsBefore`
   and `RaceOff.KnownRaceLineChangesNothingOverADrive` (same commands and plans over a drive with
   and without a known race line; frenet test_race.cpp);
@@ -635,7 +738,7 @@
      work: points 1, 2 and 5 without a finding; its two findings on the tests (the plan taken
      was not checked to be within reach; the old start state's branch was no longer driven)
      were confirmed in the code and are fixed.
-- [ ] 6.9 A command of zero at race speed is still a step (from 6.3 and 6.4): the
+- [x] 6.9 A command of zero at race speed is still a step (from 6.3 and 6.4): the
   controller's stop branches (end of the path, hold for an obstacle or for the view, stop
   point reached), Nav2's zero command after a controller failure and the zero at a
   cancelled goal. Measured in 6.4, item 2: a step to zero from 5 and 8 m/s spins the
@@ -751,7 +854,13 @@
     and race_brake_to_place PASS (0.100 m, stop 0.005 m off), no setpoint limited in
     either session, but at a real-time factor of 0.30: they do not count. Item 5 stays
     open for these two.
-- [ ] 6.10 Odometry drift at race speed (from 3.5): with a scale error of 1 % and a heading
+  - Item 5 met, 2026-12-17: by the user's decision of that day (see 6.10) a lap below a
+    real-time factor of 0.40 counts with its factor recorded. The r6 laps above are those
+    laps: race_lap_original PASS 0.127 m at 0.298, race_brake_to_place PASS 0.100 m at
+    0.299, no setpoint limited in either, the hall lane keep PASS 0.0211 m at 0.515. The
+    limiter (px4_bringup) has not changed since. One more 10 m/s lap on the later build
+    with the gate (r7 E1, with drift): PASS, no setpoint limited.
+- [x] 6.10 Odometry drift at race speed (from 3.5): with a scale error of 1 % and a heading
   drift of 0.05 deg per metre the 10 m/s lap leaves the lane in T1, 50 m after the start;
   the position error along the lane grew to 0.45 m without a correction and the position
   stayed "confirmed". Not investigated: whether the marker pairs on the straight were
@@ -1042,6 +1151,16 @@
     not count (user, 2026-12-16: fewer runs, none that cannot count).
   This is not the finish condition yet: a lap counts at a real-time factor of 0.40 or more,
   and the drift lap is asked for twice.
+  Decided by the user on 2026-12-17 ("below 0.40 I stop there and run nothing more. why?
+  can't you go with it?"; my reading, told to the user the same day): a lap below a
+  real-time factor of 0.40 counts for the open items of this change (6.9 item 5, 6.10
+  items 3 and 4, 7.3, 3.2), with its factor written beside the result and nothing else
+  heavy running beside it. Background: 0.40 is the session check's line since 2026-12-11
+  (Nav2's controller and velocity smoother are paced on wall time, so a slow run has more
+  control cycles per simulated second), not a physical limit. Laps at 0.26 to 0.37 measured
+  the same lane error as laps at 0.42 to 0.43 (7 m/s: 0.123 and 0.123 m against 0.130 m;
+  10 m/s without drift: 0.118 to 0.128 m against 0.138 m). The one low-factor lap that
+  failed (0.208 m at 0.31) ran beside a review agent. The session check is unchanged.
   Review of item 9 (2026-12-16, an agent that had not seen the work): the update is a
   correct Kalman update (it reproduced 0.0719 m and the variance), hall and rover sessions
   do not reach it. Its findings, each checked by me, and what was done:
@@ -1082,6 +1201,31 @@
   My first version of that test had the rover standing and expected the same pull; it
   measured 0.003 m, because the tracker already takes the poses of a standing rover as one
   view (same_view_xy_m). The test was wrong, not the node.
+  Closed 2026-12-17 (PX4 Rover Speed Rate, race profile at 10 m/s; laps below a real-time
+  factor of 0.40 count by the user's decision above):
+  - Item 3 (the drift lap, twice): r6 E PASS (lane max 0.139 m, stop -0.036 m, 13 of 13
+    pairs among the landmarks, factor 0.271) and r6 F PASS (0.128 m, -0.021 m, 13 of 13,
+    0.276), on the build with items 1 to 9. A fit on a marker farther than 5 m is refused
+    by the node's rule (unit test of marker_fit_radius_m); it was counted in the r5 laps,
+    not again in r6.
+  - Item 4: r6 B PASS without drift (0.127 m, 0.298), the hall lane keep PASS 0.0211 m.
+  - The gate (added after r6, from the review) on its own build, one drift lap, r7 E1
+    (log/scenario_checks/stop_ramp/r7/, RESULTS.md and res_E1/result.json): PASS, lane max
+    0.126 m, stop -0.035 m, top speed 9.94 m/s, position confirmed in 936 of 936 samples,
+    13 of 13 pairs among the landmarks, factor 0.216.
+    What the gate did in that lap: it refused the first fit of ONE pair (21, 22, at sim
+    111.43: residual +0.32 m against a filter sigma of 0.086 m along, 3.8 sigma), a fit
+    that was right. The position error along had grown to 0.63 m by then (largest of the
+    lap, at sim 111.15; r6: 0.30 and 0.32 m); it stayed until the next pair (23, 24) was
+    fused 2.5 s later, which brought it to 0.08 m. The other 11 pairs were fused at
+    weight 1.000. So my earlier statement, "the gate would have refused none of the 96
+    recorded first fits (largest 5.4 against 9.21)", does not carry over to the build with
+    item 9: the Kalman update leaves the filter surer after each pair than the drift
+    between two pairs allows (the review of 2026-12-17 had named this as a hypothesis).
+    Not changed: the lap passes all its judges, and a second lap or a retuned filter was
+    not run (user, 2026-12-17: close the task, no repeated runs). It is the known gap of
+    D16 (the filter is too sure; the odometry's scale is not a state), now with a
+    measured case.
 ## 7. From 5 m/s to 10 m/s in steps (user, 2026-12-15)
 Finish condition of a step V (5, 6, 7, 8, 9, 10 m/s): race_lap_original passes its judges at
 `--race-speed V` in Rover Speed Rate, at a real-time factor of at least 0.40, in two laps; the
@@ -1133,12 +1277,15 @@ by the lead from every result.json (verdict, real-time factor, lane max).
   Open: two laps at a real-time factor of 0.40 or more.
   Met 2026-12-16 on a4c9106: W6b PASS 0.121 m (0.433), W6c PASS 0.119 m (0.434); W6a PASS
   0.119 m (0.380), indicative.
-- [ ] 7.3 7 m/s (0 of 3 on 2026-12-14, task 5.3). With D9 and D10: one lap PASS, lane max
+- [x] 7.3 7 m/s (0 of 3 on 2026-12-14, task 5.3). With D9 and D10: one lap PASS, lane max
   0.149 m, real-time factor 0.28 (indicative, steer_ff/ S2). On c457262: V7a PASS 0.122 m
   (0.38), V7b PASS 0.125 m (0.35), V7c PASS 0.127 m (0.38), indicative. Open: two laps at
   0.40 or more.
   2026-12-16 on a4c9106: W7b PASS 0.130 m (0.424), valid; W7a PASS 0.123 m (0.371) and W7c
   PASS 0.123 m (0.370), indicative. Still open: a second lap at 0.40 or more.
+  Met 2026-12-17 by the user's decision of that day (see 6.10: a lap below 0.40 counts with
+  its factor recorded): three laps PASS on a4c9106, 0.130 m (0.424), 0.123 m (0.371) and
+  0.123 m (0.370). Not driven again on the later builds (stop ramp, drift correction).
 - [x] 7.4 8 m/s. With D9 and D10: one lap PASS, lane max 0.163 m, real-time factor 0.35
   (indicative, steer_ff/ S3). On c457262: V8a PASS 0.118 m (0.36), V8b PASS 0.123 m (0.36),
   V8c PASS 0.125 m (0.37), indicative. Open: two laps at 0.40 or more.
