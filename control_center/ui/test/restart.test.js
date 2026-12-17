@@ -30,26 +30,21 @@ const withSupervisor = (state) => {
 describe('the choices', () => {
   test('the scopes of the rover supervisor, in this order, never the monitor', () => {
     assert.deepEqual(RESTART_CHOICES.map((c) => c.scope),
-      ['all', 'tracking_camera', 'depth_camera', 'slam', 'navigation', 'px4_link']);
+      ['tracking_camera', 'slam', 'navigation']);
     assert.deepEqual(RESTART_CHOICES.map((c) => c.label),
-      ['Everything', 'Cameras', 'Depth camera', 'Mapping', 'Navigation', 'Flight controller link']);
+      ['Cameras', 'Mapping', 'Navigation']);
   });
 
   test('the confirm text says how long, whether the map starts again, and no arming', () => {
     const confirm = Object.fromEntries(RESTART_CHOICES.map((c) => [c.scope, confirmText(c)]));
-    assert.match(confirm.all, /about 8 minutes\. Starts a new map\./);
     assert.match(confirm.tracking_camera, /about 8 minutes\. Starts a new map\./);
-    assert.match(confirm.depth_camera, /About 1 minute\. Map and navigation keep running\./);
     assert.match(confirm.slam, /about 7 minutes\. Starts a new map\./);
     assert.match(confirm.navigation, /about 5 minutes\./);
-    assert.match(confirm.px4_link, /About 2 minutes\./);
     for (const [scope, text] of Object.entries(confirm)) {
       assert.match(text, /cannot be armed until it is back/, scope);
       assert.doesNotMatch(text, /systemctl|\.service|rover-|XRCE|DDS|SLAM/, scope);
     }
-    for (const scope of ['depth_camera', 'navigation', 'px4_link']) {
-      assert.doesNotMatch(confirm[scope], /new map/, scope);
-    }
+    assert.doesNotMatch(confirm.navigation, /new map/);
   });
 });
 
@@ -59,7 +54,7 @@ describe('when the buttons are enabled', () => {
       const view = buildRestartView({ health: health(name), link: LIVE });
       assert.equal(view.disabledReason, '', name);
       assert.equal(view.canRestart, true, name);
-      assert.equal(view.choices.length, 6, name);
+      assert.equal(view.choices.length, 3, name);
     }
     assert.equal(restartDisabledReason({ health: withSupervisor('gave_up'), link: LIVE }), '');
   });

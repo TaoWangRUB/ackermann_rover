@@ -90,10 +90,6 @@ FIRST_SUMMARY_S = 60.0
 
 BLOCKING_STEP_S = 300.0  # limit for a `systemctl stop` (four units, each up to 60 s)
 QUICK_STEP_S = 30.0      # limit for a --no-block command
-# Limit for the `systemctl stop` of the whole stack. The longest After= chain
-# is five units (nav2 or recorder, slam, d435i, t265, base), each up to its
-# TimeoutStopSec=60: 300 s, margin.
-STACK_STOP_STEP_S = 360.0
 
 
 # ── Units ────────────────────────────────────────────────────────────────
@@ -556,28 +552,21 @@ def render_state(state, updated, mode):
 # Nothing from the file reaches a command line except through this table.
 REQUEST_MAX_AGE_S = 60.0     # older, or further in the future: not carried out
 REQUEST_ID_MAX_BYTES = 128
-STACK_PART = 'stack'         # part id of the whole-stack restart in the state file
-STACK_LABEL = 'the rover software'
-# The T265 is in it: the same 20 s between its stop and its start.
-STACK_PAUSE_S = 20.0
-# The T265 group's time, which is the longest chain that restarts in it.
-STACK_SETTLE_S = 480.0
-# Never restarted from the page: the monitor carries the telemetry and the
-# disarm command and is the command path itself; the container holds it.
-NOT_FROM_PAGE = (_CONTAINER, 'rover-monitor.service')
 
-# scope -> part. STACK_PART: every unit of UNITS but NOT_FROM_PAGE, stopped
-# together, a pause, started together. Any other part: the action the
-# supervisor itself takes on that part (the T265 group's stop / pause / start,
-# else a restart of the part's unit; systemd brings along what is PartOf= or
-# Requires= it).
+# scope -> part: the action the supervisor itself takes on that part.
+#   tracking_camera  both cameras, mapping and navigation: the T265 group's
+#                    stop / 20 s pause / start (rover-d435i and rover-slam are
+#                    PartOf= rover-t265, rover-nav2 PartOf= rover-slam)
+#   slam             mapping and navigation: a restart of rover-slam, rover-nav2
+#                    follows through PartOf=
+#   navigation       navigation only: a restart of rover-nav2
+# No PX4 unit is PartOf=, Requires= or BindsTo= any of these, so none of them
+# touches the link to the flight controller or the drive mode. The container,
+# the health monitor and the PX4 units are never restarted from the page.
 RESTART_SCOPES = OrderedDict([
-    ('all', STACK_PART),
     ('tracking_camera', 'tracking_camera'),
-    ('depth_camera', 'depth_camera'),
     ('slam', 'slam'),
     ('navigation', 'navigation'),
-    ('px4_link', 'px4_link'),
 ])
 
 _REQUEST_KEYS = ('id', 'scope', 'requested')
@@ -681,7 +670,7 @@ class Policy(object):
         self._unit_rows = tuple(unit_rows)
         # No settle time ends later than this after now; a stored one that
         # does is not believed (see _expire).
-        self._max_hold = max([u.settle_s for u in units] + [60.0, STACK_SETTLE_S]) + 60.0
+        self._max_hold = max([u.settle_s for u in units] + [60.0]) + 60.0
 
         # History that outlives a supervisor restart (see history()).
         self.attempts = {}      # type: Dict[str, List[float]]
@@ -862,25 +851,6 @@ class Policy(object):
         part = RESTART_SCOPES[req.scope]
         text = 'restarting %s (asked from the page)'
         why = 'operator request %s, scope %s' % (req.id or '(no id)', req.scope)
-        if part == STACK_PART:
-            group = [o for o in obs.values()
-                     if o.spec.name in self._specs and o.spec.name not in NOT_FROM_PAGE]
-            if not group:
-                return None, 'none of its units is installed here'
-            names = tuple(o.spec.name for o in group)
-            steps = []      # type: List[Step]
-            failed = tuple(o.spec.name for o in group if o.cls == 'failed')
-            if failed:
-                # A unit that hit its start limit refuses a start until then.
-                steps.append(Step('systemctl', ('reset-failed',) + failed, QUICK_STEP_S))
-            # One stop and one start: systemd orders them by the units' own
-            # After=, so the mode node stops before the PX4 link.
-            steps.append(Step('systemctl', ('stop',) + names, STACK_STOP_STEP_S))
-            steps.append(Step('wait', (), STACK_PAUSE_S))
-            steps.append(Step('systemctl', ('start', '--no-block') + names, QUICK_STEP_S))
-            affects = tuple(o.spec.part for o in group)
-            return Action(STACK_PART, TARGET, text % STACK_LABEL, why, tuple(steps),
-                          STACK_SETTLE_S, affects), ''
         o = obs.get(part)
         if o is None:
             return None, 'its unit (%s) is not installed here' % self._by_part[part].name
@@ -898,7 +868,7 @@ class Policy(object):
         """As _begin(), without counting a try."""
         self._current = action
         self._last = {'part': action.part, 'text': action.text, 'ended': None,
-                      'good_logged': False, 'affects': action.affects}
+                      'good_logged': False}
         touched = set((action.part,) + tuple(action.affects))
         for key in list(self._since):
             if key[0] in touched:
@@ -993,7 +963,7 @@ class Policy(object):
                             % (part, GOOD_RESET_S / 60.0))
         last = self._last
         if (last is not None and last['ended'] is not None and not last['good_logged']
-                and self.mode == 'active' and _last_good(obs, last)):
+                and self.mode == 'active' and part_good(obs, last['part'])):
             last['good_logged'] = True
             logs.append('%s: good again %.0f s after the action'
                         % (last['part'], now - last['ended']))
@@ -1135,7 +1105,7 @@ class Policy(object):
             if not showing:
                 settling = now < self.hold_until.get(last['part'], 0.0)
                 showing = (now - last['ended'] < SHOW_ACTION_S
-                           or (settling and not _last_good(obs, last)))
+                           or (settling and not part_good(obs, last['part'])))
             if showing:
                 acting_on, text = last['part'], last['text']
         waiting = []
@@ -1190,13 +1160,3 @@ def part_good(obs, part):
     # type: ('OrderedDict[str, _Obs]', str) -> bool
     o = obs.get(part)
     return o is not None and o.good is True
-
-
-def _last_good(obs, last):
-    # type: ('OrderedDict[str, _Obs]', Dict[str, Any]) -> bool
-    """The part of the last action is good again. The whole stack is no unit
-    of its own: it is good when every part it restarted is."""
-    if last['part'] == STACK_PART:
-        parts = [p for p in last.get('affects', ()) if p in obs]
-        return bool(parts) and all(part_good(obs, p) for p in parts)
-    return part_good(obs, last['part'])

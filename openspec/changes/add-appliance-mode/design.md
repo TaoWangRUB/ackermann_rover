@@ -322,9 +322,15 @@ where to reconnect. The rover-hosted Control Center's mirror bridge carries
 
 ### D8. Restart from the page
 
-The operator restarts the stack, whole or in parts, from a Restart card on
-the page, mainly when a camera stops. Nav2 needs about 4.5 minutes after a
-start, so a part that can restart alone has its own button.
+The operator restarts parts of the stack from a Restart card on the page,
+mainly when a camera stops. Three parts, by the owner's decision: both
+cameras, mapping, navigation. Nav2 needs about 4.5 minutes after a start, so
+navigation has its own button. A PX4 unit restarts only where systemd ties it
+to one of these parts; none is tied (no PX4 unit is `PartOf=`, `Requires=` or
+`BindsTo=` rover-t265, rover-d435i, rover-slam or rover-nav2;
+rover-px4-bringup only `Wants=` rover-t265, which starts the camera with it
+and does not stop it with the camera), so no scope touches the flight
+controller link or the drive mode.
 
 Chain: button with a confirm step -> `POST /api/command`, `cmd_type:
 "restart"`, `params: {scope}` -> gate -> `CMD_RESTART` (14) on
@@ -341,20 +347,19 @@ own actions. rover_monitor gets no new rights and calls no `systemctl`.
 Scopes, a fixed table in `supervisor_policy.RESTART_SCOPES`; nothing from the
 file reaches a command line except through it:
 
-| Scope | Steps | Settle |
-|---|---|---|
-| `all` (part id `stack`) | one `systemctl stop` of every unit of UNITS but rover-container and rover-monitor that the target wants, wait 20 s, one `start --no-block` of the same units (a `reset-failed` first for any that failed) | 480 s |
-| `tracking_camera` | the supervisor's T265 group action | 480 s |
-| `depth_camera` | `restart --no-block rover-d435i.service` | 60 s |
-| `slam` | `restart --no-block rover-slam.service` (Nav2 follows, PartOf) | 420 s |
-| `navigation` | `restart --no-block rover-nav2.service` | 270 s |
-| `px4_link` | `restart --no-block rover-xrce.service` (mode node follows, Requires) | 90 s |
+| Scope | Page label | Steps | Settle |
+|---|---|---|---|
+| `tracking_camera` | Cameras | the supervisor's T265 group action: `stop` rover-t265, rover-d435i, rover-slam, rover-nav2, wait 20 s, `start --no-block` the same four (both cameras, mapping, navigation) | 480 s |
+| `slam` | Mapping | `restart --no-block rover-slam.service` (Nav2 follows, PartOf) | 420 s |
+| `navigation` | Navigation | `restart --no-block rover-nav2.service` | 270 s |
 
-A unit that failed gets `reset-failed` and `start` instead of `restart`, as in
-the supervisor's own unit rows. `affects` is the UNITS table's, for `stack`
-the parts of all its units. The monitor and the container are never
-restarted from the page: the monitor carries telemetry and the disarm
-command and is the command path itself.
+Any other scope (among them `all`, `depth_camera` and `px4_link` of the
+card's first version) is refused as unknown by the gate, rover_monitor and
+the supervisor. A unit that failed gets `reset-failed` and `start` instead of
+`restart`, as in the supervisor's own unit rows. `affects` is the UNITS
+table's. The monitor, the container and the PX4 units are never restarted
+from the page: the monitor carries telemetry and the disarm command and is
+the command path itself.
 
 The supervisor refuses a request, never queues it, when its mode is not
 `active`, the pause file exists, it holds (`armed`, `was_armed`,
@@ -364,8 +369,7 @@ A request may run during another part's settle time, uses none of the part's
 tries and leaves `gave_up` alone. Once begun it is an action like any other:
 its steps hold while armed or paused, `action_done` applies the settle time,
 the symptom clocks of the touched parts start again. The state file shows
-`acting_on=stack` for the whole stack until all its parts are good again or
-the settle time ends.
+`acting_on=<part>` until the part is good again or the settle time ends.
 
 telemetry_publisher refuses (ACK_REJECTED, plain reason) before writing:
 unknown scope; armed, or PX4 silent and last heard armed; `supervisor.state`
@@ -376,13 +380,14 @@ state file's `hold` key, parsed for this); `acting_on` not empty.
 Control Center gate: `restart` refused with stale telemetry or while armed,
 as `set_network_mode`. Page: one Restart card, a button per scope with a
 confirm step that says what restarts and for how long (upper bounds from the
-settle table; mapping, cameras and everything start a new map, since
+settle table: cameras up to about 8 minutes, mapping up to about 7,
+navigation up to about 5; cameras and mapping start a new map, since
 `ROVER_RTABMAP_DELETE_DB` defaults to true). Buttons are disabled with the
 reason when telemetry is not live, the rover is armed, or
 `Readiness.supervisor_state` is missing, `off`, `dry-run`, `paused` or
 `acting`. The rover's answer comes back as a toast. The readiness strip shows
-`RECOVERING_STACK` ("The rover is restarting its software.") and no other
-part's item while the whole stack restarts.
+the restarted part's `RECOVERING_*` item, as for the supervisor's own
+actions.
 
 Nothing in this sends an arm, a mode change or a drive command; the units
 start exactly as at boot.

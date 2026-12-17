@@ -42,8 +42,8 @@ inline constexpr char kRefusedPaused[] =
   "The rover's supervisor is paused (someone is working on the rover by hand): "
   "nothing is restarted from the page.";
 
-// "all", "tracking_camera", "depth_camera", "slam", "navigation", "px4_link",
-// exactly: the supervisor's table (supervisor_policy.RESTART_SCOPES).
+// "tracking_camera", "slam", "navigation", exactly: the supervisor's table
+// (supervisor_policy.RESTART_SCOPES).
 bool is_valid_scope(const std::string & scope);
 
 // What the rover knows when the command arrives.

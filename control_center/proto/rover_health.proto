@@ -164,10 +164,11 @@ message SetNetworkMode {
 // --- v1.6.0: restart from the page (appliance mode, design D8) ---
 
 // A restart of the rover's software, carried out by the supervisor on the
-// rover. Never the health monitor or the container. Refused while armed and
-// where no supervisor runs (simulator, tmux mode).
+// rover. Never the health monitor, the container or the flight controller
+// link. Refused while armed and where no supervisor runs (simulator, tmux mode).
 message Restart {
-  // "all" | "tracking_camera" | "depth_camera" | "slam" | "navigation" | "px4_link"
+  // "tracking_camera" (both cameras, with mapping and navigation) | "slam"
+  // (mapping, with navigation) | "navigation"; any other scope is refused
   string scope = 1;
 }
 

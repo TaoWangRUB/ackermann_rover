@@ -17,7 +17,9 @@ from proto import rover_health_pb2 as pb
 from tests import health_samples as samples
 from tests.test_network_mode import STALE_THRESHOLD_S, FakeMqtt, _cache_with, _command
 
-SCOPES = ["all", "tracking_camera", "depth_camera", "slam", "navigation", "px4_link"]
+SCOPES = ["tracking_camera", "slam", "navigation"]
+# Scopes of the first version of the card: a page that still sends one is refused.
+REMOVED_SCOPES = ["all", "depth_camera", "px4_link"]
 ACCEPTED = (True, "Restart preconditions met")
 ARMED = (False, "Disarm before restarting: the rover restarts nothing while it is armed.")
 STALE = (False, "Telemetry stale — cannot restart")
@@ -60,32 +62,38 @@ def test_each_scope_is_accepted_while_disarmed(scope):
 @pytest.mark.parametrize("health", [samples.network_armed(), samples.legacy_armed(),
                                     samples.armed_in_manual()])
 def test_armed_refuses(health):
-    assert gate({"scope": "depth_camera"}, health) == ARMED
+    assert gate({"scope": "navigation"}, health) == ARMED
 
 
 def test_stale_or_no_telemetry_refuses():
-    assert gate({"scope": "all"}, samples.network_home(), age_s=STALE_THRESHOLD_S + 1) == STALE
-    assert gate({"scope": "all"}, samples.network_armed(), age_s=STALE_THRESHOLD_S + 1) == STALE
-    assert gate({"scope": "all"}, None) == STALE
+    assert gate({"scope": "slam"}, samples.network_home(), age_s=STALE_THRESHOLD_S + 1) == STALE
+    assert gate({"scope": "slam"}, samples.network_armed(), age_s=STALE_THRESHOLD_S + 1) == STALE
+    assert gate({"scope": "slam"}, None) == STALE
 
 
 @pytest.mark.parametrize("params", [
-    {"scope": "monitor"}, {"scope": "container"}, {"scope": "stack"}, {"scope": "ALL"},
-    {"scope": " all"}, {"scope": ""}, {"scope": None}, {"scope": ["all"]}, {}, None, ["all"],
+    {"scope": "monitor"}, {"scope": "container"}, {"scope": "stack"}, {"scope": "SLAM"},
+    {"scope": " slam"}, {"scope": ""}, {"scope": None}, {"scope": ["slam"]}, {}, None, ["slam"],
 ])
 def test_a_scope_outside_the_table_refuses(params):
     allowed, reason = gate(params, samples.network_home())
     assert not allowed
-    assert reason.startswith("Restart scope must be one of all, tracking_camera,")
+    assert reason.startswith("Restart scope must be one of tracking_camera, slam, navigation,")
+
+
+@pytest.mark.parametrize("scope", REMOVED_SCOPES)
+def test_a_removed_scope_refuses(scope):
+    assert gate({"scope": scope}, samples.network_home()) == (
+        False, f"Restart scope must be one of tracking_camera, slam, navigation, got {scope!r}")
 
 
 @pytest.mark.parametrize("health", [
     samples.check_battery_dark(),   # blockers for Arm do not stop a restart
-    samples.check_px4_link(),       # the flight controller link may be what needs it
+    samples.check_px4_link(),       # a missing flight controller does not stop it either
     samples.starting(),
 ])
 def test_only_armed_and_stale_refuse(health):
-    assert gate({"scope": "px4_link"}, health) == ACCEPTED
+    assert gate({"scope": "navigation"}, health) == ACCEPTED
 
 
 # ── Gateway ──────────────────────────────────────────────────────────
@@ -115,17 +123,18 @@ def test_published_once_on_the_restart_topic_with_qos_2(scope):
 def test_the_shipped_config_names_the_topic_and_a_config_without_it_works():
     cfg = yaml.safe_load(CONFIG.read_text())["cmd_gateway"]
     assert cfg["topics"]["restart"] == "rover/cmd/restart"
-    _, mqtt = send({"scope": "all"}, samples.network_home(), cfg)
+    _, mqtt = send({"scope": "slam"}, samples.network_home(), cfg)
     assert mqtt.published[0][0] == "rover/cmd/restart"
     del cfg["topics"]["restart"]
-    _, mqtt = send({"scope": "all"}, samples.network_home(), cfg)
+    _, mqtt = send({"scope": "slam"}, samples.network_home(), cfg)
     assert mqtt.published[0][0] == "rover/cmd/restart"
 
 
 def test_a_refused_restart_publishes_nothing():
-    refusal, mqtt = send({"scope": "all"}, samples.network_armed())
+    refusal, mqtt = send({"scope": "slam"}, samples.network_armed())
     assert refusal == f"Safety gate rejected: {ARMED[1]}"
     assert mqtt.published == []
-    refusal, mqtt = send({"scope": "monitor"}, samples.network_home())
-    assert refusal.startswith("Safety gate rejected: Restart scope must be one of")
-    assert mqtt.published == []
+    for scope in ["monitor"] + REMOVED_SCOPES:
+        refusal, mqtt = send({"scope": scope}, samples.network_home())
+        assert refusal.startswith("Safety gate rejected: Restart scope must be one of")
+        assert mqtt.published == []

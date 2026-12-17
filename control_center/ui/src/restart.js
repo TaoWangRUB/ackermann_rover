@@ -5,8 +5,10 @@
 //
 // The rover's supervisor carries a restart out (design D8 of
 // add-appliance-mode); the page only asks for it, after a confirm step. The
-// health monitor and the rover's container are never restarted from the
-// page: the monitor carries this page's telemetry and the Disarm command.
+// health monitor, the rover's container and the link to the flight controller
+// are never restarted from the page: the monitor carries this page's telemetry
+// and the Disarm command. None of the three choices touches the flight
+// controller link or the drive mode.
 //
 // A button is enabled while telemetry is live, the rover is disarmed (the
 // backend's gate refuses the same, cc/safety_gate.py) and the rover reports a
@@ -22,22 +24,10 @@ const NEW_MAP = 'Starts a new map.';
 // Restart.scope, in the order shown.
 export const RESTART_CHOICES = [
   {
-    scope: 'all',
-    label: 'Everything',
-    text: 'Cameras, mapping, navigation, the link to the flight controller, the recorder.',
-    takes: `Up to about 8 minutes. ${NEW_MAP}`,
-  },
-  {
     scope: 'tracking_camera',
     label: 'Cameras',
     text: 'Both cameras, and with them mapping and navigation.',
     takes: `Up to about 8 minutes. ${NEW_MAP}`,
-  },
-  {
-    scope: 'depth_camera',
-    label: 'Depth camera',
-    text: 'Only the depth camera.',
-    takes: 'About 1 minute. Map and navigation keep running.',
   },
   {
     scope: 'slam',
@@ -50,12 +40,6 @@ export const RESTART_CHOICES = [
     label: 'Navigation',
     text: 'Navigation only.',
     takes: 'Up to about 5 minutes.',
-  },
-  {
-    scope: 'px4_link',
-    label: 'Flight controller link',
-    text: 'The link to the flight controller and the drive mode.',
-    takes: 'About 2 minutes.',
   },
 ];
 

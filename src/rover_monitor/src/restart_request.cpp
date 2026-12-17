@@ -26,19 +26,15 @@ struct ScopeText
 
 // The supervisor's table (supervisor_policy.RESTART_SCOPES), in its order.
 constexpr ScopeText kScopes[] = {
-  {"all", "its software: cameras, map, navigation, the link to the flight controller and "
-    "the recorder"},
   {"tracking_camera", "both cameras, and with them the map and navigation"},
-  {"depth_camera", "the depth camera"},
   {"slam", "the map and navigation"},
   {"navigation", "navigation"},
-  {"px4_link", "the link to the flight controller and the drive mode"},
 };
 
-// A part id of the supervisor's state file, for "already restarting ...".
+// A part id of the supervisor's state file, for "already restarting ...". The
+// supervisor's own actions reach more parts than the page's scopes.
 std::string part_words(std::string_view part)
 {
-  if (part == "stack") {return "its software";}
   if (part == "tracking_camera") {return "the tracking camera";}
   if (part == "depth_camera") {return "the depth camera";}
   if (part == "slam") {return "the map";}
@@ -82,8 +78,7 @@ std::string refusal(const std::string & scope, const Facts & facts)
 {
   if (!is_valid_scope(scope)) {
     return "Unknown restart \"" + network::one_line(scope, kMaxQuotedBytes) +
-           "\": the rover knows all, tracking_camera, depth_camera, slam, navigation and "
-           "px4_link.";
+           "\": the rover knows tracking_camera, slam and navigation.";
   }
   // What PX4 last reported counts: armed and then silent is still armed.
   if (facts.armed) {

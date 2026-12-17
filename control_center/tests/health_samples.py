@@ -451,8 +451,8 @@ def network_gate_answer(health: pb.RoverHealth) -> tuple[bool, str]:
 
 
 def restart_gate_answer(health: pb.RoverHealth) -> tuple[bool, str]:
-    """The backend's answer to a restart (of the depth camera)."""
-    return gate_answer(health, "restart", {"scope": "depth_camera"})
+    """The backend's answer to a restart (of mapping)."""
+    return gate_answer(health, "restart", {"scope": "slam"})
 
 
 def as_page_fixture() -> dict[str, dict]:

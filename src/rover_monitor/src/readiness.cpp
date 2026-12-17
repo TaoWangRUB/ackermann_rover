@@ -28,9 +28,6 @@ constexpr char kPartDepthCamera[] = "depth_camera";
 constexpr char kPartTrackingCamera[] = "tracking_camera";
 constexpr char kPartSlam[] = "slam";
 constexpr char kPartNavigation[] = "navigation";
-// The whole stack but the container and the monitor, restarted on the
-// operator's request from the Control Center (design D8).
-constexpr char kPartStack[] = "stack";
 
 // --- Parts as the operator reads them (design D2) ---------------------------
 
@@ -108,14 +105,13 @@ public:
 
   bool acting() const {return live_ && !state_.acting_on.empty();}
 
-  // True when the part is being restarted right now; every part while the
-  // whole stack restarts.
+  // True when the part is being restarted right now.
   bool acting_on(std::string_view part) const
   {
     if (!acting() || part.empty()) {
       return false;
     }
-    if (state_.acting_on == part || state_.acting_on == kPartStack) {
+    if (state_.acting_on == part) {
       return true;
     }
     // Starting the tracking camera re-enumerates the USB hub it shares with
@@ -154,7 +150,6 @@ PartText part_text(std::string_view part)
   if (part == kPartSlam) {return {kLabelMap, "the map"};}
   if (part == kPartNavigation) {return {kLabelNavigation, "navigation"};}
   if (part == kPartMonitor) {return {kLabelHealthMonitor, "its health monitor"};}
-  if (part == kPartStack) {return {kLabelRover, "its software"};}
   return {kLabelRover, "one of its parts"};
 }
 
@@ -518,8 +513,6 @@ Item recovering_item(const std::string & part)
   item.message = std::string("The rover is restarting ") + text.phrase + ".";
   if (part == kPartTrackingCamera) {
     item.message += " The depth camera restarts with it.";
-  } else if (part == kPartStack) {
-    item.message += " Cameras, map and navigation come back one after the other.";
   }
   item.action = kActionRecovering;
   return item;

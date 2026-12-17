@@ -8,10 +8,12 @@ from cc.telemetry_cache import TelemetryCache
 
 logger = logging.getLogger(__name__)
 
-# Restart.scope: what the operator may restart from the page (design D8). The
-# rover's supervisor has the same table (supervisor_policy.RESTART_SCOPES);
-# the health monitor and the container are never restarted from the page.
-RESTART_SCOPES = ("all", "tracking_camera", "depth_camera", "slam", "navigation", "px4_link")
+# Restart.scope: what the operator may restart from the page (design D8):
+# both cameras (with mapping and navigation), mapping (with navigation),
+# navigation. The rover's supervisor has the same table
+# (supervisor_policy.RESTART_SCOPES); the health monitor, the container and the
+# flight controller link are never restarted from the page.
+RESTART_SCOPES = ("tracking_camera", "slam", "navigation")
 
 
 class SafetyGate:

@@ -56,9 +56,9 @@ Branch: `task/motion-control-tuning`. See `design.md` for the contracts.
 
 - [x] 6c.1 Contract: `Restart`, `CMD_RESTART` in both protos; request file and scope table in design D8.
 - [x] 6c.2 Supervisor: `RESTART_SCOPES`, `parse_restart_request`, `Policy.request` (refusals, no try used), `restart.request` taken by supervisor.py; tests.
-- [x] 6c.3 rover_monitor: command `rover/cmd/restart` with its refusals (`restart_request.cpp`), `hold` parsed from the state file, `RECOVERING_STACK`; tests.
+- [x] 6c.3 rover_monitor: command `rover/cmd/restart` with its refusals (`restart_request.cpp`), `hold` parsed from the state file; tests.
 - [x] 6c.4 Control Center: gate, gateway type and topic, Restart card with confirm step (`restart.js`), the rover's answer as a toast, fixture with the gate's answer; mirror bridge carries `rover/cmd/restart`.
-- [ ] 6c.5 Tried on the rover, disarmed: each scope from the page, a refusal while armed, the readiness strip during the restart.
+- [ ] 6c.5 Tried on the rover, disarmed: each scope from the page (cameras, mapping, navigation), a refusal while armed, the readiness strip during the restart.
 
 ## 7. Verification
 

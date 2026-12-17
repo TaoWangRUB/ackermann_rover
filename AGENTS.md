@@ -73,7 +73,7 @@ unit `rover-stack` that runs `scripts/start_jetson_session.sh`. Neither arms the
 ssh -t jetson 'cd ~/workspace/ackermann_rover_humble && ./scripts/rover_units/status.sh'
 ssh -t jetson 'sudo systemctl restart rover-stack.target'
 ```
-The Control Center's Restart card does the same from the page (units mode, disarmed), for one part or for everything but the container and the health monitor (design D8 of `openspec/changes/add-appliance-mode`).
+The Control Center's Restart card does the same from the page (units mode, disarmed), for both cameras (with mapping and navigation), mapping (with navigation) or navigation, never the container, the health monitor or a PX4 unit (design D8 of `openspec/changes/add-appliance-mode`).
 
 **Start a session by hand** (T265 odom + Nav2 + telemetry, detached; options: `--help`).
 Without `--no-activate` the session arms the rover, which is an ask-the-user-first action (CLAUDE.md):
