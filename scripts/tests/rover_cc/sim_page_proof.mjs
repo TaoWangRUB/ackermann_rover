@@ -7,6 +7,12 @@
 // usage: node sim_page_proof.mjs <cdp port> <Control Center url> <out dir>
 //
 // Steps, as an operator would do them:
+//   bar     load the page with no rover in the address, wait (<= 120 s) until
+//           fake's chip is fresh, press fake's chip E-STOP, watch 8 s without
+//           navigating (the stack's fake never answers it); then, still
+//           without navigating, until the "NOT confirmed" toast has been on
+//           screen 7.5 s (longer than a plain toast's 7 s; at most 16 s after
+//           the press)
 //   fresh   load ?rover=sim, wait (<= 120 s) until Sim's and fake's chips are
 //           fresh and the vitals say LINK LIVE
 //   arm     the Drive readiness card's Arm, then its "Click again to arm"
@@ -97,6 +103,7 @@ const restCommands = [];
 const state = () => evaluate(`(() => ({
   at: Date.now(),
   search: location.search,
+  cardTitles: [...document.querySelectorAll('.card-title')].map((h) => h.textContent),
   chips: [...document.querySelectorAll('.rover-chip')].map((c) => ({
     name: c.querySelector('.rover-chip-name')?.textContent,
     state: c.querySelector('.rover-chip-state')?.textContent,
@@ -192,6 +199,32 @@ const sampler = (async () => {
 
 let failure = null;
 try {
+  // bar E-STOP with no rover selected (the stack's fake never answers it)
+  mark('bar_load');
+  await go('/');
+  await waitFor(`!!document.querySelector('.toasts')`, 15000);
+  await installToastLog();
+  const fakeFresh = `(() => {
+    const chip = [...document.querySelectorAll('.rover-chip')].find((c) => c.querySelector('.rover-chip-name')?.textContent === ${JSON.stringify(FAKE)});
+    const s = chip?.querySelector('.rover-chip-state')?.textContent;
+    return !!s && !${JSON.stringify(NOT_FRESH)}.includes(s);
+  })()`;
+  if (await waitFor(fakeFresh, 120000)) mark('bar_fresh');
+  await read('bar_before');
+  mark('bar_press');
+  notes.push(`no rover selected: click on ${FAKE}'s chip E-STOP: ${await clickChip(FAKE, '.estop-chip')}`);
+  await sleep(Math.max(0, marks.bar_press + 8000 - Date.now()));
+  await read('bar_estop');
+  await shot('no_selection_sticky');
+  // Sticky: still there once it has been on screen longer than a plain
+  // toast's 7 s (App.jsx useToasts), at most until 16 s after the press.
+  const notConf = `${FAKE}: E-STOP NOT confirmed`;
+  const firstSeen = () => evaluate(`((window.__toastLog || []).find((x) => x.t >= ${marks.bar_press} && x.text.startsWith(${JSON.stringify(notConf)})) || {}).t || null`);
+  const shownAt = await firstSeen();
+  if (shownAt) await sleep(Math.max(0, Math.min(shownAt + 7500, marks.bar_press + 16000) - Date.now()));
+  await read('bar_estop_later');
+  mark('bar_end');
+
   // fresh
   mark('load');
   await go('/?rover=sim');

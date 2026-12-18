@@ -31,6 +31,8 @@ DIST_AFTER_S = 5.0
 DIST_AFTER_MAX = 1.0   # m: 2 s at the commanded 0.5 m/s
 ARMED_WITHIN_S = 5.0
 ESTOP_TOAST_S = 7.0
+BAR_WINDOW_S = 8.0     # the bar E-STOP with no rover selected: press to +8 s
+PLAIN_TOAST_S = 7.0    # a toast that is not sticky goes after 7 s (App.jsx useToasts)
 # Matching a broker message to the page's POST: the POST is seen by CDP at
 # most this long after the broker message (event delivery order), and at most
 # MATCH_BEFORE_S before it.
@@ -70,7 +72,7 @@ witness = load_jsonl(RECORDS / 'witness.jsonl')
 fake_rec = load_jsonl(RECORDS / 'fake.jsonl')
 
 if not marks:
-    for rule in ('page-fresh', 'page-arm', 'page-drive', 'switch', 'chip-estop', 'accounted'):
+    for rule in ('bar-estop-no-selection', 'bar-estop-not-confirmed', 'page-fresh', 'page-arm', 'page-drive', 'switch', 'chip-estop', 'accounted'):
         verdict(False, rule, f'no page data in {PAGE} (sim_page_proof.mjs did not finish)')
     sys.exit(0)
 
@@ -127,6 +129,51 @@ def rnd(x, n=2):
 
 posts = page_posts()
 
+# ── bar E-STOP with no rover selected (the fake never answers) ───────
+t_bar = sec('bar_press')
+bar_end = t_bar + BAR_WINDOW_S if t_bar else None
+bar_w = commands(witness, None, t_bar, bar_end) if t_bar else []
+bar_estops = [r for r in bar_w if r['topic'] == 'rover/fake/cmd/estop']
+bar_ids = {bar_estops[0]['cmd_id']} if len(bar_estops) == 1 else set()
+bar_posts = [p for p in posts if t_bar and t_bar <= p['t'] < bar_end]
+bar_other = []
+for e in net:
+    if e.get('kind') not in ('request', 'ws-created') or not (t_bar and t_bar <= e['t'] / 1000 < bar_end):
+        continue
+    u = urlparse(e['url'])
+    if not (u.path.startswith('/api/') or u.path.startswith('/ws/')):
+        continue
+    if u.path == '/api/command' and e.get('method') == 'POST':
+        continue  # judged as bar_posts
+    if u.path == '/api/command/history' and u.query == 'rover=fake':
+        continue
+    if 'rover=' in u.query:
+        bar_other.append(e['url'])
+be = states.get('bar_estop') or {}
+verdict(t_bar is not None and [r['topic'] for r in bar_w] == ['rover/fake/cmd/estop']
+        and [(p['type'], p['rover']) for p in bar_posts] == [('CMD_ESTOP', 'fake')] and not bar_other
+        and 'Choose a rover' in be.get('cardTitles', []) and 'rover=' not in be.get('search', 'rover='),
+        'bar-estop-no-selection', f"fake fresh before the press: {'bar_fresh' in marks}; witness commands in "
+                                  f"{BAR_WINDOW_S} s: {[r['topic'] for r in bar_w]}; page POSTs /api/command "
+                                  f"{[(p['type'], p['rover']) for p in bar_posts]}; other scoped requests {bar_other[:5]}; "
+                                  f"cards {be.get('cardTitles')}; address {be.get('search')!r}")
+bar_log = [x for x in ((states.get('bar_estop_later') or be).get('toastLog') or []) if t_bar and x['t'] / 1000 >= t_bar]
+nc = [x for x in bar_log if x['text'].startswith(f'{FAKE}: E-STOP NOT confirmed: no answer from the rover')
+      and x['text'].endswith('cut its power.') and x['t'] / 1000 - t_bar <= BAR_WINDOW_S]
+on_screen_8 = [t['text'] for t in be.get('toasts', []) if t['text'].startswith(f'{FAKE}: E-STOP NOT confirmed')]
+later = states.get('bar_estop_later') or {}
+on_screen_later = [t['text'] for t in later.get('toasts', []) if t['text'].startswith(f'{FAKE}: E-STOP NOT confirmed')]
+held = rnd((later['at'] - nc[0]['t']) / 1000, 1) if nc and later.get('at') else None
+bar_conf = [x['text'] for x in bar_log if x['text'].startswith(f'{FAKE}: E-STOP confirmed')
+            and x['t'] / 1000 - t_bar <= BAR_WINDOW_S]
+verdict(len(nc) == 1 and on_screen_8 and on_screen_later and held is not None and held > PLAIN_TOAST_S
+        and not bar_conf,
+        'bar-estop-not-confirmed', f"NOT confirmed toast at {[rnd(x['t'] / 1000 - t_bar) for x in nc]} s after the press "
+                                   f"(<= {BAR_WINDOW_S}): {[x['text'] for x in nc]}; on screen at +{BAR_WINDOW_S} s: "
+                                   f"{bool(on_screen_8)}; sticky: still on screen {held} s after it appeared (> "
+                                   f"{PLAIN_TOAST_S}, a plain toast's life): {bool(on_screen_later)}; confirmed toasts "
+                                   f"{bar_conf}")
+
 # ── page-fresh ───────────────────────────────────────────────────────
 fr = states.get('fresh') or {}
 chips = {c.get('name'): c.get('state') for c in fr.get('chips', [])}
@@ -142,14 +189,15 @@ arm_posts = [p for p in posts if p['type'] == 'CMD_ARM' and p['rover'] == 'sim']
 arm_wit = commands(witness, 'rover/sim/cmd/arm')
 armed_at = next((s for s in samples if t_arm is not None and s['t'] / 1000 >= t_arm and s.get('armed') is True), None)
 armed_s = rnd(armed_at['t'] / 1000 - t_arm) if armed_at else None
-fake_cmds = [r for r in fake_rec if r.get('kind') == 'command']
+# the bar E-STOP above is the one command fake may have got
+fake_cmds = [r for r in fake_rec if r.get('kind') == 'command' and r.get('cmd_id') not in bar_ids]
 card = (states.get('readiness_before_arm') or {}).get('readiness') or ''
 verdict(states.get('armed_via') == 'page' and len(arm_posts) == 1 and len(arm_wit) == 1
         and armed_s is not None and armed_s <= ARMED_WITHIN_S and not fake_cmds,
         'page-arm', f"armed via {states.get('armed_via')}; page POSTs arm/sim {len(arm_posts)}; witness "
                     f"rover/sim/cmd/arm {len(arm_wit)}; /api/status armed {armed_s} s after the confirm click "
-                    f"(limit {ARMED_WITHIN_S}); fake.jsonl commands {len(fake_cmds)}; "
-                    f"readiness card before arming: {card[:300]!r}; notes {notes[:3]}")
+                    f"(limit {ARMED_WITHIN_S}); fake.jsonl commands other than the bar E-STOP {len(fake_cmds)}; "
+                    f"readiness card before arming: {card[:300]!r}; notes {[n for n in notes if 'arm' in n.lower() or 'Activate' in n][:4]}")
 
 # ── page-drive ───────────────────────────────────────────────────────
 t_set, t_click = sec('speed_set'), sec('switch_click')

@@ -35,11 +35,30 @@
 # --via-page (tasks 8.3 "through the multi-rover page" and 8.6 with sim): the
 # same set-up and clean-up, but the actions are done on the page, in headless
 # Chrome driven over CDP (sim_page_proof.mjs; verdicts sim_page_verdicts.py),
-# with rover `fake` selected for the switch. Evidence in proof/sim_page_<ts>/:
+# with rover `fake` selected for the switch. The stack runs with
+# --disarm-answer none (the script passes it): fake never answers a disarm or
+# an E-STOP; sim is the real rover_monitor and is not affected. Evidence in proof/sim_page_<ts>/:
 # result.txt, page/ (screenshots, network.jsonl, states.json, marks.json,
 # samples.json = sim's /api/status and /api/ego every 250 ms, read from outside
 # the page), stack/records/ (witness.jsonl, fake.jsonl), and the session,
 # doctor and stack logs. Rules then (start and laptop as above):
+#   bar-estop-no-selection  first, before ?rover=sim is loaded: the page with no
+#               rover in the address, fake's chip fresh (waited <= 120 s), fake's
+#               chip E-STOP pressed, 8 s watched without navigating. From the
+#               press to +8 s: the witness has exactly one command,
+#               rover/fake/cmd/estop, and no other; the page's network log has
+#               exactly one POST /api/command, cmd_type estop with rover fake;
+#               its only other requests are unscoped ones and
+#               /api/command/history?rover=fake polls; the page still shows
+#               "Choose a rover" and the address has no rover=
+#   bar-estop-not-confirmed  within 8 s of the press a sticky "Fake: E-STOP NOT
+#               confirmed: no answer from the rover ... cut its power." toast is
+#               on screen (the CC times out at 5 s) and no "Fake: E-STOP
+#               confirmed" appears in that window. Sticky is shown by the toast
+#               still being on screen more than 7 s after it appeared (a plain
+#               toast goes after 7 s): the page is watched, still without
+#               navigating, until 7.5 s after it appeared, at most 16 s after
+#               the press. Screenshot: no_selection_sticky
 #   page-fresh  within 120 s of loading ?rover=sim, the Sim chip shows a fresh
 #               state (not "No telemetry", "Armed? No telemetry", "No data" or
 #               "No fleet link") and the vitals show LINK LIVE; fake's chip is
@@ -49,8 +68,9 @@
 #               has exactly one POST /api/command with cmd_type arm and rover
 #               sim; the witness exactly one rover/sim/cmd/arm; /api/status?rover=sim
 #               shows armed within 5 s of the confirm click; fake.jsonl has
-#               nothing. The run stays in PX4's speed and rate mode: no Activate
-#               button is ever clicked. If the card asks for a mode or offers no
+#               nothing except the bar E-STOP (excluded by its cmd_id). The run
+#               stays in PX4's speed and rate mode: no Activate button is ever
+#               clicked. If the card asks for a mode or offers no
 #               Arm within 60 s, its text and a screenshot are recorded, page-arm
 #               FAILs, and sim is armed by ONE REST POST so that the later rules
 #               still run; those rules then say "(armed by REST)"
@@ -172,7 +192,9 @@ grep -q "broker_port: ${SIM_BROKER_PORT}" "${MAIN_DIR}/${PUB_REL}" || { echo "pu
 
 say "starting the private stack: rovers fake + sim"
 STARTED_STACK=true
-"${REPO_DIR}/scripts/multi_rover_proof_stack.sh" up --rovers fake --sim sim --ui-dir "${UI_DIR}" --dir "${OUT}/stack" \
+STACK_OPTS=()
+[[ "${VIA_PAGE}" != true ]] || STACK_OPTS=(--disarm-answer none)
+"${REPO_DIR}/scripts/multi_rover_proof_stack.sh" up --rovers fake --sim sim "${STACK_OPTS[@]}" --ui-dir "${UI_DIR}" --dir "${OUT}/stack" \
     > "${OUT}/stack_up.log" 2>&1 || { tail -20 "${OUT}/stack_up.log"; exit 1; }
 CC_URL="http://127.0.0.1:${CC_PORT}"
 
