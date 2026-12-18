@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!--
+  Fast DDS's built-in default transports (shared memory and UDPv4 on every interface) with a
+  16 MiB shared-memory segment, for the camera driver on a rover computer that runs without a
+  profile (no 10.42.x.x Ethernet address, or ROS_DDS_MODE=local): scripts/rover_units/
+  in_container.sh gives it to the d435i component only. fastdds_eth_shm_images.xml says why the
+  driver needs the bigger segment and what it costs.
+  Measured on the Jetson Nano rover computer 2026-12-18 with the default 512 KiB segment: the
+  camera sent 26.6 colour and 30.0 depth frames a second (camera_info), a best-effort subscriber
+  got 15.1 colour and 16.9 depth images.
+-->
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>shm_transport</transport_id>
+      <type>SHM</type>
+      <segment_size>16777216</segment_size>
+    </transport_descriptor>
+    <transport_descriptor>
+      <transport_id>udp_transport</transport_id>
+      <type>UDPv4</type>
+    </transport_descriptor>
+  </transport_descriptors>
+  <participant profile_name="local_images_participant" is_default_profile="true">
+    <rtps>
+      <useBuiltinTransports>false</useBuiltinTransports>
+      <userTransports>
+        <transport_id>shm_transport</transport_id>
+        <transport_id>udp_transport</transport_id>
+      </userTransports>
+    </rtps>
+  </participant>
+</profiles>
