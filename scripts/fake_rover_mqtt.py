@@ -18,6 +18,11 @@ Two modes, both talk MQTT only and never touch a real rover:
                for CMD_DRIVE, which is fire and forget); a goal or a cancel
                gets ACCEPTED and then COMPLETED, as the Control Center's ACK
                tracker waits for;
+             - answers CMD_DISARM and CMD_ESTOP as rover_monitor does
+               (start_disarm / on_disarm_timer): never ACCEPTED, but COMPLETED
+               once "PX4" is disarmed, after --disarm-answer-s; with
+               --disarm-answer failed it stays armed and answers FAILED, with
+               none it neither disarms nor answers (a rover out of reach);
              - records every command it receives, one JSON line each.
 
   witness  Subscribes on the Control Center's (shared) broker to every command
@@ -35,6 +40,7 @@ PYTHONPATH=control_center in the Control Center's test venv.
 
 Usage:
   fake_rover_mqtt.py rover   --broker HOST:PORT --name NAME --record FILE [--battery V]
+                             [--disarm-answer completed|failed|none] [--disarm-answer-s S]
   fake_rover_mqtt.py witness --broker HOST:PORT --record FILE
 """
 import argparse
@@ -142,6 +148,8 @@ class FakeRover:
     def __init__(self, args: argparse.Namespace) -> None:
         self.name = args.name
         self.battery = args.battery
+        self.disarm_answer = args.disarm_answer
+        self.disarm_answer_s = args.disarm_answer_s
         self.armed = False
         self.seq = 0
         self.record = Recorder(args.record, args.name)
@@ -167,14 +175,28 @@ class FakeRover:
         cmd_type = fields["cmd_type"]
         if cmd_type == "CMD_ARM":
             self.armed = True
-        elif cmd_type in ("CMD_DISARM", "CMD_ESTOP"):
-            self.armed = False
         if cmd_type == "CMD_DRIVE":
+            return
+        if cmd_type in ("CMD_DISARM", "CMD_ESTOP"):
+            self._disarm(fields["cmd_id"], cmd_type)
             return
         self._ack(fields["cmd_id"], cmd_type, pb.ACK_ACCEPTED, "fake rover accepted")
         if cmd_type in TWO_STEP_ACKS:
             threading.Timer(0.2, self._ack, args=(
                 fields["cmd_id"], cmd_type, pb.ACK_COMPLETED, "fake rover completed")).start()
+
+    def _disarm(self, cmd_id: str, cmd_type: str) -> None:
+        # rover_monitor answers a disarm or an E-STOP only once PX4 has
+        # confirmed it (COMPLETED) or its window is over (FAILED); there is no
+        # ACCEPTED for these two.
+        if self.disarm_answer == "none":
+            return
+        if self.disarm_answer == "completed":
+            self.armed = False
+            status, text = pb.ACK_COMPLETED, "fake rover: PX4 confirmed disarmed"
+        else:
+            status, text = pb.ACK_FAILED, "fake rover: PX4 still armed"
+        threading.Timer(self.disarm_answer_s, self._ack, args=(cmd_id, cmd_type, status, text)).start()
 
     def _ack(self, cmd_id: str, cmd_type: str, status: int, text: str) -> None:
         ack = pb.CommandAck()
@@ -273,6 +295,12 @@ def main() -> int:
     rover.add_argument("--name", required=True, help="label in the records and in jetson.power_mode")
     rover.add_argument("--record", required=True, help="file for the received commands (JSON lines)")
     rover.add_argument("--battery", type=float, default=15.0, help="battery voltage reported (default 15.0)")
+    rover.add_argument("--disarm-answer", choices=("completed", "failed", "none"), default="completed",
+                       help="answer to CMD_DISARM and CMD_ESTOP: COMPLETED after disarming (default), "
+                            "FAILED while staying armed, or none at all")
+    rover.add_argument("--disarm-answer-s", type=float, default=0.3,
+                       help="seconds until that answer (default 0.3: PX4 confirms within a status "
+                            "message or two; rover_monitor gives up after disarm_timeout_s)")
     witness = sub.add_parser("witness", help="records every command topic on the shared broker")
     witness.add_argument("--broker", required=True, help="HOST:PORT of the Control Center's broker")
     witness.add_argument("--record", required=True, help="file for the seen messages (JSON lines)")
