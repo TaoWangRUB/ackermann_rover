@@ -48,8 +48,26 @@ if [[ -f /workspace/install/setup.bash ]]; then
     source /workspace/install/setup.bash
 fi
 
+# The depth camera's driver runs at nice -10. Its frame thread publishes every image itself; when
+# the board's CPU saturates for a moment (another ROS node joining, the stack starting) that thread
+# stays runnable but gets a third of its CPU, librealsense runs out of its frame buffers and resets
+# the USB endpoint after 333 ms: seconds without images. Measured on the Jetson Nano 2026-12-18
+# (log/d435i_stall/nano_prio): 5 node joins at nice 0 stalled it 5 times (gaps 3-5 s, a reset
+# each), 5 at nice -10 never (gaps up to 0.27 s). The driver's CPU depth alignment worker puts
+# itself back to nice 0. Without the container's nice limit (docker-compose.yml ulimits) the
+# driver runs at normal priority, and this says so.
+prio=()
+if [[ "${name}" == d435i ]]; then
+    lim=$(ulimit -e)
+    if [[ "${lim}" == unlimited || ( "${lim}" =~ ^[0-9]+$ && "${lim}" -ge 30 ) ]]; then
+        prio=(nice -n -10)
+    else
+        echo "[${name}] the container allows no nice below $((20 - ${lim:-0})) (ulimit -e ${lim}): the driver runs at normal priority" >&2
+    fi
+fi
+
 echo "$$" > "${run_dir}/${name}.pid"
 cmd="$*"
 cmd="${cmd%%$'\n'*}"   # first line only: the recorder's command is a whole script
-echo "[${name}] starting (pid $$, DDS profile ${FASTRTPS_DEFAULT_PROFILES_FILE:-none}): ${cmd:0:160}"
-exec "$@"
+echo "[${name}] starting (pid $$, DDS profile ${FASTRTPS_DEFAULT_PROFILES_FILE:-none}${prio:+, nice -10}): ${cmd:0:160}"
+exec "${prio[@]}" "$@"
