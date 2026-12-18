@@ -11,6 +11,10 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <pthread.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 namespace realsense_camera_bringup
 {
@@ -1093,6 +1097,14 @@ void RealsenseCameraNode::on_frame(rs2::frame frame)
 // ---------------------------------------------------------------------------
 void RealsenseCameraNode::align_worker()
 {
+  // The driver starts at nice -10 so its frame thread is not starved (scripts/rover_units/
+  // in_container.sh says why). This worker is off the raw images' path and, aligning on the CPU,
+  // busy all the time: at -10 it took CPU from the rest of the stack (Nano 2026-12-18: SLAM's
+  // container 42 -> 35 % of a core), so it goes back to nice 0. Raising one's own nice value is
+  // always allowed. The name tells it apart in ps and top.
+  pthread_setname_np(pthread_self(), "rs_align");
+  setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 0);
+
   while (true) {
     rs2::frameset fs;
     rclcpp::Time aligned_stamp;

@@ -70,6 +70,11 @@ services:
     pid: host
     privileged: true
     shm_size: 2g
+    # Lets the non-root container user lower a nice value down to -10 (20 - 30). Only the depth
+    # camera's driver uses it (scripts/rover_units/in_container.sh says why); `docker exec`
+    # processes get this limit too (measured 2026-12-18).
+    ulimits:
+      nice: 30
     group_add:
       # Jetson often exposes USB serial adapters as root:plugdev (gid 46).
       # Add that supplemental gid so the non-root container user can open
