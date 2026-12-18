@@ -1,0 +1,87 @@
+# Multi-rover Control Center: task tracker
+
+Branch: work branch from `main` (one change, one branch). Contracts: `design.md` (D1-D10),
+behaviour: `specs/`. Decision log: `artifacts/ai/add-multi-rover-control-center/decisions.tsv`
+(`scripts/log_decision.sh`).
+
+**Finish condition** (all must hold, none may be relaxed to pass):
+
+1. Every scenario in the three delta specs has a named test or a named run, and it passes.
+2. The 137 existing Python tests and the UI's `node --test` suite pass **unedited** (single-rover regression).
+3. The command-isolation matrix of task 8.2 passes: no command reaches a rover it did not name.
+4. A simulator session as rover `sim` is armed and driven through the multi-rover page; a fake rover `fake` receives nothing.
+5. An agent that has not seen the work has reviewed the diff against 1-4.
+6. Everything for the real rover is reported as "not tested on the rover" until section 10 is done.
+
+## 1. Rover registry and topic contract
+
+- [ ] 1.1 `cc/rovers.py`: id grammar and reserved words (D1), the registry from the `rovers:` list with name default, and refusal at start for an empty list, repeated, invalid or reserved ids, each message naming the entry; tests for every scenario of `rover-identity` "Rover id grammar" and "Rover registry".
+- [ ] 1.2 The prefix function in the same module: add the id after `rover/`, take it off again, identity for the anonymous rover; tests including `rover/a/health/overall` <-> `rover/health/overall`, and a topic of another id or of no id returning "not mine".
+- [ ] 1.3 `main.py` builds the registry from `rovers:`; `config/control_center.yaml` gets the commented example from D4 (the key stays absent in the tracked file).
+
+## 2. Backend state per rover
+
+- [ ] 2.1 `cc/mqtt_receiver.py`: subscriptions from the registry (the configured legacy list with the id inserted, explicit per id, no `+`), routing through the prefix function, events carry `rover`. Test: a message for an unlisted id is dropped and nothing is emitted.
+- [ ] 2.2 `cc/telemetry_cache.py`: slots keyed by `(rover, kind)`, staleness per rover; tests "One rover goes silent" and "Same message kind from two rovers".
+- [ ] 2.3 `cc/dashboard_server.py`, `cc/ego.py`: ego state, costmap, semantic map, hardware mode and PX4 hardware figures per rover.
+- [ ] 2.4 `cc/influxdb_writer.py`: `rover` tag on every point in multi-rover mode, none otherwise; `cc/alert_notifier.py`: cooldown keyed by `(rover, alert_id)`, notification names the rover. Tests "The same alert on two rovers", "Same alert twice on one rover", "Points tagged".
+
+## 3. Bridge and installer
+
+- [ ] 3.1 Read the Mosquitto version of each rover computer's broker, read-only. Prepared as `scripts/rover_cc_preflight.sh HOST` (reads it from the running broker, changes nothing); **not run on the Xavier yet: it was offline on 2026-12-18 (tailnet "last seen 1 h ago", ssh timed out at the banner), so the result is inconclusive.** The spike ran on 2.1.2: if a rover's version differs, record it as R2 and repeat the spike with that image, on that rover only with the user's yes.
+- [x] 3.2 `scripts/install_rover_control_center.sh`: `--rover-id=ID` (grammar and reserved words of D1; refused without `--mirror-host`, with `--uninstall`/`--status`, and before anything is written), the prefix mapping on every `topic` line of the bridge block, `BRIDGE_CLIENTID=rover-bridge-<id>`, `# rover id:` line read by `--status`, install output that says the Control Center there must list the id, `--help` text.
+- [x] 3.3 `scripts/tests/rover_cc/test_installers.sh`: the id cases (every topic line maps `rover/` to `rover/<id>/`, the lists equal the installer's, client ids differ per id, 4 valid ids and 14 refusals, a refused id writes nothing, a re-run without the id is back to `golden/mosquitto_mirror.conf`), and the single-rover bridge byte for byte against that golden file. The old fixed count "12 in, 3 out" (stale since restart and camera_exposure were added; it failed before this change) now reads the installer's lists.
+- [x] 3.4 `scripts/tests/rover_cc/test_bridge_rover_id.sh`: three scratch brokers on loopback, the installer's generated configuration for ids `arcanine` and `bulbasaur`; 203 checks of telemetry out, commands to own id / other id / no id / unlisted id / local, both bridges connected side by side. Mutation-checked: with the id ignored when writing topic lines it fails (72 checks). Evidence: `artifacts/ai/add-multi-rover-control-center/installer_tests/`.
+- [x] 3.5 `scripts/rover_cc_preflight.sh HOST|--local`: read-only check of a rover before the install (installer has `--rover-id`, disarmed, page fresh, unit active, bridge connected, units on the local broker, clean checkout, Mosquitto version). Self-tested with `--local` (NOT READY with the right reasons) and against the offline Xavier (exit 2, inconclusive).
+
+## 4. Commands
+
+- [ ] 4.1 `cc/cmd_gateway.py`: the target rover (one listed id; missing, unlisted, non-string or list refused locally before the safety gate), the topic from the target's prefix, one publish per command; tests "No rover named", "Unlisted rover", "Several rovers named", "Arm rover A", "Drive", with a broker double that records every publish, for every command type the safety gate accepts (14 of the 15 in `CMD_TYPE_MAP`; `set_param` has no rule in the gate and is refused today, **[code]**, and a test pins that it stays refused with a named target).
+- [ ] 4.2 `cc/safety_gate.py`: every check reads the target's slots; E-STOP, disarm, cancel goal and record keep their bypass for a listed rover; tests "A is silent, B is healthy", "B armed, A not", "E-STOP with stale telemetry".
+- [ ] 4.3 `cc/ack_tracker.py`: the target stored with each pending command, ACK accepted only from that rover, the wrong-rover log line names both ids; command history names the rover; tests "ACK from the right rover", "ACK from the wrong rover", "History names the rover".
+
+## 5. REST and WebSocket
+
+- [ ] 5.1 The `rover` parameter on the endpoints and sockets of spec "Rover-scoped requests name their rover": 400 with the valid ids when missing or unlisted (multi-rover mode), 400 when present in single-rover mode; `GET /api/rovers`. Tests "Request without a rover", "Two operators at once", "Single-rover mode refuses a rover".
+- [ ] 5.2 `/ws/fleet` (id, name, fresh, armed, readiness state per rover; on connect and on change); tests "Rover arms", "Connect".
+- [ ] 5.3 `GET` and `POST /api/hw_mode` per rover; test "Report for one rover" and a rover that reported nothing.
+- [ ] 5.4 The existing 137 tests run and pass without an edit (run them first as the baseline, before 1.1, and again here).
+
+## 6. Page
+
+- [ ] 6.1 `useWebSocket` and the ten `fetch` calls in `ui/src/App.jsx` (and the modules it uses) take the rover through one helper that adds `rover=<id>` in multi-rover mode and nothing in single-rover mode; node tests for the helper.
+- [ ] 6.2 Rover bar: chips from `/ws/fleet`, E-STOP per chip, `?rover=<id>` in the address read on load and set on select, the rover-scoped part under a `key` of the rover id (D8), the rover name in the header of the command cards, nothing sent while no rover is selected.
+- [ ] 6.3 Drive loop bound to the rover captured when drive is enabled; its cleanup sends the last zero drive to that rover; open confirmations dismissed on switch. The binding rule as a pure function with a node test ("Switch while driving").
+- [ ] 6.4 `npm run build` and commit the rebuilt `ui/dist` (the TX1 image copies the git-tracked `ui/dist`).
+
+## 7. Fake rovers and the private stack
+
+- [ ] 7.1 `scripts/fake_rover_mqtt.py`: for a given rover id on a given broker, publishes `RoverHealth` (connected, armable, armed on command), `rover/<id>/cmd/ack` for each command it receives, and records every command it receives with the topic, to a file.
+- [ ] 7.2 A Compose project (own name, private network, no host port) with a shared broker, InfluxDB, the multi-rover CC from this branch and two fake rovers, started and removed by one script that names what it started.
+- [ ] 7.3 The simulator's `rover_monitor` publishes to `localhost:1883` (`publisher.localhost.yaml`), which is the laptop's own Control Center broker, shared with the real rover through the sidecar. A proof run must not use or change it. `scripts/start_sim_session.sh` gets an option for the publisher config file (default: today's file, so a session without it is unchanged; `CC_URL` already exists for the page), so that the sim can publish to a private "sim rover broker" on another local port.
+
+## 8. Proof
+
+Run in this order, one run per open condition, with the results in `artifacts/ai/add-multi-rover-control-center/`.
+
+- [ ] 8.1 Unit and integration tests of sections 1-6 pass; report names the test of each scenario of the three specs.
+- [ ] 8.2 Command-isolation matrix on the private stack (7.2) through the CC's REST API: for each of the 14 command types the gate accepts, and for each of rovers `a`, `b`, a no-id request, an unlisted id and two ids: which fake rover received what. Expected: only the named one received exactly one message; the rejected ones none. Same-client-id case from 3.4 included.
+- [ ] 8.3 Simulator: one session (`scripts/start_sim_session.sh` with the option of 7.3, `scripts/sim_doctor.sh` without FAIL) publishing to a private sim-rover broker, which mirrors into the private shared broker with the bridge of 3.2 and `--rover-id=sim`; arm and drive `sim` through the multi-rover page in PX4's speed and rate mode while fake rover `fake` listens. The laptop's Control Center and broker are neither used nor changed. The drive mode and the speed profile are named with the result. Stop the session and the stack; confirm in the process list that they are gone.
+- [ ] 8.4 Measure the traffic of `/ws/fleet` against the health stream on the private stack with two fake rovers (messages per second and bytes per second), to settle the **[hypothesis]** of D7.
+- [ ] 8.5 Single-rover regression: on the private stack, the CC started without `rovers:` and a fake rover on the legacy topics: the page loaded from the running build, screenshot, no rover bar; `/api/ego`, `/api/status` and `/ws/health` answer without `rover` and refuse it.
+- [ ] 8.6 Screenshot of the page with two rovers (bar, chips, name in the card headers), a switch from `sim` to `fake` while drive is enabled (last zero to `sim`, none after), and the page for a rover with no data yet.
+
+## 9. Review and documentation
+
+- [ ] 9.1 Review of the diff by an agent that has not seen the work, against the finish condition; the lead checks each finding in the code and drops what it cannot confirm.
+- [ ] 9.2 `control_center/` documentation: the `rovers:` key, the `?rover=` parameter, the installer option, the identification check of D9. No progress or status text in READMEs.
+- [ ] 9.3 Update the project's OpenSpec specs by `/opsx:archive` only after section 10 or after the user decides to archive with the real-rover items open.
+
+## 10. Waits for the user (real rovers; not started without a yes)
+
+The Xavier's step-by-step is `runbook-arcanine.md` (prepared, not executed).
+
+- [ ] 10.1 Run `install_rover_control_center.sh --rover-id=<id> --mirror-host=<TX1>` on each real rover (it changes a rover computer's bridge and restarts its Control Center broker).
+- [ ] 10.2 Redeploy the TX1 (the project's recipe: `rsync --delete` with the excludes, tag `before-multi-rover`, rebuild, `up -d`) and edit its `config/control_center.yaml` (`rovers:`).
+- [ ] 10.3 Identification check before the first drive: stop one rover's `rover-monitor` unit, see which chip goes stale, start it again; repeat for each rover. Nothing is armed or moved.
+- [ ] 10.4 Report the real-rover result as measured, with the command or file, or as "not tested on the rover".
