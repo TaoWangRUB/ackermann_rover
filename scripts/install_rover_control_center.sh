@@ -40,6 +40,19 @@
 # Options:
 #   --mirror-host=HOST[:PORT]  bridge to the broker of a second Control Center,
 #                              port 1883 if not given (e.g. 100.124.173.51)
+#   --rover-id=ID              name this rover on the mirror's broker: the bridge maps the
+#                              topics under rover/ here to rover/ID/ there, in both
+#                              directions, so one Control Center can show several
+#                              rovers and a command for another id never reaches this
+#                              one. Needs --mirror-host, and the Control Center there
+#                              must list ID under `rovers:` (a single-rover Control
+#                              Center shows nothing from this rover). 1-32 characters
+#                              of a-z 0-9 _ -, not starting with _ or -; not health,
+#                              alerts or cmd. Also becomes the bridge's client id
+#                              (rover-bridge-ID), so two rovers cannot collide on one
+#                              host. Nothing on the rover itself changes: its units
+#                              and its broker keep the topics under rover/.
+#                              Design: openspec/changes/add-multi-rover-control-center.
 #   --page-hosts=A,B,...       IP addresses the page listens on (default: 127.0.0.1,
 #                              the tailnet address, 10.43.0.1); 127.0.0.1 is always
 #                              included: the rover's own units use it
@@ -47,7 +60,8 @@
 #   --no-switch                leave the rover units on the broker they use now
 #
 # Re-runnable: every run writes the configuration from its own options (a run
-# without --mirror-host removes the bridge) and shows what changed.
+# without --mirror-host removes the bridge, a run without --rover-id removes
+# the prefix mapping) and shows what changed.
 # Run --now and --uninstall --now with the rover disarmed: they restart
 # rover-monitor, which carries the commands from the page to the rover.
 #
@@ -95,6 +109,8 @@ START_NOW=false
 DRY_RUN=false
 SWITCH=true
 MIRROR_SPEC=""
+ROVER_ID_GIVEN=false
+ROVER_ID_SPEC=""
 PAGE_HOSTS_SPEC=""
 RETENTION="${DEFAULT_RETENTION}"
 for arg in "$@"; do
@@ -105,6 +121,7 @@ for arg in "$@"; do
         --status)        ACTION="status" ;;
         --no-switch)     SWITCH=false ;;
         --mirror-host=*) MIRROR_SPEC="${arg#--mirror-host=}" ;;
+        --rover-id=*)    ROVER_ID_GIVEN=true; ROVER_ID_SPEC="${arg#--rover-id=}" ;;
         --page-hosts=*)  PAGE_HOSTS_SPEC="${arg#--page-hosts=}" ;;
         --retention=*)   RETENTION="${arg#--retention=}" ;;
         -h|--help)       sed -n '2,/^set /{ /^#/s/^# \?//p }' "$0"; exit 0 ;;
@@ -322,8 +339,32 @@ keepalive_interval 5
 notifications true
 notifications_local_only true
 EOF
-    for entry in "${OUT_TOPICS[@]}"; do echo "topic ${entry% *} out ${entry##* }"; done
-    for entry in "${IN_TOPICS[@]}"; do echo "topic ${entry% *} in ${entry##* }"; done
+    if [[ -n "${ROVER_ID}" ]]; then
+        cat <<EOF
+# rover id: ${ROVER_ID}
+# Every topic below is rover/X on this broker and rover/${ROVER_ID}/X on the other,
+# in both directions (local prefix rover/, remote prefix rover/${ROVER_ID}/). This
+# bridge subscribes over there to rover/${ROVER_ID}/cmd/... only, so a command for
+# another rover id, or for none, never reaches this rover. The Control Center
+# there must list ${ROVER_ID} under rovers:. Design D2:
+# openspec/changes/add-multi-rover-control-center/design.md
+EOF
+    fi
+    for entry in "${OUT_TOPICS[@]}"; do bridge_topic_line "${entry}" out; done
+    for entry in "${IN_TOPICS[@]}"; do bridge_topic_line "${entry}" in; done
+}
+
+# One `topic` line of the bridge from an OUT_TOPICS/IN_TOPICS entry ("TOPIC QOS").
+# Without a rover id the topic is written as it is. With one, Mosquitto's local
+# and remote prefixes map rover/ here to rover/<id>/ there.
+bridge_topic_line() {
+    local topic="${1% *}" qos="${1##* }"
+    if [[ -z "${ROVER_ID}" ]]; then
+        echo "topic ${topic} $2 ${qos}"
+        return 0
+    fi
+    [[ "${topic}" == rover/* ]] || die "bridge topic ${topic} does not start with rover/ (cannot add a rover id)"
+    echo "topic ${topic#rover/} $2 ${qos} rover/ rover/${ROVER_ID}/"
 }
 
 # The tracked control_center/config/control_center.yaml with three values
@@ -402,6 +443,7 @@ render_unit() {
 MIRROR_HOST=""
 MIRROR_PORT=""
 BRIDGE_CLIENTID=""
+ROVER_ID=""
 PAGE_HOSTS=()
 
 parse_mirror() {
@@ -418,6 +460,25 @@ parse_mirror() {
     local host
     host="$(hostname -s 2>/dev/null || echo rover)"
     BRIDGE_CLIENTID="rover-bridge-${host//[^A-Za-z0-9_-]/-}"
+}
+
+# The rover's name on the mirror's broker (spec rover-identity: "Rover id
+# grammar"; the Control Center's rovers: list uses the same rule). Called right
+# after parse_mirror, before anything is written.
+parse_rover_id() {
+    [[ "${ROVER_ID_GIVEN}" == true ]] || return 0
+    [[ "${ROVER_ID_SPEC}" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]] \
+        || die "--rover-id: '${ROVER_ID_SPEC}' is not a rover id: 1-32 characters of a-z 0-9 _ -, starting with a letter or digit (e.g. arcanine)"
+    case "${ROVER_ID_SPEC}" in
+        health|alerts|cmd)
+            die "--rover-id: '${ROVER_ID_SPEC}' is reserved (rover/${ROVER_ID_SPEC}... are topics of a rover without an id)" ;;
+    esac
+    [[ -n "${MIRROR_HOST}" ]] || die "--rover-id names this rover on the mirror's broker, so it needs --mirror-host"
+    ROVER_ID="${ROVER_ID_SPEC}"
+    # One client id per rover id. Taken from the host name, two rovers that
+    # mirror to the same broker get the same one and the broker drops each
+    # in turn ("session taken over", measured in artifacts/ai/add-multi-rover-control-center).
+    BRIDGE_CLIENTID="rover-bridge-${ROVER_ID}"
 }
 
 parse_page_hosts() {
@@ -675,6 +736,7 @@ switch_broker() {
 # ── Actions ──────────────────────────────────────────────────────────
 do_install() {
     parse_mirror
+    parse_rover_id
     parse_page_hosts
     check_retention
     check_topics_disjoint
@@ -691,6 +753,12 @@ do_install() {
     echo "  InfluxDB:  127.0.0.1:8086, history ${RETENTION}"
     if [[ -n "${MIRROR_HOST}" ]]; then
         echo "  mirror:    ${MIRROR_HOST}:${MIRROR_PORT} (bridge client id ${BRIDGE_CLIENTID})"
+        if [[ -n "${ROVER_ID}" ]]; then
+            echo "  rover id:  ${ROVER_ID}: there this rover is rover/${ROVER_ID}/..., so the Control Center at"
+            echo "             ${MIRROR_HOST} must list ${ROVER_ID} under rovers: (a single-rover one shows nothing)"
+        else
+            echo "  rover id:  none (the mirror sees this rover as rover/...; two such rovers would mix there)"
+        fi
     else
         echo "  mirror:    none"
     fi
@@ -859,6 +927,7 @@ do_status() {
             -t "\$SYS/broker/connection/${clientid}/state" -C 1 -W 3 2>/dev/null | tail -n 1 || true)"
         case "${state}" in 1) state="connected" ;; 0) state="not connected (retrying)" ;; *) state="unknown (broker not running?)" ;; esac
         echo "Mirror: ${address}: ${state}"
+        echo "Rover id on the mirror: $(sed -n 's/^# rover id: //p' "${config}" | head -n 1 | grep . || echo "none (rover/... as it is)")"
     else
         echo "Mirror: none"
     fi
@@ -875,6 +944,8 @@ do_status() {
     echo "net.ipv4.ip_nonlocal_bind = $(sysctl -n net.ipv4.ip_nonlocal_bind 2>/dev/null || echo '?')"
 }
 
+[[ "${ROVER_ID_GIVEN}" == false || "${ACTION}" == install ]] \
+    || die "--rover-id belongs to an install (--status shows the id from the written configuration)"
 case "${ACTION}" in
     install)   do_install ;;
     uninstall) do_uninstall ;;

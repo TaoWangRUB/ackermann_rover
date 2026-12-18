@@ -30,13 +30,19 @@ refuses() {  # refuses DESCRIPTION PATTERN COMMAND...: fails with ERROR matching
     else fail "${what} (wrong message: $(grep ERROR <<< "${out}" | head -n 1))"; fi
 }
 tree_sum() { (cd "$1" && find . -type f -exec sha256sum {} + | sort); }
+# The installer's own topic lists ("TOPIC QOS" entries of NAME=( ... )): the counts
+# and the topics below follow them, so a topic added there cannot leave this test stale.
+array_entries() {
+    awk -v name="$1" '$0 ~ "^" name "=\\(" { on = 1 } on { print } on && /\)/ { exit }' "${CC}" \
+        | grep -o '"rover/[^"]*"' | tr -d '"'
+}
 
 echo "Static checks"
-for f in "${CC}" "${SCRIPT_DIR}/test_bridge.sh" "$0"; do
+for f in "${CC}" "${SCRIPT_DIR}/test_bridge.sh" "${SCRIPT_DIR}/test_bridge_rover_id.sh" "$0"; do
     expect "bash -n $(basename "${f}")" bash -n "${f}"
 done
 if command -v shellcheck >/dev/null; then
-    expect "shellcheck (installer, both tests)" shellcheck -x "${CC}" "${SCRIPT_DIR}/test_bridge.sh" "$0"
+    expect "shellcheck (installer, the three tests)" shellcheck -x "${CC}" "${SCRIPT_DIR}/test_bridge.sh" "${SCRIPT_DIR}/test_bridge_rover_id.sh" "$0"
 fi
 
 # ── Control Center installer ─────────────────────────────────────────
@@ -67,8 +73,16 @@ conf="${CC_ROOT}/etc/rover-control-center/mosquitto.conf"
 grep -q '^topic rover/cmd/# ' "${conf}" && fail "bridge must not take rover/cmd/# in" || pass "command topics named one by one"
 grep -q '^cleansession true$' "${conf}" && grep -q '^local_cleansession true$' "${conf}" \
     && pass "clean sessions on both ends" || fail "clean sessions"
-[[ "$(grep -c '^topic .* in ' "${conf}")" == 12 && "$(grep -c '^topic .* out ' "${conf}")" == 3 ]] \
-    && pass "12 topics in, 3 out" || fail "topic counts"
+want_in="$(array_entries IN_TOPICS | wc -l)"; want_out="$(array_entries OUT_TOPICS | wc -l)"
+[[ "${want_in}" -gt 0 && "${want_out}" -gt 0 \
+    && "$(grep -c '^topic .* in ' "${conf}")" == "${want_in}" && "$(grep -c '^topic .* out ' "${conf}")" == "${want_out}" ]] \
+    && pass "${want_in} topics in, ${want_out} out (the installer's lists)" || fail "topic counts (want ${want_in} in, ${want_out} out)"
+# Without a rover id the bridge is what it was before --rover-id existed, byte for byte
+# (golden/mosquitto_mirror.conf; its host name is @HOST@). Change the golden file only
+# when the single-rover bridge is meant to change.
+this_host="$(hostname -s 2>/dev/null || echo rover)"; this_host="${this_host//[^A-Za-z0-9_-]/-}"
+sed "s/rover-bridge-${this_host}/rover-bridge-@HOST@/g" "${conf}" | diff -q - "${SCRIPT_DIR}/golden/mosquitto_mirror.conf" >/dev/null \
+    && pass "no rover id: the bridge is the single-rover one, byte for byte" || fail "no rover id: the bridge differs from golden/mosquitto_mirror.conf"
 if command -v python3 >/dev/null && python3 -c 'import yaml' 2>/dev/null; then
     hosts="$(cd "${REPO_DIR}/control_center" && python3 -c '
 import sys, yaml
@@ -96,6 +110,60 @@ grep -q '^ROVER_BROKER_HOST=100.124.173.51$' "${CC_ROOT}/etc/default/rover-stack
     && pass "--uninstall restores both values" || fail "uninstall restore"
 [[ ! -e "${CC_ROOT}/etc/systemd/system/rover-control-center.service" && ! -e "${CC_ROOT}/etc/sysctl.d/60-rover-control-center.conf" ]] \
     && pass "--uninstall --now removes the unit and the sysctl file" || fail "uninstall leftovers"
+
+# ── Rover id on the mirror ───────────────────────────────────────────
+echo "Rover id on the mirror (--rover-id)"
+ID_ROOT="${WORK}/cc-id"
+mkdir -p "${ID_ROOT}/etc/default"
+cp "${CC_ROOT}/etc/default/rover-stack.before-rover-cc" "${ID_ROOT}/etc/default/rover-stack"
+idcc() { ROVER_CC_ROOT="${ID_ROOT}" ROVER_CC_TAILNET_IP=100.86.179.22 "${CC}" "$@"; }
+idconf="${ID_ROOT}/etc/rover-control-center/mosquitto.conf"
+idcc --mirror-host=100.124.173.51 --rover-id=arcanine > "${WORK}/id-1.txt" 2>&1
+[[ "$(grep -c '^topic ' "${idconf}")" == "$(( want_in + want_out ))" ]] \
+    && ! grep '^topic ' "${idconf}" | grep -vqE '^topic [a-z_/#]+ (in|out) [012] rover/ rover/arcanine/$' \
+    && pass "every topic line maps rover/ to rover/arcanine/ (local and remote prefix)" || fail "topic lines with a rover id"
+! grep -q '^topic rover/' "${idconf}" && pass "no topic line is left in the single-rover form" || fail "a topic line without the mapping"
+for dir in in out; do
+    diff -q <(grep "^topic .* ${dir} " "${idconf}" | awk '{ print "rover/" $2, $4 }' | sort) \
+            <(array_entries "${dir^^}_TOPICS" | sort) >/dev/null \
+        && pass "the ${dir} list is the installer's, topic and QoS" || fail "the ${dir} list differs from the installer's"
+done
+grep -q '^remote_clientid rover-bridge-arcanine$' "${idconf}" \
+    && pass "bridge client id comes from the rover id" || fail "bridge client id"
+[[ "$(grep -c '^# rover id: arcanine$' "${idconf}")" == 1 ]] && pass "the id is written once, where --status reads it" || fail "id comment"
+grep -q 'rover id:  arcanine' "${WORK}/id-1.txt" && grep -q 'must list arcanine under rovers:' "${WORK}/id-1.txt" \
+    && pass "the install says the Control Center there must list the id" || fail "install message"
+idcc --mirror-host=100.124.173.51 --rover-id=bulbasaur > "${WORK}/id-2.txt" 2>&1
+[[ "$(sed -n 's/^remote_clientid //p' "${idconf}")" == rover-bridge-bulbasaur ]] \
+    && pass "a second id gives a second client id (two rovers on one host do not collide)" || fail "second client id"
+idcc --mirror-host=100.124.173.51 > "${WORK}/id-3.txt" 2>&1
+sed "s/rover-bridge-${this_host}/rover-bridge-@HOST@/g" "${idconf}" | diff -q - "${SCRIPT_DIR}/golden/mosquitto_mirror.conf" >/dev/null \
+    && pass "a re-run without --rover-id removes the mapping (back to golden)" || fail "re-run without --rover-id"
+accepts_ids() {
+    local id
+    for id in nano-2 sim_1 0abc abcdefghijklmnopqrstuvwxyz012345; do
+        [[ ${#id} -le 32 ]] || return 1
+        idcc --dry-run --mirror-host=100.124.173.51 --rover-id="${id}" || return 1
+    done
+}
+expect "ids of the grammar are accepted (nano-2, sim_1, 32 characters)" accepts_ids
+refuses "id with upper case" "not a rover id" idcc --dry-run --mirror-host=100.124.173.51 --rover-id=Arcanine
+refuses "id with a slash" "not a rover id" idcc --dry-run --mirror-host=100.124.173.51 --rover-id=a/b
+refuses "id with a wildcard" "not a rover id" idcc --dry-run --mirror-host=100.124.173.51 --rover-id=a+b
+refuses "id that is a wildcard" "not a rover id" idcc --dry-run --mirror-host=100.124.173.51 '--rover-id=#'
+refuses "empty id" "not a rover id" idcc --dry-run --mirror-host=100.124.173.51 --rover-id=
+refuses "id starting with a hyphen" "not a rover id" idcc --dry-run --mirror-host=100.124.173.51 --rover-id=-x
+refuses "id starting with an underscore" "not a rover id" idcc --dry-run --mirror-host=100.124.173.51 --rover-id=_x
+refuses "33 characters" "not a rover id" idcc --dry-run --mirror-host=100.124.173.51 --rover-id=abcdefghijklmnopqrstuvwxyz0123456
+for word in health alerts cmd; do
+    refuses "reserved id ${word}" "reserved" idcc --dry-run --mirror-host=100.124.173.51 --rover-id="${word}"
+done
+refuses "id without --mirror-host" "needs --mirror-host" idcc --dry-run --rover-id=arcanine
+refuses "id with --uninstall" "belongs to an install" idcc --uninstall --rover-id=arcanine
+refuses "id with --status" "belongs to an install" idcc --status --rover-id=arcanine
+before_refusal="$(tree_sum "${ID_ROOT}")"
+idcc --mirror-host=100.124.173.51 --rover-id=Bad >/dev/null 2>&1 || true
+[[ "$(tree_sum "${ID_ROOT}")" == "${before_refusal}" ]] && pass "a refused id changes nothing" || fail "a refused id wrote files"
 
 refuses "page on 0.0.0.0" "every address" cc --dry-run --page-hosts=0.0.0.0
 refuses "page on a name" "not an IP address" cc --dry-run --page-hosts=rover.local
