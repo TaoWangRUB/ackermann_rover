@@ -23,6 +23,9 @@
 #               same way as ID; the simulator publishes to it (start_sim_session.sh
 #               --publisher-config, port SIM_BROKER_PORT)
 #
+# Environment: PROOF_PROJECT (default mrproof), CC_PORT (default 18080),
+# SIM_BROKER_PORT (default 18830).
+#
 # Ports: nothing is published except two loopback ports, the Control Center's
 # page and API (CC_PORT, default 18080) and, with --sim, the simulated rover's
 # broker (SIM_BROKER_PORT, default 18830). Both are bound to 127.0.0.1; neither
@@ -55,7 +58,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 MAIN_DIR="$(cd "$(git -C "${REPO_DIR}" rev-parse --git-common-dir)/.." && pwd)"
 INSTALLER="${REPO_DIR}/scripts/install_rover_control_center.sh"
-PROJECT="mrproof"
+# Two stacks can run side by side with different PROOF_PROJECT and CC_PORT.
+PROJECT="${PROOF_PROJECT:-mrproof}"
 CC_PORT="${CC_PORT:-18080}"
 SIM_BROKER_PORT="${SIM_BROKER_PORT:-18830}"
 BASE_IMAGE="${PROOF_BASE_IMAGE:-control_center-control_center:latest}"
