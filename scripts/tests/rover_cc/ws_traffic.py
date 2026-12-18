@@ -103,7 +103,7 @@ def main():
             deadline = sent + 4.0
             while time.time() < deadline and seen is None:
                 for t, _, msg in sockets["fleet"].log:
-                    if t >= sent and msg and any(r.get("id") == second and r.get("armed") is want for r in msg.get("rovers", [])):
+                    if t >= sent and msg and any(r.get("id") == second and bool(r.get("armed")) is want for r in msg.get("rovers", [])):
                         seen = t - sent
                         break
                 time.sleep(0.05)

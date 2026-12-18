@@ -134,13 +134,19 @@ class Stack:
             body["rover"] = rover
         return self.post("/api/command", body)
 
+    def history(self, rover):
+        """The command history of one rover (the anonymous one in single mode), newest first."""
+        code, records = self.get("/api/command/history" + (f"?rover={rover}" if self.multi else ""))
+        return records if code == 200 and isinstance(records, list) else []
+
     def status(self, rover):
         return self.get("/api/status" + (f"?rover={rover}" if rover else ""))
 
     def armed(self, rover):
         code, d = self.status(rover)
         h = (d.get("health") or {}) if code == 200 else {}
-        return (h.get("data") or {}).get("px4", {}).get("armed"), h.get("stale")
+        # The page's JSON comes from protobuf, which leaves out a false boolean.
+        return bool((h.get("data") or {}).get("px4", {}).get("armed")), h.get("stale")
 
     def wait(self, pred, seconds=40.0):
         end = time.time() + seconds
@@ -207,9 +213,11 @@ def check_nothing(st, rep, phase, what, window, code, resp):
     rep.add(phase, what, "refused, nothing published", f"HTTP {code} {json.dumps(resp)[:120]}; messages {total(window)}", ok)
 
 
-def phase_matrix(st, rep):
+def phase_matrix(st, rep, only=None):
     ids = st.fakes
     for cmd, verb, params, need in COMMANDS:
+        if only and cmd not in only:
+            continue
         for target in ids:
             for other in ids:
                 st.ensure(other, need)
@@ -220,7 +228,7 @@ def phase_matrix(st, rep):
             window = st.since(mark)
             cmd_id = check_accepted(st, rep, "matrix", f"{cmd}", cmd, verb, target, window, code, resp)
             if cmd != "drive" and cmd_id:
-                hist = [h for h in st.get("/api/command/history")[1] if h.get("cmd_id") == cmd_id]
+                hist = [h for h in st.history(target) if h.get("cmd_id") == cmd_id]
                 acks = [r for r in st.since(mark, "ack")["witness"] if r["cmd_id"] == cmd_id]
                 ok = bool(hist) and hist[-1].get("rover") == target and hist[-1]["ack_status"] in ("ACK_ACCEPTED", "ACK_COMPLETED") \
                     and acks and all(a["topic"] == f"rover/{target}/cmd/ack" for a in acks)
@@ -311,7 +319,7 @@ def phase_ack(st, rep):
         rep.add("ack", f"cancel_goal -> {a} is published and pending", "accepted", f"HTTP {code} {resp}", bool(accepted(code, resp)))
         forge_ack(st, f"rover/{b}/cmd/ack", cmd_id, pb.ACK_COMPLETED)
         time.sleep(1.0)
-        hist = [h for h in st.get("/api/command/history")[1] if h.get("cmd_id") == cmd_id]
+        hist = [h for h in st.history(a) if h.get("cmd_id") == cmd_id]
         rep.add("ack", f"an ACK for {a}'s command from {b} is ignored", "history stays SENT", f"{hist[-1] if hist else None}",
                 bool(hist) and hist[-1]["ack_status"] == "SENT")
         log = subprocess.run(["docker", "logs", st.container("cc")], capture_output=True, text=True)
@@ -321,7 +329,7 @@ def phase_ack(st, rep):
                 bool(line) and a in line and b in line)
         forge_ack(st, f"rover/{a}/cmd/ack", cmd_id, pb.ACK_COMPLETED)
         time.sleep(1.0)
-        hist = [h for h in st.get("/api/command/history")[1] if h.get("cmd_id") == cmd_id]
+        hist = [h for h in st.history(a) if h.get("cmd_id") == cmd_id]
         rep.add("ack", f"the ACK from {a} resolves it", "ACK_COMPLETED", f"{hist[-1] if hist else None}",
                 bool(hist) and hist[-1]["ack_status"] == "ACK_COMPLETED" and hist[-1].get("rover") == a)
     finally:
@@ -400,7 +408,7 @@ def phase_single(st, rep):
     code, resp = st.command("arm", {}, "a")
     time.sleep(SETTLE_S)
     check_nothing(st, rep, "single", "arm with a 'rover' key", st.since(mark), code, resp)
-    hist = st.get("/api/command/history")[1]
+    hist = st.history(None)
     rep.add("single", "history records carry no rover key", "no 'rover'", f"{len(hist)} records",
             '"rover"' not in json.dumps(hist))
 
@@ -421,6 +429,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--stack", required=True, help="directory of the stack (has stack.env)")
     ap.add_argument("--phase", action="append", choices=["matrix", "silent", "ack", "data", "single"])
+    ap.add_argument("--commands", help="matrix phase: only these command types (comma list), e.g. to repeat one row; "
+                                       "a partial run is not the proof")
     ap.add_argument("--out", help="write the rows as TSV to this file")
     args = ap.parse_args()
     st = Stack(args.stack)
@@ -430,7 +440,10 @@ def main():
     rep = Report()
     for name in phases:
         print(f"== phase {name}", flush=True)
-        {"matrix": phase_matrix, "silent": phase_silent, "ack": phase_ack,
+        if name == "matrix":
+            phase_matrix(st, rep, set(args.commands.split(",")) if args.commands else None)
+            continue
+        {"silent": phase_silent, "ack": phase_ack,
          "data": phase_data, "single": phase_single}[name](st, rep)
     if st.multi:
         bridges_stable(st, rep)

@@ -153,9 +153,13 @@ def cmds(name, start=0):
 def mark():
     return {n: len(lines(n)) for n in ("witness", "fake")}
 def px4(rover):
+    """PX4 status of a rover; protobuf's JSON leaves out false booleans, so they are put back."""
     code, d = http("GET", f"/api/status?rover={rover}")
     h = (d or {}).get("health") or {} if code == 200 else {}
-    return (h.get("data") or {}).get("px4") or {}, h.get("stale")
+    p = dict((h.get("data") or {}).get("px4") or {})
+    for key in ("armed", "connected"):
+        p[key] = bool(p.get(key))
+    return p, h.get("stale")
 def pose():
     code, d = http("GET", "/api/ego?rover=sim")
     d = d or {}
