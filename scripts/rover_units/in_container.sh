@@ -15,12 +15,19 @@ name="${1:?usage: in_container.sh <name> <command> [args...]}"
 shift
 [[ $# -gt 0 ]] || { echo "in_container.sh: no command for '${name}'" >&2; exit 2; }
 
-run_dir=/dev/shm/rover_units
+run_dir="${ROVER_UNITS_RUN_DIR:-/dev/shm/rover_units}"   # override for tests only
 mkdir -p "${run_dir}"
 
 if [[ -f "${HOME}/.fastdds_eth_env.sh" ]]; then
     # shellcheck source=/dev/null
     source "${HOME}/.fastdds_eth_env.sh"
+fi
+# The depth camera's driver sends 0.6-0.9 MB images 30 times a second: in Fast DDS's default
+# 512 KiB shared-memory segment they get lost on the way to best-effort subscribers. It alone
+# gets a 16 MiB segment (config/fastdds_eth_shm_images.xml says why and what it costs).
+if [[ "${name}" == d435i && "${FASTRTPS_DEFAULT_PROFILES_FILE:-}" == */fastdds_eth_shm.xml \
+        && -f "${FASTRTPS_DEFAULT_PROFILES_FILE%.xml}_images.xml" ]]; then
+    export FASTRTPS_DEFAULT_PROFILES_FILE="${FASTRTPS_DEFAULT_PROFILES_FILE%.xml}_images.xml"
 fi
 # shellcheck source=/dev/null
 source "/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash"

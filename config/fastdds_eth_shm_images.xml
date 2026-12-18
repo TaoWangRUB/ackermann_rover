@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!--
+  fastdds_eth_shm.xml with a 16 MiB shared-memory segment, for the process that sends camera images
+  (scripts/rover_units/in_container.sh gives it to the d435i component only).
+
+  Fast DDS 2.14 gives each process one shared-memory segment for everything it sends, 512 KiB when
+  none is set (SharedMemTransport.cpp: shm_default_segment_size). The D435i driver sends about
+  2.15 MB per frame set (colour 921,600 B, aligned depth and raw depth 614,400 B each) 30 times a
+  second, so no image fits and best-effort subscribers lose them: the rover monitor counted 6-12
+  colour and 10-14 depth images a second all day on 2026-12-18 while the camera ran at 28.6 / 29.6.
+  Laptop A/B the same day (log/d435i_stall/shm/shm_analysis.json, images of these sizes at 30 Hz,
+  the driver's QoS): best-effort colour delivery 84.9 % with 512 KiB, 100 % with 16 MiB for the
+  sender alone.
+  16 MiB is about seven frame sets, a quarter of a second of camera output. Fast DDS fills the
+  whole segment with zeros at start (SharedMemTransport.cpp: "force physical map"), so it costs
+  16 MiB of RAM in each process that uses it (the driver and its `ros2 launch`); that is why the
+  other components keep the 512 KiB default.
+-->
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>shm_transport</transport_id>
+      <type>SHM</type>
+      <segment_size>16777216</segment_size>
+    </transport_descriptor>
+    <transport_descriptor>
+      <transport_id>eth_udp_transport</transport_id>
+      <type>UDPv4</type>
+      <interfaceWhiteList>
+        <address>${ROS_ETH_INTERFACE_IP}</address>
+      </interfaceWhiteList>
+    </transport_descriptor>
+  </transport_descriptors>
+  <participant profile_name="eth_shm_participant" is_default_profile="true">
+    <rtps>
+      <useBuiltinTransports>false</useBuiltinTransports>
+      <userTransports>
+        <transport_id>shm_transport</transport_id>
+        <transport_id>eth_udp_transport</transport_id>
+      </userTransports>
+    </rtps>
+  </participant>
+</profiles>
