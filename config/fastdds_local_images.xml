@@ -4,7 +4,13 @@
   16 MiB shared-memory segment, for the camera driver on a rover computer that runs without a
   profile (no 10.42.x.x Ethernet address, or ROS_DDS_MODE=local): scripts/rover_units/
   in_container.sh gives it to the d435i component only. fastdds_eth_shm_images.xml says why the
-  driver needs the bigger segment and what it costs.
+  driver needs the bigger segment; it costs 16 MiB of RAM in each of the component's processes
+  that joins ROS.
+  Fast DDS 2.14.6 builds its default as SHM then UDPv4, both with a 65500-byte message size and
+  unset socket buffers, and a segment of twice the socket buffer, so 0, so 512 KiB
+  (RTPSParticipantAttributes.cpp: create_shm_transport, setup_transports_default); the two
+  descriptors below get those same values as their own defaults (SharedMemTransportDescriptor.cpp,
+  UDPv4TransportDescriptor), all but the segment size.
   Measured on the Jetson Nano rover computer 2026-12-18 with the default 512 KiB segment: the
   camera sent 26.6 colour and 30.0 depth frames a second (camera_info), a best-effort subscriber
   got 15.1 colour and 16.9 depth images.
