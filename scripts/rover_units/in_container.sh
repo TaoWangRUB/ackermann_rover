@@ -32,7 +32,8 @@ if [[ "${name}" == d435i ]]; then
     if [[ "${FASTRTPS_DEFAULT_PROFILES_FILE:-}" == */fastdds_eth_shm.xml ]]; then
         images_profile="${FASTRTPS_DEFAULT_PROFILES_FILE%.xml}_images.xml"
     elif [[ -z "${FASTRTPS_DEFAULT_PROFILES_FILE:-}${FASTDDS_DEFAULT_PROFILES_FILE:-}" ]]; then
-        images_profile="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../config" && pwd)/fastdds_local_images.xml"
+        images_profile="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../config" 2>/dev/null && pwd)/fastdds_local_images.xml" \
+            || images_profile=   # no config/ beside this script: the driver keeps the defaults
     fi
 fi
 if [[ -n "${images_profile}" && -f "${images_profile}" ]]; then
