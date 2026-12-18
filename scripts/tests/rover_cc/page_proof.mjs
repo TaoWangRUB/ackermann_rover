@@ -4,11 +4,13 @@
 // traffic. The verdicts are made afterwards by page_proof_verdicts.py from
 // these files and the stack's records.
 //
-// usage: node page_proof.mjs <cdp port> <page url> <single|multi> <out dir>
+// usage: node page_proof.mjs <cdp port> <page url> <single|multi|m7|m8> <out dir>
+//        (CC_CONTAINER: the proof stack's Control Center container, for M9)
 //
 // Writes into <out dir>: network.jsonl (every request and socket the page
 // opened, CDP Network events), states.json (DOM readings), marks.json (host
 // epoch times of the steps, ms) and the screenshots.
+import { execFileSync } from 'node:child_process';
 import { appendFileSync, writeFileSync } from 'node:fs';
 
 const [cdpPort, base, scenario, out] = process.argv.slice(2);
@@ -85,7 +87,9 @@ const read = async (name) => { states[name] = await state(); return states[name]
 const waitFor = async (expression, timeoutMs) => {
   const until = Date.now() + timeoutMs;
   while (Date.now() < until) {
-    if (await evaluate(expression)) return true;
+    // Right after a navigate the new document may have no body yet: an
+    // error there means "not yet", not a failed run.
+    if (await evaluate(expression).catch(() => false)) return true;
     await sleep(250);
   }
   return false;
@@ -110,6 +114,33 @@ const setRange = (id, value) => evaluate(`(() => {
   return el.value;
 })()`);
 const notes = [];
+// Every toast the page shows, with the time it appeared (a MutationObserver,
+// installed again after each page load).
+const installToastLog = () => evaluate(`(() => {
+  window.__toastLog = window.__toastLog || [];
+  const box = document.querySelector('.toasts');
+  if (!box || box.__logged) return !!box;
+  box.__logged = true;
+  const seen = new WeakSet();
+  const scan = () => {
+    for (const el of box.querySelectorAll('.toast')) {
+      if (seen.has(el)) continue;
+      seen.add(el);
+      window.__toastLog.push({ t: Date.now(), text: el.querySelector('span')?.textContent || '' });
+    }
+  };
+  new MutationObserver(scan).observe(box, { childList: true });
+  scan();
+  return true;
+})()`);
+const toastLog = async (name) => { states[name] = { ...(await state()), toastLog: await evaluate('window.__toastLog || []') }; };
+const loadRover = async (id) => {
+  await go(`/?rover=${id}`);
+  await waitFor(`document.body.innerText.includes('LIVE')`, 15000);
+  await sleep(1000);
+  await installToastLog();
+};
+const chipStates = () => evaluate(`[...document.querySelectorAll('.rover-chip-state')].map((s) => s.textContent)`);
 
 if (scenario === 'single') {
   mark('load');
@@ -200,6 +231,77 @@ if (scenario === 'single') {
   await shot('after_chip_estop');
   mark('m5_end');
   await sleep(1500);
+  // M9: the private Control Center container stopped, then started again.
+  const cc = process.env.CC_CONTAINER;
+  mark('m9_stop');
+  execFileSync('docker', ['stop', cc], { stdio: 'ignore' });
+  mark('m9_stopped');
+  await sleep(1000);
+  const downSamples = [];
+  const until = Date.now() + 5000;
+  while (Date.now() < until) {
+    downSamples.push({ t: Date.now(), chips: await chipStates() });
+    await sleep(500);
+  }
+  states.m9_down_samples = downSamples;
+  await read('m9_down');
+  await shot('m9_while_down');
+  mark('m9_start');
+  execFileSync('docker', ['start', cc], { stdio: 'ignore' });
+  mark('m9_started');
+  const upSamples = [];
+  const upUntil = Date.now() + 30000;
+  while (Date.now() < upUntil) {
+    const chips = await chipStates();
+    upSamples.push({ t: Date.now(), chips });
+    if (chips.length && chips.every((c) => c !== 'No fleet link')) break;
+    await sleep(500);
+  }
+  states.m9_up_samples = upSamples;
+  await sleep(500);
+  await read('m9_after');
+  await shot('m9_after_restart');
+  mark('end');
+} else if (scenario === 'm7') {
+  // M7: an E-STOP whose answer comes 3 s later, and a switch to bravo before it.
+  for (const [variant, press] of [['top', 'E-STOP Alfa'], ['chip', null]]) {
+    await loadRover('alfa');
+    mark(`m7_${variant}_press`);
+    if (press) await clickButton(press); else await clickChip('Alfa', '.estop-chip');
+    await sleep(400);
+    mark(`m7_${variant}_switch`);
+    await clickChip('Bravo', '.rover-chip-select');
+    await sleep(1500);
+    await shot(`m7_${variant}_after_switch`);
+    await sleep(5000);
+    await toastLog(`m7_${variant}`);
+    await shot(`m7_${variant}_answer`);
+    mark(`m7_${variant}_end`);
+    await sleep(1000);
+  }
+  mark('end');
+} else if (scenario === 'm8') {
+  // M8: an E-STOP that is never answered, a switch, then newer toasts.
+  await loadRover('alfa');
+  mark('m8_press');
+  await clickButton('E-STOP Alfa');
+  await sleep(400);
+  mark('m8_switch');
+  await clickChip('Bravo', '.rover-chip-select');
+  const sticky = await waitFor(`[...document.querySelectorAll('.toast')].some((t) => t.textContent.startsWith('Alfa: E-STOP NOT confirmed'))`, 9000);
+  mark('m8_sticky');
+  notes.push(`sticky toast seen by the driver: ${sticky}`);
+  // Newer toasts: chip E-STOPs of the other rovers, each answered with a 'sent' toast.
+  for (const name of ['Bravo', 'Sim', 'Bravo', 'Sim', 'Bravo']) {
+    await clickChip(name, '.estop-chip');
+    await sleep(300);
+  }
+  await sleep(1500);
+  await toastLog('m8_after_newer');
+  await shot('m8_sticky_after_newer');
+  mark('m8_newer_done');
+  await sleep(6000);
+  await toastLog('m8_end');
   mark('end');
 }
 

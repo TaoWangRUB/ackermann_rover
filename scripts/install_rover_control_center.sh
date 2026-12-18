@@ -466,6 +466,8 @@ parse_mirror() {
 # grammar"; the Control Center's rovers: list uses the same rule). Called right
 # after parse_mirror, before anything is written.
 parse_rover_id() {
+    # C locale: with glibc < 2.28 (the Nano's 18.04) [a-z] in a UTF-8 locale can match upper case.
+    local LC_ALL=C
     [[ "${ROVER_ID_GIVEN}" == true ]] || return 0
     [[ "${ROVER_ID_SPEC}" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]] \
         || die "--rover-id: '${ROVER_ID_SPEC}' is not a rover id: 1-32 characters of a-z 0-9 _ -, starting with a letter or digit (e.g. arcanine)"

@@ -18,8 +18,9 @@ import {
   NO_PAN, isDrag, panBy, resetView, wheelDeltaPx, wheelSteps, zoomAbout,
 } from './ego';
 import {
-  DRIVE_IDLE, ESTOP_POLL_MS, NOWHERE, NO_ROVER, SINGLE, belongsToScope, commandBody, driveStep, estopOutcome,
-  fleetChips, hasNoData, parseRoversAnswer, roverScope, scopedUrl, searchSelecting, selectionFromSearch,
+  DRIVE_IDLE, NOWHERE, NO_ROVER, SINGLE, STOP_ANSWER_POLL_MS, STOP_COMMANDS, addToast, belongsToScope, commandBody,
+  driveStep, fleetChips, hasNoData, parseRoversAnswer, roverScope, scopedUrl, searchSelecting, selectionFromSearch,
+  stopAnswerOutcome,
 } from './rover';
 
 const WS_PROTO = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -129,8 +130,10 @@ async function sendCommand(scope, cmdType, params, notify) {
 // ── Hooks ────────────────────────────────────────────────────────────
 
 // path null: no socket. A socket that never opens (the server refused it, or
-// is down) is tried again after 1, 2, 4 ... up to 30 s.
-function useWebSocket(path, initialUrl = null) {
+// is down) is tried again after 1, 2, 4 ... up to 30 s (maxBackoffMs).
+// dropOnClose: the data goes back to null while the socket is closed, so that
+// nothing from before the close is shown as current (opt-in: /ws/fleet).
+function useWebSocket(path, initialUrl = null, { dropOnClose = false, maxBackoffMs = 30000 } = {}) {
   const scope = useScope();
   const [data, setData] = useState(null);
   const wsRef = useRef(null);
@@ -165,8 +168,9 @@ function useWebSocket(path, initialUrl = null) {
       ws.onmessage = (e) => { if (!cancelled) setData(JSON.parse(e.data)); };
       ws.onclose = () => {
         if (!cancelled) {
+          if (dropOnClose) setData(null);
           retryTimer = setTimeout(connect, backoff);
-          backoff = Math.min(backoff * 2, 30000);
+          backoff = Math.min(backoff * 2, maxBackoffMs);
         }
       };
       ws.onerror = (err) => {
@@ -184,7 +188,7 @@ function useWebSocket(path, initialUrl = null) {
       clearTimeout(retryTimer);
       wsRef.current?.close();
     };
-  }, [address, firstUrl]);
+  }, [address, firstUrl, dropOnClose, maxBackoffMs]);
 
   return data;
 }
@@ -239,13 +243,17 @@ function useTheme() {
 const CommandContext = createContext({ send: async () => false, notify: () => {} });
 const useCommands = () => useContext(CommandContext);
 
-function useToasts() {
+// multi: multi-rover mode, where a sticky toast is never pushed out by newer
+// ones (rover.js addToast); single-rover mode keeps the last four, as before.
+function useToasts(multi = false) {
   const [toasts, setToasts] = useState([]);
+  const multiRef = useRef(multi);
+  multiRef.current = multi;
   const dismiss = useCallback((id) => setToasts((list) => list.filter((t) => t.id !== id)), []);
   // sticky: stays until dismissed, for results the operator must act on.
   const notify = useCallback((text, tone = 'crit', sticky = false) => {
     const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    setToasts((list) => [...list.slice(-3), { id, text, tone }]);
+    setToasts((list) => addToast(list, { id, text, tone, sticky }, { multi: multiRef.current }));
     if (!sticky) setTimeout(() => dismiss(id), 7000);
   }, [dismiss]);
   return { toasts, notify, dismiss };
@@ -2237,7 +2245,10 @@ function ShellPage({ roverBar = null, theme, cycleTheme, title, text, tone = 'id
 // drive loop) is dropped, and the new rover's page starts with no data.
 function MultiRoverApp({ rovers, theme, cycleTheme, notify }) {
   // The fleet summary is not about one rover: it stays open across switches.
-  const fleet = useWebSocket('/ws/fleet');
+  // While it is closed the chips show no state from before (dropOnClose);
+  // retried every 5 s at most, so the bar comes back soon after the Control
+  // Center does (one small socket: no load).
+  const fleet = useWebSocket('/ws/fleet', null, { dropOnClose: true, maxBackoffMs: 5000 });
   // The selection lives in the address (?rover=<id>): each tab has its own,
   // and a reload keeps it.
   const [search, setSearch] = useState(() => window.location.search);
@@ -2248,7 +2259,7 @@ function MultiRoverApp({ rovers, theme, cycleTheme, notify }) {
   }, []);
   const { rover, unknown } = selectionFromSearch(search, rovers);
   const selectedId = rover?.id ?? null;
-  const chips = fleetChips(rovers, fleet, selectedId);
+  const chips = fleetChips(rovers, fleet, selectedId, { linkUp: fleet !== null });
 
   const select = useCallback((id) => {
     if (id === selectedId) return;
@@ -2257,10 +2268,10 @@ function MultiRoverApp({ rovers, theme, cycleTheme, notify }) {
     setSearch(next);
   }, [selectedId]);
 
-  // Polls of chip E-STOP answers still running; stopped when this goes away.
-  const estopPolls = useRef({ stopped: false, timers: new Set() });
+  // Answers of disarms and E-STOPs still awaited; stopped when this goes away.
+  const stopPolls = useRef({ stopped: false, timers: new Set() });
   useEffect(() => {
-    const polls = estopPolls.current;
+    const polls = stopPolls.current;
     polls.stopped = false;
     return () => {
       polls.stopped = true;
@@ -2269,12 +2280,16 @@ function MultiRoverApp({ rovers, theme, cycleTheme, notify }) {
     };
   }, []);
 
-  // The answer to an E-STOP for a rover the page does not show: nothing reads
-  // that rover's ACK stream, so read its command history until the E-STOP is
-  // answered or the wait is over (rover.js estopOutcome).
-  const watchEstop = useCallback((target, cmdId, notifyRover) => {
-    const polls = estopPolls.current;
+  // The answer to every disarm and E-STOP of the page, for any rover, the
+  // selected one included: read from that rover's command history until it is
+  // answered or the wait is over (rover.js stopAnswerOutcome). This lives
+  // here, above the rover's page, so a switch of rover does not lose it; the
+  // rover's page shows no answer toast of its own in multi-rover mode, so
+  // each command gets exactly one.
+  const watchStop = useCallback((target, cmdType, cmdId) => {
+    const polls = stopPolls.current;
     const sentAtMs = Date.now();
+    const notifyRover = (text, ...rest) => notify(`${target.name}: ${text}`, ...rest);
     const poll = async () => {
       let history = null;
       try {
@@ -2284,31 +2299,28 @@ function MultiRoverApp({ rovers, theme, cycleTheme, notify }) {
         history = null;
       }
       if (polls.stopped) return;
-      const outcome = estopOutcome({ history, cmdId, rover: target.rover, nowMs: Date.now(), sentAtMs });
+      const outcome = stopAnswerOutcome({ cmdType, history, cmdId, rover: target.rover, nowMs: Date.now(), sentAtMs });
       if (outcome.state === 'confirmed') {
         notifyRover(outcome.text, 'ok');
       } else if (outcome.state === 'failed') {
         notifyRover(outcome.text, 'crit', true);
       } else {
-        const timer = setTimeout(() => { polls.timers.delete(timer); poll(); }, ESTOP_POLL_MS);
+        const timer = setTimeout(() => { polls.timers.delete(timer); poll(); }, STOP_ANSWER_POLL_MS);
         polls.timers.add(timer);
       }
     };
     poll();
-  }, []);
+  }, [notify]);
 
   // The chip's E-STOP names the chip's rover and leaves the selection alone.
-  // For the selected rover its answer comes from that rover's ACK stream, as
-  // for the top bar's E-STOP; for another rover it is polled (watchEstop), so
-  // each E-STOP gets one answer toast.
   const estop = useCallback(async (chip) => {
     const target = roverScope(chip.id, chip.name);
     const notifyRover = (text, ...rest) => notify(`${chip.name}: ${text}`, ...rest);
     const answer = await sendCommandAnswer(target, 'estop', {}, notifyRover);
     if (!answer) return;
     notifyRover('E-STOP sent: zero speed, waiting for the rover to confirm the disarm', 'warn');
-    if (chip.id !== selectedId && answer.cmd_id) watchEstop(target, answer.cmd_id, notifyRover);
-  }, [notify, selectedId, watchEstop]);
+    if (answer.cmd_id) watchStop(target, 'estop', answer.cmd_id);
+  }, [notify, watchStop]);
 
   const scope = useMemo(() => (rover ? roverScope(rover.id, rover.name) : null), [rover?.id, rover?.name]);
   const bar = <RoverBar chips={chips} unknown={unknown} onSelect={select} onEstop={estop} />;
@@ -2326,7 +2338,15 @@ function MultiRoverApp({ rovers, theme, cycleTheme, notify }) {
     );
   }
   return (
-    <RoverPage key={scope.rover} scope={scope} roverBar={bar} theme={theme} cycleTheme={cycleTheme} notify={notify} />
+    <RoverPage
+      key={scope.rover}
+      scope={scope}
+      roverBar={bar}
+      theme={theme}
+      cycleTheme={cycleTheme}
+      notify={notify}
+      onStopSent={watchStop}
+    />
   );
 }
 
@@ -2339,7 +2359,9 @@ function RoverPage({ scope, ...props }) {
 }
 
 // The page of one rover: everything here concerns the rover of the scope.
-function RoverView({ roverBar = null, theme, cycleTheme, notify: notifyAll }) {
+// onStopSent(scope, cmdType, cmdId): multi-rover mode, a disarm or an E-STOP
+// was sent; its answer is followed above this page (MultiRoverApp).
+function RoverView({ roverBar = null, theme, cycleTheme, notify: notifyAll, onStopSent = null }) {
   const scope = useScope();
   // In multi-rover mode a toast names its rover: toasts outlive a switch.
   const notify = useMemo(
@@ -2353,7 +2375,10 @@ function RoverView({ roverBar = null, theme, cycleTheme, notify: notifyAll }) {
   const link = useLinkState(health);
   const [hwMode, setHwMode] = useState({});
 
+  // Single-rover mode: the answer to a disarm or an E-STOP from the ACK stream.
+  // In multi-rover mode MultiRoverApp follows it (onStopSent), past a switch.
   useEffect(() => {
+    if (scope.multi) return;
     const entry = normalizeCommandLogEntry(ackData);
     const name = entry && DISARM_COMMANDS[entry.cmdType];
     if (!name) return;
@@ -2363,7 +2388,7 @@ function RoverView({ roverBar = null, theme, cycleTheme, notify: notifyAll }) {
       const why = entry.message === 'ACK timeout' ? 'no answer from the rover' : entry.message;
       notify(`${name} NOT confirmed: ${why}. If the motor may still be live, cut its power.`, 'crit', true);
     }
-  }, [ackData, notify]);
+  }, [ackData, notify, scope.multi]);
 
   useEffect(() => {
     const entry = normalizeCommandLogEntry(ackData);
@@ -2403,10 +2428,12 @@ function RoverView({ roverBar = null, theme, cycleTheme, notify: notifyAll }) {
     return () => clearInterval(interval);
   }, [scope]);
 
-  const send = useCallback(
-    (cmdType, params = {}) => sendCommand(scope, cmdType, params, notify),
-    [scope, notify],
-  );
+  const send = useCallback(async (cmdType, params = {}) => {
+    if (!scope.multi) return sendCommand(scope, cmdType, params, notify);
+    const answer = await sendCommandAnswer(scope, cmdType, params, notify);
+    if (answer && answer.cmd_id && STOP_COMMANDS[cmdType] && onStopSent) onStopSent(scope, cmdType, answer.cmd_id);
+    return answer !== null;
+  }, [scope, notify, onStopSent]);
 
   const px4 = health?.px4 || {};
   const extMode = isExternalMode(px4);
@@ -2514,8 +2541,8 @@ function useRoverList() {
 
 export default function App() {
   const [theme, cycleTheme] = useTheme();
-  const { toasts, notify, dismiss } = useToasts();
   const mode = useRoverList();
+  const { toasts, notify, dismiss } = useToasts(mode.status === 'ready' && mode.multi);
   const retryS = ROVERS_RETRY_MS / 1000;
 
   let page;

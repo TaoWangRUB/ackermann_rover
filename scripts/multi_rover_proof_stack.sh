@@ -40,6 +40,10 @@
 #   --sim ID          also the simulated rover ID (listed in `rovers:`)
 #   --ui-dir DIR      the built page to serve (default control_center/ui/dist
 #                     of this checkout; printed with its index.html hash)
+#   --disarm-answer M how every fake answers a disarm or an E-STOP: completed
+#                     (default, as rover_monitor once PX4 has disarmed), failed
+#                     (stays armed, answers FAILED) or none (no answer)
+#   --disarm-answer-s S  seconds until that answer (default 0.3)
 #   --dir DIR         where the generated files and the records go (default:
 #                     artifacts/ai/add-multi-rover-control-center/proof_stack/
 #                     of the main checkout)
@@ -76,6 +80,7 @@ ID_RE='^[a-z0-9][a-z0-9_-]{0,31}$'
 CMD="${1:-}"
 if [[ -n "${CMD}" ]]; then shift; fi
 ROVERS="alfa,bravo"; SINGLE=false; SIM_ID=""; UI_DIR="${REPO_DIR}/control_center/ui/dist"
+DISARM_ANSWER="completed"; DISARM_ANSWER_S="0.3"
 RUN_DIR="${MAIN_DIR}/artifacts/ai/add-multi-rover-control-center/proof_stack"
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -84,6 +89,12 @@ while [[ $# -gt 0 ]]; do
         --sim)     [[ $# -ge 2 ]] || die "--sim needs an id"; SIM_ID="$2"; shift 2 ;;
         --ui-dir)  [[ $# -ge 2 ]] || die "--ui-dir needs a directory"; UI_DIR="$(cd "$2" && pwd)"; shift 2 ;;
         --dir)     [[ $# -ge 2 ]] || die "--dir needs a directory"; RUN_DIR="$2"; shift 2 ;;
+        --disarm-answer)
+            [[ $# -ge 2 && "$2" =~ ^(completed|failed|none)$ ]] || die "--disarm-answer needs completed, failed or none"
+            DISARM_ANSWER="$2"; shift 2 ;;
+        --disarm-answer-s)
+            [[ $# -ge 2 && "$2" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "--disarm-answer-s needs a number of seconds"
+            DISARM_ANSWER_S="$2"; shift 2 ;;
         -h|--help) sed -n '2,/^set /{ /^#/s/^# \?//p }' "$0"; exit 0 ;;
         *) die "unknown argument: $1 (see --help)" ;;
     esac
@@ -255,7 +266,7 @@ EOF
     user: "${HOST_USER}"
     environment: {PYTHONPATH: /app}
     volumes: ["${REPO_DIR}/scripts/fake_rover_mqtt.py:/fake/fake_rover_mqtt.py:ro", "${RUN_DIR}/records:/records"]
-    command: ["python", "/fake/fake_rover_mqtt.py", "rover", "--broker", "broker-${id}:1883", "--name", "${id}", "--battery", "${battery}", "--record", "/records/${id}.jsonl"]
+    command: ["python", "/fake/fake_rover_mqtt.py", "rover", "--broker", "broker-${id}:1883", "--name", "${id}", "--battery", "${battery}", "--record", "/records/${id}.jsonl", "--disarm-answer", "${DISARM_ANSWER}", "--disarm-answer-s", "${DISARM_ANSWER_S}"]
 EOF
         n=$((n + 1))
     done
@@ -311,5 +322,7 @@ SIM_ID=${SIM_ID}
 SIM_BROKER=$([[ -n "${SIM_ID}" ]] && echo "127.0.0.1:${SIM_BROKER_PORT}")
 RECORDS_DIR=${RUN_DIR}/records
 IMAGE=${IMAGE}
+DISARM_ANSWER=${DISARM_ANSWER}
+DISARM_ANSWER_S=${DISARM_ANSWER_S}
 EOF
 log "stack is up: ${RUN_DIR}/stack.env"

@@ -218,6 +218,80 @@ for e in calls:
 verdict('M6 every request and socket is unscoped, a command naming a listed rover, or carries the selected rover',
         not bad, f"{len(calls)} calls; not matching: {bad[:10]}")
 
+# M9 (F4): the stack's own Control Center stopped and started (multi run)
+CLAIMS = ('Ready', 'Armed', 'Disarmed')
+down = st['m9_down_samples']
+claiming = [(round((x['t'] - ms('m9_stopped')) / 1000, 1), x['chips']) for x in down
+            if any(any(word in c for word in CLAIMS) for c in x['chips'])]
+verdict('M9 while the CC is down no chip shows Ready, Armed or Disarmed',
+        down and not claiming,
+        f"{len(down)} samples from 1 s to 6 s after docker stop, first {down[0]['chips'] if down else None}; claiming: {claiming[:3]}")
+up = st['m9_up_samples']
+back = next((x for x in up if x['chips'] and all(c != 'No fleet link' for c in x['chips'])), None)
+back_s = round((back['t'] - ms('m9_started')) / 1000, 1) if back else None
+verdict('M9 within 15 s of docker start the chips show the fleet state again',
+        back is not None and back_s <= 15 and st['m9_after']['chips'] and all(c['state'] != 'No fleet link' for c in st['m9_after']['chips']),
+        f"back after {back_s} s: {back['chips'] if back else None}; after: {[(c['name'], c['state']) for c in st['m9_after']['chips']]}")
+
+
+def toast_log_since(state, t0):
+    return [x for x in state.get('toastLog', []) if x['t'] >= t0]
+
+
+# M7 (F1): answer after 3 s, switch to bravo before it
+if (EVID / 'm7').exists():
+    net7, st7, marks7, notes7 = run('m7')
+    wit7 = load_jsonl(EVID / 'stack_m7' / 'records' / 'witness.jsonl')
+    for variant, how in (('top', "top bar 'E-STOP Alfa'"), ('chip', "Alfa's chip E-STOP, alfa selected")):
+        press = marks7[f'm7_{variant}_press']
+        log = toast_log_since(st7[f'm7_{variant}'], press)
+        confirmed = [x for x in log if x['text'].startswith('Alfa: E-STOP confirmed')]
+        in_time = [x for x in confirmed if x['t'] - press <= 6000]
+        switch_s = round((marks7[f'm7_{variant}_switch'] - press) / 1000, 2)
+        verdict(f'M7 {variant} ({how}): exactly one "Alfa: E-STOP confirmed" toast within 6 s, switch {switch_s} s after the press',
+                len(confirmed) == 1 and len(in_time) == 1 and switch_s < 1.0
+                and st7[f'm7_{variant}']['search'].endswith('rover=bravo'),
+                f"confirmed at {[round((x['t'] - press) / 1000, 2) for x in confirmed]} s; page on {st7[f'm7_{variant}']['search']}; toasts {[x['text'] for x in log]}")
+        w = commands(wit7, None, press / 1000, press / 1000 + 6.0)
+        verdict(f'M7 {variant}: witness one rover/alfa/cmd/estop and no command on bravo in that window',
+                [r['topic'] for r in w if r['topic'] == 'rover/alfa/cmd/estop'] == ['rover/alfa/cmd/estop']
+                and not [r for r in w if r['topic'].startswith('rover/bravo/')],
+                f"commands in window: {[r['topic'] for r in w]}")
+        answers = [r for r in wit7 if r.get('kind') == 'ack' and r['topic'] == 'rover/alfa/cmd/ack'
+                   and press / 1000 <= r['t'] <= press / 1000 + 6.0]
+        verdict(f'M7 {variant} (setup): alfa answered after the switch',
+                answers and all(r['t'] * 1000 > marks7[f'm7_{variant}_switch'] for r in answers),
+                f"alfa ACKs at {[(r['status'], round(r['t'] - press / 1000, 2)) for r in answers]} s after the press")
+
+# M8 (F6 + F3): an E-STOP never answered
+if (EVID / 'm8').exists():
+    net8, st8, marks8, notes8 = run('m8')
+    press = marks8['m8_press']
+    log = toast_log_since(st8['m8_end'], press)
+    nc = [x for x in log if x['text'].startswith('Alfa: E-STOP NOT confirmed')
+          and x['text'].endswith('If the motor may still be live, cut its power.')]
+    verdict('M8 a sticky "Alfa: E-STOP NOT confirmed ... cut its power" toast within 8 s of the press',
+            len(nc) == 1 and nc[0]['t'] - press <= 8000,
+            f"at {[round((x['t'] - press) / 1000, 2) for x in nc]} s: {[x['text'] for x in nc]}")
+    if nc:
+        newer = [x for x in toast_log_since(st8['m8_after_newer'], nc[0]['t']) if x is not nc[0] and x['t'] > nc[0]['t']]
+        on_screen = [t['text'] for t in st8['m8_after_newer']['toasts']]
+        sticky_class = [t['className'] for t in st8['m8_after_newer']['toasts'] if t['text'].startswith('Alfa: E-STOP NOT confirmed')]
+        verdict('M8 that toast is still on screen after at least 4 newer toasts',
+                len(newer) >= 4 and any(t.startswith('Alfa: E-STOP NOT confirmed') for t in on_screen),
+                f"{len(newer)} newer toasts; on screen: {on_screen}; class {sticky_class}")
+        still = [t['text'] for t in st8['m8_end']['toasts'] if t['text'].startswith('Alfa: E-STOP NOT confirmed')]
+        verdict('M8 ... and still there at the end of the run (sticky)', bool(still),
+                f"{round((marks8['end'] - nc[0]['t']) / 1000, 1)} s after it appeared")
+    else:
+        verdict('M8 that toast is still on screen after at least 4 newer toasts', False, 'no such toast')
+    confirmed = [x['text'] for x in log if x['text'].startswith('Alfa: E-STOP confirmed')]
+    verdict('M8 no "Alfa: E-STOP confirmed" toast ever', not confirmed,
+            f"{confirmed}; run lasted {round((marks8['end'] - press) / 1000, 1)} s after the press")
+    wit8 = load_jsonl(EVID / 'stack_m8' / 'records' / 'witness.jsonl')
+    alfa_answers = [r for r in wit8 if r.get('kind') == 'ack' and r['topic'] == 'rover/alfa/cmd/ack']
+    verdict('M8 (setup): alfa never answered', not alfa_answers, f"{len(alfa_answers)} ACKs from alfa")
+
 (EVID / 'verdicts.txt').write_text('\n'.join(lines) + f'\nFAILS {fails}\n')
 print(f'FAILS {fails}')
 sys.exit(1 if fails else 0)

@@ -8,9 +8,12 @@
 #
 #   scripts/tests/rover_cc/page_proof.sh [EVIDENCE_DIR]
 #
-# Runs, one after the other: `up --single` (S1), then `up --rovers alfa,bravo
-# --sim sim` (M1-M6), each taken down afterwards. Arms and drives only the
-# fake rover alfa of its own stack. Evidence (screenshots, network logs, DOM
+# Runs, one after the other, each stack taken down afterwards: `up --single`
+# (S1); `up --rovers alfa,bravo --sim sim` (M1-M6, and M9: it stops and starts
+# this stack's own Control Center container); the same with --disarm-answer-s 3
+# (M7: an answer that comes after a switch); the same with --disarm-answer none
+# (M8: an E-STOP never answered). Arms and drives only the fake rover alfa of
+# its own stack. Evidence (screenshots, network logs, DOM
 # readings, records, verdicts.txt) goes to EVIDENCE_DIR, default
 # artifacts/ai/add-multi-rover-control-center/proof/page_<YYYYmmdd_HHMM>/ of
 # the main checkout.
@@ -70,15 +73,19 @@ run_case() {  # name, stack options...
     CURRENT_STACK="${EVID}/stack_${name}"
     log "stack for ${name}: $*"
     "${STACK}" up --dir "${CURRENT_STACK}" "$@" 2>&1 | tee "${EVID}/stack_${name}_up.log"
-    # shellcheck disable=SC1091
-    CC_URL="$(. "${CURRENT_STACK}/stack.env" && echo "${CC_URL}")"
+    # Read, not sourced: stack.env has unquoted lists (FAKE_ROVERS=alfa bravo).
+    CC_URL="$(sed -n 's/^CC_URL=//p' "${CURRENT_STACK}/stack.env")"
+    mkdir -p "${EVID}/${name}"
     curl -sf "${CC_URL}/api/rovers" > "${EVID}/${name}/api_rovers.json"
-    node "${HERE}/page_proof.mjs" "${CDP_PORT}" "${CC_URL}" "${name}" "${EVID}/${name}"
+    CC_CONTAINER="${PROOF_PROJECT}-cc-1" \
+        node "${HERE}/page_proof.mjs" "${CDP_PORT}" "${CC_URL}" "${name}" "${EVID}/${name}"
     "${STACK}" down --dir "${CURRENT_STACK}"
     CURRENT_STACK=""
 }
 
 run_case single --single
 run_case multi --rovers alfa,bravo --sim sim
+run_case m7 --rovers alfa,bravo --sim sim --disarm-answer-s 3
+run_case m8 --rovers alfa,bravo --sim sim --disarm-answer none
 
 python3 "${HERE}/page_proof_verdicts.py" "${EVID}"

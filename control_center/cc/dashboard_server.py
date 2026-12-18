@@ -662,12 +662,14 @@ class DashboardServer:
     @staticmethod
     async def _send_text_to_each(clients: set[Any], payload: str) -> None:
         dead: set[Any] = set()
-        for ws in clients:
+        # A copy: a client may join or leave while send_text awaits, and the
+        # live set changing under the loop would abort the send to the rest.
+        for ws in list(clients):
             try:
                 await ws.send_text(payload)
             except Exception:
                 dead.add(ws)
-        clients -= dead
+        clients.difference_update(dead)
 
     async def _broadcast_health(self, data: Any = None, rover: str | None = None,
                                 **kwargs: Any) -> None:
