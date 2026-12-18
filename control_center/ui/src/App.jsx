@@ -18,8 +18,8 @@ import {
   NO_PAN, isDrag, panBy, resetView, wheelDeltaPx, wheelSteps, zoomAbout,
 } from './ego';
 import {
-  DRIVE_IDLE, NOWHERE, NO_ROVER, SINGLE, belongsToScope, commandBody, driveStep, fleetChips, hasNoData,
-  parseRoversAnswer, roverScope, scopedUrl, searchSelecting, selectionFromSearch,
+  DRIVE_IDLE, ESTOP_POLL_MS, NOWHERE, NO_ROVER, SINGLE, belongsToScope, commandBody, driveStep, estopOutcome,
+  fleetChips, hasNoData, parseRoversAnswer, roverScope, scopedUrl, searchSelecting, selectionFromSearch,
 } from './rover';
 
 const WS_PROTO = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -104,20 +104,26 @@ function socketAddress(scope, path) {
   return url === null ? null : `${WS_BASE}${url}`;
 }
 
-// A command with the answer shown as a toast when it is refused; true when sent.
-async function sendCommand(scope, cmdType, params, notify) {
+// A command with the answer shown as a toast when it is refused; the server's
+// answer ({cmd_id, status}) when sent, else null.
+async function sendCommandAnswer(scope, cmdType, params, notify) {
   try {
     const res = await postCommand(scope, { cmd_type: cmdType, params, issued_by: 'dashboard' });
     const data = await res.json();
     if (data.error) {
       notify(`${cmdType} rejected: ${String(data.error).replace(/^Safety gate rejected: /, '')}`);
-      return false;
+      return null;
     }
-    return true;
+    return data;
   } catch (e) {
     notify(`${cmdType} not sent: ${e.message}`);
-    return false;
+    return null;
   }
+}
+
+// The same; true when sent.
+async function sendCommand(scope, cmdType, params, notify) {
+  return (await sendCommandAnswer(scope, cmdType, params, notify)) !== null;
 }
 
 // ── Hooks ────────────────────────────────────────────────────────────
@@ -2251,14 +2257,58 @@ function MultiRoverApp({ rovers, theme, cycleTheme, notify }) {
     setSearch(next);
   }, [selectedId]);
 
+  // Polls of chip E-STOP answers still running; stopped when this goes away.
+  const estopPolls = useRef({ stopped: false, timers: new Set() });
+  useEffect(() => {
+    const polls = estopPolls.current;
+    polls.stopped = false;
+    return () => {
+      polls.stopped = true;
+      polls.timers.forEach(clearTimeout);
+      polls.timers.clear();
+    };
+  }, []);
+
+  // The answer to an E-STOP for a rover the page does not show: nothing reads
+  // that rover's ACK stream, so read its command history until the E-STOP is
+  // answered or the wait is over (rover.js estopOutcome).
+  const watchEstop = useCallback((target, cmdId, notifyRover) => {
+    const polls = estopPolls.current;
+    const sentAtMs = Date.now();
+    const poll = async () => {
+      let history = null;
+      try {
+        const res = await serverFetch(target, '/api/command/history');
+        history = res.ok ? await res.json() : null;
+      } catch {
+        history = null;
+      }
+      if (polls.stopped) return;
+      const outcome = estopOutcome({ history, cmdId, rover: target.rover, nowMs: Date.now(), sentAtMs });
+      if (outcome.state === 'confirmed') {
+        notifyRover(outcome.text, 'ok');
+      } else if (outcome.state === 'failed') {
+        notifyRover(outcome.text, 'crit', true);
+      } else {
+        const timer = setTimeout(() => { polls.timers.delete(timer); poll(); }, ESTOP_POLL_MS);
+        polls.timers.add(timer);
+      }
+    };
+    poll();
+  }, []);
+
   // The chip's E-STOP names the chip's rover and leaves the selection alone.
+  // For the selected rover its answer comes from that rover's ACK stream, as
+  // for the top bar's E-STOP; for another rover it is polled (watchEstop), so
+  // each E-STOP gets one answer toast.
   const estop = useCallback(async (chip) => {
     const target = roverScope(chip.id, chip.name);
     const notifyRover = (text, ...rest) => notify(`${chip.name}: ${text}`, ...rest);
-    if (await sendCommand(target, 'estop', {}, notifyRover)) {
-      notifyRover('E-STOP sent: zero speed. Its chip shows when it is disarmed.', 'warn');
-    }
-  }, [notify]);
+    const answer = await sendCommandAnswer(target, 'estop', {}, notifyRover);
+    if (!answer) return;
+    notifyRover('E-STOP sent: zero speed, waiting for the rover to confirm the disarm', 'warn');
+    if (chip.id !== selectedId && answer.cmd_id) watchEstop(target, answer.cmd_id, notifyRover);
+  }, [notify, selectedId, watchEstop]);
 
   const scope = useMemo(() => (rover ? roverScope(rover.id, rover.name) : null), [rover?.id, rover?.name]);
   const bar = <RoverBar chips={chips} unknown={unknown} onSelect={select} onEstop={estop} />;

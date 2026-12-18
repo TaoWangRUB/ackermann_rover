@@ -241,3 +241,41 @@ export function driveStep(state, event) {
       return none;
   }
 }
+
+// ── E-STOP from a chip: its answer ──────────────────────────────────
+//
+// The page reads the ACK stream of the selected rover only. For an E-STOP sent
+// from the chip of another rover it reads that rover's command history
+// (GET /api/command/history?rover=<id>) until the E-STOP has an answer.
+
+// The Control Center gives up on an ACK after ack_timeout_s (5 s); one poll
+// period on top, so its own "ACK timeout" record is normally read first.
+export const ESTOP_TIMEOUT_MS = 7000;
+export const ESTOP_POLL_MS = 500;
+
+const NO_ANSWER = 'no answer from the rover';
+const failedText = (why) => `E-STOP NOT confirmed: ${why}. If the motor may still be live, cut its power.`;
+
+// { state: 'pending' | 'confirmed' | 'failed', text }
+//   history: the answer of the history request (null when it could not be read)
+//   rover: the chip's rover (multi-rover mode: a record of another rover is
+//          ignored, as in belongsToScope); null in single-rover mode
+export function estopOutcome({ history, cmdId, rover = null, nowMs, sentAtMs, timeoutMs = ESTOP_TIMEOUT_MS }) {
+  const records = Array.isArray(history) ? history : [];
+  const record = records.find((r) => r
+    && (r.cmd_id ?? r.cmdId) === cmdId
+    && (rover === null || r.rover === rover));
+  const status = record ? (record.ack_status ?? record.ackStatus ?? '') : '';
+  const message = record ? String(record.message ?? '') : '';
+  if (status === 'ACK_ACCEPTED' || status === 'ACK_COMPLETED') {
+    return { state: 'confirmed', text: message ? `E-STOP confirmed: ${message}` : 'E-STOP confirmed' };
+  }
+  if (status === 'ACK_REJECTED' || status === 'ACK_FAILED') {
+    return { state: 'failed', text: failedText(message === '' || message === 'ACK timeout' ? NO_ANSWER : message) };
+  }
+  // No record yet, still SENT, or a status that ends nothing: wait, up to the timeout.
+  if (nowMs - sentAtMs >= timeoutMs) {
+    return { state: 'failed', text: failedText(Array.isArray(history) ? NO_ANSWER : 'no answer from the Control Center') };
+  }
+  return { state: 'pending', text: '' };
+}
