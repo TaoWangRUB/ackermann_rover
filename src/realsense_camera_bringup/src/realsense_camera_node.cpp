@@ -931,9 +931,10 @@ void RealsenseCameraNode::align_worker()
 {
   // The driver starts at nice -10 so its frame thread is not starved (scripts/rover_units/
   // in_container.sh says why). This worker is off the raw images' path and, aligning on the CPU,
-  // busy all the time: at -10 it took CPU from the rest of the stack (Nano 2026-12-18: SLAM's
-  // container 42 -> 35 % of a core), so it goes back to nice 0. Raising one's own nice value is
-  // always allowed. The name tells it apart in ps and top.
+  // busy all the time: at -10 it took more CPU from the rest of the stack (Nano 2026-12-18, means
+  // of 5 phases: this thread 73 -> 88 % of a core, another component container 41 -> 35 %), so it
+  // goes back to nice 0 (as shipped it ran at 77 %, and no join stalled the images). Raising one's
+  // own nice value is always allowed. The name tells it apart in ps and top.
   pthread_setname_np(pthread_self(), "rs_align");
   setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 0);
 
