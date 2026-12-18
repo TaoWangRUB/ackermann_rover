@@ -304,7 +304,7 @@ class Rig(object):
     """A supervisor process on a fake clock, with the fake systemctl, a fake
     feed and its files in a temporary run directory."""
 
-    def __init__(self, fake, run_dir, mode='active'):
+    def __init__(self, fake, run_dir, mode='active', cgroup_root=''):
         self.fake = fake
         self.run_dir = run_dir
         self.now = 5000.0
@@ -315,8 +315,11 @@ class Rig(object):
         self.units['rover-container.service'] = sp.UnitState(sub='exited')
         self.target_active = True
         self.feed = FakeFeed()
+        # cgroup_root '' (the default here): unit states read every tick, so a
+        # test can change them between ticks. UnitStateReads gives it a tree.
         config = sv.Config(mode, '', run_dir, 'systemctl',
-                           feed_command=['true'], feed_stop_command=['true'])
+                           feed_command=['true'], feed_stop_command=['true'],
+                           cgroup_root=cgroup_root)
         self.sup = sv.Supervisor(config, clock=lambda: self.now, wall=lambda: self.wall,
                                  write=self.logs.append, feed=self.feed)
 
@@ -508,7 +511,131 @@ class SupervisorWithFakeSystemctl(ProcessCase):
         self.assertFalse(os.path.exists(target))
 
 
+class UnitStateReads(ProcessCase):
+    """`systemctl show` of the unit states runs only when they may have
+    changed: a unit's processes changed (its cgroup.procs, a fake tree here),
+    an action runs or just ended, and at least every 30 s."""
+
+    def rig(self, cgroup=True):
+        self.cgroup = os.path.join(self.root, 'cgroup') if cgroup else ''
+        rig = Rig(self.fake, os.path.join(self.root, 'run'), cgroup_root=self.cgroup)
+        for number, name in enumerate(sorted(rig.units)):
+            if cgroup and name != 'rover-container.service':    # oneshot: no process
+                self.processes(name, '%d\n' % (100 + number))
+        return rig
+
+    def processes(self, name, text):
+        unit = os.path.join(self.cgroup, 'system.slice', name)
+        if text is None:
+            shutil.rmtree(unit)
+            return
+        os.makedirs(unit, exist_ok=True)
+        with open(os.path.join(unit, 'cgroup.procs'), 'w') as handle:
+            handle.write(text)
+
+    def reads(self):
+        return len([c for c in self.fake.calls(True) if c.startswith('show -p ' + sv.SHOW_PROPERTIES)])
+
+    def test_states_are_read_every_30_s_while_no_process_changes(self):
+        rig = self.rig()
+        rig.run(95)                     # ticks at 0 .. 94 s
+        self.assertEqual(self.reads(), 4)
+        self.assertEqual(self.fake.calls(), [])
+        self.assertEqual(rig.state_fields()['state'], 'watching')
+
+    def test_without_a_cgroup_tree_states_are_read_every_second(self):
+        self.rig(cgroup=False).run(10)
+        self.assertEqual(self.reads(), 10)
+
+    def test_a_unit_whose_processes_end_is_read_at_once_and_started_again(self):
+        rig = self.rig()
+        rig.run(10)
+        self.assertEqual(self.reads(), 1)
+        rig.units['rover-nav2.service'] = sp.UnitState(active='inactive', sub='dead')
+        self.processes('rover-nav2.service', None)
+        rig.run(1)
+        self.assertEqual(self.reads(), 2)
+        rig.run(31)
+        self.assertEqual(self.fake.calls(), ['start --no-block rover-nav2.service'])
+
+    def test_a_new_process_in_a_unit_is_read_at_once(self):
+        rig = self.rig()
+        rig.run(5)
+        self.processes('rover-slam.service', '107\n4242\n')     # e.g. ExecStartPost
+        rig.run(1)
+        self.assertEqual(self.reads(), 2)
+
+    def test_a_change_that_starts_or_ends_no_process_is_seen_within_30_s(self):
+        rig = self.rig()
+        rig.run(5)
+        rig.units['rover-nav2.service'] = sp.UnitState(active='inactive', sub='dead')
+        rig.run(25)                     # ticks at 5 .. 29 s: the old states
+        self.assertEqual(self.reads(), 1)
+        rig.run(1)                      # 30 s: read
+        self.assertEqual(self.reads(), 2)
+        rig.run(31)
+        self.assertEqual(self.fake.calls(), ['start --no-block rover-nav2.service'])
+
+    def test_after_a_failed_read_the_old_states_are_not_used(self):
+        rig = self.rig()
+        rig.run(5)
+        self.fake.flag('show_fails')
+        self.processes('rover-slam.service', '107\n4242\n')
+        rig.run(1)                      # the change is read, and the read fails
+        self.assertEqual(self.reads(), 2)
+        self.assertEqual(rig.state_fields()['hold'], 'units_unknown')
+        rig.run(2)                      # nothing changed since, yet read and held each tick
+        self.assertEqual(self.reads(), 4)
+        self.assertEqual(rig.state_fields()['hold'], 'units_unknown')
+        self.fake.flag('show_fails', False)
+        rig.run(1)
+        self.assertEqual(self.reads(), 5)
+        self.assertEqual(rig.state_fields()['hold'], '')
+        rig.run(5)
+        self.assertEqual(self.reads(), 5)
+
+    def test_a_changed_unit_list_is_read_at_once(self):
+        rig = self.rig()
+        rig.run(10)
+        self.processes('rover-slam.service', '107\n4242\n')
+        rig.run(1)                      # 10 s: read; the next by time would be at 40 s
+        self.assertEqual(self.reads(), 2)
+        rig.units['rover-extra.service'] = sp.UnitState()
+        self.processes('rover-extra.service', '900\n')
+        rig.run(19)                     # 11 .. 29 s: not in the list yet
+        self.assertEqual(self.reads(), 2)
+        rig.run(1)                      # 30 s: the list is read again, the states at once
+        self.assertEqual(self.reads(), 3)
+        self.assertTrue(any('wants %d rover units' % len(rig.units) in line for line in rig.logs))
+
+    def test_while_an_action_runs_states_are_read_every_tick_and_once_after(self):
+        rig = self.rig()
+        rig.set('cams.t265.imu', False)
+        rig.run(46)
+        self.assertEqual(self.fake.calls(), ['stop ' + GROUP])
+        before = self.reads()
+        rig.run(10)                     # the T265's 20 s pause: the action runs
+        self.assertEqual(self.reads(), before + 10)
+        rig.set('cams.t265.imu', True)
+        rig.run(15)                     # the start, then the action is done
+        self.assertEqual(self.fake.calls(), ['stop ' + GROUP, 'start --no-block ' + GROUP])
+        done = self.reads()
+        rig.run(5)
+        self.assertLessEqual(self.reads(), done + 1)
+
+
 class Parsing(unittest.TestCase):
+    def test_unit_processes_reads_cgroup_procs_and_a_stopped_unit_has_none(self):
+        root = tempfile.mkdtemp(prefix='supervisor-cgroup-')
+        try:
+            os.makedirs(os.path.join(root, 'system.slice', 'rover-a.service'))
+            with open(os.path.join(root, 'system.slice', 'rover-a.service', 'cgroup.procs'), 'w') as f:
+                f.write('12\n34\n')
+            self.assertEqual(sv.unit_processes(root, ['rover-a.service', 'rover-b.service']),
+                             ('12\n34\n', ''))
+        finally:
+            shutil.rmtree(root)
+
     def test_show_as_systemd_245_prints_it(self):
         text = ('Id=rover-d435i.service\nLoadState=loaded\nActiveState=active\n'
                 'SubState=running\nResult=success\n\n'
