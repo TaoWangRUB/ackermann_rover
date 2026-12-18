@@ -63,7 +63,8 @@ that a rover has to be chosen; the one exception is the E-STOP of a chip, which 
 confirmed it, as the page does for the selected rover. For every disarm and E-STOP the page sends
 (chip, top bar, readiness card), the answer SHALL be reported for the rover it was sent to, also after
 a switch of rover: as confirmed only when the rover reports that PX4 is disarmed (`ACK_COMPLETED`;
-rover_monitor answers these two commands only with `ACK_COMPLETED` or `ACK_FAILED`), as NOT confirmed
+rover_monitor acknowledges every command with `ACK_RECEIVED` first and then answers these two with
+`ACK_COMPLETED` or `ACK_FAILED`), as NOT confirmed
 on a refusal, a failure or no answer. A NOT confirmed notice SHALL stay on screen until the operator
 dismisses it. While the page receives no fleet summary (its socket is closed), no chip SHALL show a
 state from before.

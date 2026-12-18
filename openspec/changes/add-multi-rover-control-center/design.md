@@ -205,10 +205,11 @@ no `rover` key or parameter appears anywhere, so today's messages stay byte-iden
   remounted part, by reading the commanded rover's command history until it is answered or
   the page's 7 s wait (above the CC's 5 s ACK timeout) is over: the remount closes the
   selected rover's ACK socket, so a switch inside the answer window would otherwise lose the
-  answer (found in review, 9.1). Confirmed means `ACK_COMPLETED` only: rover_monitor answers
-  these two commands with `ACK_COMPLETED` once PX4 reports disarmed or `ACK_FAILED`
-  (`telemetry_publisher.cpp`, `start_disarm` / `on_disarm_timer`); an `ACK_ACCEPTED` would say
-  nothing about the motor. Single-rover mode keeps its ACK-socket toast.
+  answer (found in review, 9.1). Confirmed means `ACK_COMPLETED` only: rover_monitor
+  acknowledges every command with `ACK_RECEIVED` on arrival, then answers these two with
+  `ACK_COMPLETED` once PX4 reports disarmed or `ACK_FAILED` (`telemetry_publisher.cpp`,
+  `start_disarm` / `on_disarm_timer`); an `ACK_RECEIVED` or `ACK_ACCEPTED` says nothing about
+  the motor. Single-rover mode keeps its ACK-socket toast.
 - A NOT confirmed notice is sticky and is never pushed out by newer notices in multi-rover
   mode (several rovers' E-STOPs make many notices at once); single-rover mode keeps its last
   four.
