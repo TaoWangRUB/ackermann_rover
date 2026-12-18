@@ -7,7 +7,7 @@ behaviour: `specs/`. Decision log: `artifacts/ai/add-multi-rover-control-center/
 **Finish condition** (all must hold, none may be relaxed to pass):
 
 1. Every scenario in the three delta specs has a named test or a named run, and it passes.
-2. The 137 existing Python tests and the UI's `node --test` suite pass **unedited** (single-rover regression).
+2. The existing tests (baseline 2026-12-18 in the worktree: 223 Python items by `python -m pytest tests` in `control_center/`, 310 UI tests by `node --test` in `control_center/ui`) pass **unedited** (single-rover regression); new tests are added in new files or new test functions only.
 3. The command-isolation matrix of task 8.2 passes: no command reaches a rover it did not name.
 4. A simulator session as rover `sim` is armed and driven through the multi-rover page; a fake rover `fake` receives nothing.
 5. An agent that has not seen the work has reviewed the diff against 1-4.
@@ -45,7 +45,7 @@ behaviour: `specs/`. Decision log: `artifacts/ai/add-multi-rover-control-center/
 - [ ] 5.1 The `rover` parameter on the endpoints and sockets of spec "Rover-scoped requests name their rover": 400 with the valid ids when missing or unlisted (multi-rover mode), 400 when present in single-rover mode; `GET /api/rovers`. Tests "Request without a rover", "Two operators at once", "Single-rover mode refuses a rover".
 - [ ] 5.2 `/ws/fleet` (id, name, fresh, armed, readiness state per rover; on connect and on change); tests "Rover arms", "Connect".
 - [ ] 5.3 `GET` and `POST /api/hw_mode` per rover; test "Report for one rover" and a rover that reported nothing.
-- [ ] 5.4 The existing 137 tests run and pass without an edit (run them first as the baseline, before 1.1, and again here).
+- [ ] 5.4 The existing 223 Python and 310 UI tests run and pass without an edit (baseline taken before 1.1: both fully passing), and again here.
 
 ## 6. Page
 

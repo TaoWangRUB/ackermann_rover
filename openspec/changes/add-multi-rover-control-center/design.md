@@ -102,10 +102,9 @@ again. Without a `rovers` list the registry holds one rover with no id: its pref
 `rover/`, there is no `rover` tag and no `rover` parameter. Everything else is written once
 for "a rover" instead of twice for "single" and "multi".
 
-- This keeps the compatibility promise honest: the 137 existing Python tests in
-  `control_center/tests` (counted with `grep -c "def test_"`, **[measured]**) and the UI's
-  `node --test` suite run unchanged against the one-anonymous-rover case, and that is
-  the regression proof for "behaves as today".
+- This keeps the compatibility promise honest: the existing Control Center tests (223 pytest
+  items, 310 UI `node --test` tests; **[measured]** 2026-12-18 in the worktree, both fully passing) run
+  unedited against the one-anonymous-rover case, and that is the regression proof for "behaves as today".
 - *Alternative:* a second set of multi-rover classes beside the old ones. Rejected: two
   copies of the safety gate is the thing that would drift.
 
@@ -172,6 +171,19 @@ of a CC that does not know about it. `GET /api/rovers` answers `{multi, rovers: 
 It sends no maps and no plans: a chip does not need them, and the costmap and semantic map
 of every rover to every client would be the dominant traffic. **[hypothesis]** that the
 summary rides on the existing health event and needs no new rate; measured in task 8.4.
+
+**The contract between server and page** (both sides are built against this; in single-rover mode
+no `rover` key or parameter appears anywhere, so today's messages stay byte-identical):
+
+| What | Shape |
+|---|---|
+| `GET /api/rovers` | `{"multi": true, "rovers": [{"id": "arcanine", "name": "Arcanine"}]}`; single-rover mode `{"multi": false, "rovers": []}` |
+| every other rover-scoped REST call and WebSocket | the same URL as today plus `rover=<id>` in the query string |
+| `POST /api/command` | the same body plus `"rover": "<id>"` (a string; anything else is rejected) |
+| `/ws/fleet` | a full snapshot `{"rovers": [{"id", "name", "fresh": bool, "armed": bool, "readiness": "<state or empty>"}]}` on connect and whenever any value changes, including a rover turning stale (a timer checks that, since silence produces no event) |
+| refusals | REST: HTTP 400 `{"error": "...", "rovers": ["arcanine", ...]}`. WebSocket: the handshake is refused (the ASGI server answers 403), the socket never opens |
+| ACK stream and command history | each record carries `"rover": "<id>"` in multi-rover mode and no `rover` key otherwise |
+| a rover with no data yet | `/api/status`, `/api/health/history`: the same empty answers as today's before the first message; `/api/ego*`: `{}` |
 
 ### D8. The page: bar, remount, binding
 

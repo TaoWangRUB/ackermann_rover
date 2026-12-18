@@ -19,13 +19,17 @@ shown, decided or written for another.
 In multi-rover mode every REST endpoint and WebSocket that concerns one rover (status, health history,
 command history, ACK stream, alert stream, health stream, ego, ego costmap, ego semantic map, hardware
 mode) SHALL take the rover id in a `rover` query parameter. A request without it, or with an id that is
-not listed, SHALL be refused (HTTP 400, naming the valid ids) and SHALL NOT fall back to any rover. The
+not listed, SHALL be refused (a REST call with HTTP 400 naming the valid ids, a WebSocket by refusing the connection) and SHALL NOT fall back to any rover. The
 Control Center SHALL keep no "current" or "selected" rover: which rover a request concerns SHALL come from
 that request alone. `GET /api/rovers` SHALL return the listed rovers (id and name).
 
 #### Scenario: Request without a rover
-- **WHEN** a client calls `GET /api/ego` or opens `/ws/health` without `rover` in multi-rover mode
+- **WHEN** a client calls `GET /api/ego` without `rover` in multi-rover mode
 - **THEN** it SHALL get HTTP 400 and a list of the valid ids
+
+#### Scenario: Socket without a rover
+- **WHEN** a client opens `/ws/health` without `rover`, or with an unlisted one, in multi-rover mode
+- **THEN** the server SHALL refuse the connection and the socket SHALL NOT open
 
 #### Scenario: Two operators at once
 - **WHEN** one browser tab works with rover `a` and another with rover `b`
