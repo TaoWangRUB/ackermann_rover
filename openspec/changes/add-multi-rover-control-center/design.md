@@ -200,9 +200,20 @@ no `rover` key or parameter appears anywhere, so today's messages stay byte-iden
   driven, not to the one just selected.
 - Each chip has an E-STOP for its own rover: with several rovers moving, stopping `b`
   while looking at `a` should not need a switch. It sends one rover's E-STOP, nothing wider. It works with no rover selected (an explicit
-  target, so it breaks no 'no implicit target' rule), and the page reads that rover's command
-  history until the ACK arrives or the timeout passes, because the selected rover's ACK socket
-  is not open for it.
+  target, so it breaks no 'no implicit target' rule).
+- The answer to every disarm and E-STOP (chip, top bar, readiness card) is followed above the
+  remounted part, by reading the commanded rover's command history until it is answered or
+  the page's 7 s wait (above the CC's 5 s ACK timeout) is over: the remount closes the
+  selected rover's ACK socket, so a switch inside the answer window would otherwise lose the
+  answer (found in review, 9.1). Confirmed means `ACK_COMPLETED` only: rover_monitor answers
+  these two commands with `ACK_COMPLETED` once PX4 reports disarmed or `ACK_FAILED`
+  (`telemetry_publisher.cpp`, `start_disarm` / `on_disarm_timer`); an `ACK_ACCEPTED` would say
+  nothing about the motor. Single-rover mode keeps its ACK-socket toast.
+- A NOT confirmed notice is sticky and is never pushed out by newer notices in multi-rover
+  mode (several rovers' E-STOPs make many notices at once); single-rover mode keeps its last
+  four.
+- `/ws/fleet` drops its data while closed and retries every 5 s at most: the chips then read
+  "No fleet link" and claim no state from before.
 - The selected rover's name sits in the header of the cards that send commands.
 
 ### D9. Rollout, in an order where every half-done state is "no data", not "wrong rover"

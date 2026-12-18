@@ -60,7 +60,13 @@ at every control that sends a command (arm, disarm, E-STOP, drive, goals, mode, 
 EKF origin, recording). Without a selected rover the page SHALL send nothing about a rover and SHALL say
 that a rover has to be chosen; the one exception is the E-STOP of a chip, which names its own rover
 (a safety control must not wait for a selection). A chip's E-STOP SHALL report whether its rover
-confirmed it, as the page does for the selected rover.
+confirmed it, as the page does for the selected rover. For every disarm and E-STOP the page sends
+(chip, top bar, readiness card), the answer SHALL be reported for the rover it was sent to, also after
+a switch of rover: as confirmed only when the rover reports that PX4 is disarmed (`ACK_COMPLETED`;
+rover_monitor answers these two commands only with `ACK_COMPLETED` or `ACK_FAILED`), as NOT confirmed
+on a refusal, a failure or no answer. A NOT confirmed notice SHALL stay on screen until the operator
+dismisses it. While the page receives no fleet summary (its socket is closed), no chip SHALL show a
+state from before.
 
 #### Scenario: Selecting a rover
 - **WHEN** the operator selects rover `b` in the bar
@@ -79,6 +85,24 @@ confirmed it, as the page does for the selected rover.
 #### Scenario: E-STOP from the bar is not confirmed
 - **GIVEN** rover `a` is selected and the E-STOP of `b`'s chip got no confirming ACK within the ACK timeout
 - **THEN** the page SHALL say that the E-STOP of `b` was NOT confirmed and that its power may have to be cut
+
+#### Scenario: E-STOP answer after a switch
+- **GIVEN** rover `a` is selected and the operator presses an E-STOP for `a`
+- **WHEN** the operator selects `b` before `a` has answered, and `a` then confirms the disarm
+- **THEN** the page SHALL report once that the E-STOP of `a` was confirmed, and send nothing to `b`
+
+#### Scenario: Accepted is not confirmed
+- **WHEN** the answer to an E-STOP or a disarm says only that the command was received or accepted
+- **THEN** the page SHALL keep waiting, and SHALL report the command as NOT confirmed if no confirmation of the disarm follows within its timeout
+
+#### Scenario: An unconfirmed E-STOP stays on screen
+- **GIVEN** the page says that the E-STOP of `a` was NOT confirmed
+- **WHEN** further notices appear, for example the E-STOPs of other rovers
+- **THEN** the notice about `a` SHALL stay on screen until the operator dismisses it
+
+#### Scenario: Fleet summary lost
+- **WHEN** the page's fleet summary socket closes, for example because the Control Center restarts
+- **THEN** no chip SHALL show Ready, Armed or Disarmed until the next summary arrives, and each chip's E-STOP SHALL stay usable
 
 #### Scenario: Old data is never shown under the new name
 - **WHEN** the operator switches from `a` to `b` and `b` has delivered nothing yet

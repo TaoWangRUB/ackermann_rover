@@ -348,8 +348,13 @@ telemetry (an E-STOP, disarm, goal cancel or recording still passes for a listed
 rover with stale telemetry). An ACK counts only when it comes from the rover the
 command went to; one from another rover is ignored and logged with both ids.
 The chip's E-STOP works also with no rover selected and reports whether its rover
-confirmed it. Switching rover while Manual drive is on ends drive with one zero
-command to the rover that was driven.
+confirmed it. The answer to every disarm and E-STOP is reported for the rover it
+went to, also after a switch of rover: "confirmed" only once the rover reports
+PX4 disarmed, "NOT confirmed" on a refusal, a failure or no answer; that notice
+stays until dismissed. While the page has no fleet summary (for example while
+the Control Center restarts), the chips read "No fleet link". Switching rover
+while Manual drive is on ends drive with one zero command to the rover that was
+driven.
 
 **History of one rover** (InfluxDB, Flux):
 
