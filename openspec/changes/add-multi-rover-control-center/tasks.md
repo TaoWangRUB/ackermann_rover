@@ -15,16 +15,16 @@ behaviour: `specs/`. Decision log: `artifacts/ai/add-multi-rover-control-center/
 
 ## 1. Rover registry and topic contract
 
-- [ ] 1.1 `cc/rovers.py`: id grammar and reserved words (D1), the registry from the `rovers:` list with name default, and refusal at start for an empty list, repeated, invalid or reserved ids, each message naming the entry; tests for every scenario of `rover-identity` "Rover id grammar" and "Rover registry".
-- [ ] 1.2 The prefix function in the same module: add the id after `rover/`, take it off again, identity for the anonymous rover; tests including `rover/a/health/overall` <-> `rover/health/overall`, and a topic of another id or of no id returning "not mine".
-- [ ] 1.3 `main.py` builds the registry from `rovers:`; `config/control_center.yaml` gets the commented example from D4 (the key stays absent in the tracked file).
+- [x] 1.1 `cc/rovers.py`: id grammar and reserved words (D1), the registry from the `rovers:` list with name default, and refusal at start for an empty list, repeated, invalid or reserved ids, each message naming the entry; tests for every scenario of `rover-identity` "Rover id grammar" and "Rover registry".
+- [x] 1.2 The prefix function in the same module: add the id after `rover/`, take it off again, identity for the anonymous rover; tests including `rover/a/health/overall` <-> `rover/health/overall`, and a topic of another id or of no id returning "not mine".
+- [x] 1.3 `main.py` builds the registry from `rovers:`; `config/control_center.yaml` gets the commented example from D4 (the key stays absent in the tracked file).
 
 ## 2. Backend state per rover
 
-- [ ] 2.1 `cc/mqtt_receiver.py`: subscriptions from the registry (the configured legacy list with the id inserted, explicit per id, no `+`), routing through the prefix function, events carry `rover`. Test: a message for an unlisted id is dropped and nothing is emitted.
-- [ ] 2.2 `cc/telemetry_cache.py`: slots keyed by `(rover, kind)`, staleness per rover; tests "One rover goes silent" and "Same message kind from two rovers".
-- [ ] 2.3 `cc/dashboard_server.py`, `cc/ego.py`: ego state, costmap, semantic map, hardware mode and PX4 hardware figures per rover.
-- [ ] 2.4 `cc/influxdb_writer.py`: `rover` tag on every point in multi-rover mode, none otherwise; `cc/alert_notifier.py`: cooldown keyed by `(rover, alert_id)`, notification names the rover. Tests "The same alert on two rovers", "Same alert twice on one rover", "Points tagged".
+- [x] 2.1 `cc/mqtt_receiver.py`: subscriptions from the registry (the configured legacy list with the id inserted, explicit per id, no `+`), routing through the prefix function, events carry `rover`. Test: a message for an unlisted id is dropped and nothing is emitted.
+- [x] 2.2 `cc/telemetry_cache.py`: slots keyed by `(rover, kind)`, staleness per rover; tests "One rover goes silent" and "Same message kind from two rovers".
+- [x] 2.3 `cc/dashboard_server.py`, `cc/ego.py`: ego state, costmap, semantic map, hardware mode and PX4 hardware figures per rover.
+- [x] 2.4 `cc/influxdb_writer.py`: `rover` tag on every point in multi-rover mode, none otherwise; `cc/alert_notifier.py`: cooldown keyed by `(rover, alert_id)`, notification names the rover. Tests "The same alert on two rovers", "Same alert twice on one rover", "Points tagged".
 
 ## 3. Bridge and installer
 
@@ -36,23 +36,25 @@ behaviour: `specs/`. Decision log: `artifacts/ai/add-multi-rover-control-center/
 
 ## 4. Commands
 
-- [ ] 4.1 `cc/cmd_gateway.py`: the target rover (one listed id; missing, unlisted, non-string or list refused locally before the safety gate), the topic from the target's prefix, one publish per command; tests "No rover named", "Unlisted rover", "Several rovers named", "Arm rover A", "Drive", with a broker double that records every publish, for every command type the safety gate accepts (14 of the 15 in `CMD_TYPE_MAP`; `set_param` has no rule in the gate and is refused today, **[code]**, and a test pins that it stays refused with a named target).
-- [ ] 4.2 `cc/safety_gate.py`: every check reads the target's slots; E-STOP, disarm, cancel goal and record keep their bypass for a listed rover; tests "A is silent, B is healthy", "B armed, A not", "E-STOP with stale telemetry".
-- [ ] 4.3 `cc/ack_tracker.py`: the target stored with each pending command, ACK accepted only from that rover, the wrong-rover log line names both ids; command history names the rover; tests "ACK from the right rover", "ACK from the wrong rover", "History names the rover".
+- [x] 4.1 `cc/cmd_gateway.py`: the target rover (one listed id; missing, unlisted, non-string or list refused locally before the safety gate), the topic from the target's prefix, one publish per command; tests "No rover named", "Unlisted rover", "Several rovers named", "Arm rover A", "Drive", with a broker double that records every publish, for every command type the safety gate accepts (14 of the 15 in `CMD_TYPE_MAP`; `set_param` has no rule in the gate and is refused today, **[code]**, and a test pins that it stays refused with a named target).
+- [x] 4.2 `cc/safety_gate.py`: every check reads the target's slots; E-STOP, disarm, cancel goal and record keep their bypass for a listed rover; tests "A is silent, B is healthy", "B armed, A not", "E-STOP with stale telemetry".
+- [x] 4.3 `cc/ack_tracker.py`: the target stored with each pending command, ACK accepted only from that rover, the wrong-rover log line names both ids; command history names the rover; tests "ACK from the right rover", "ACK from the wrong rover", "History names the rover".
 
 ## 5. REST and WebSocket
 
-- [ ] 5.1 The `rover` parameter on the endpoints and sockets of spec "Rover-scoped requests name their rover": 400 with the valid ids when missing or unlisted (multi-rover mode), 400 when present in single-rover mode; `GET /api/rovers`. Tests "Request without a rover", "Two operators at once", "Single-rover mode refuses a rover".
-- [ ] 5.2 `/ws/fleet` (id, name, fresh, armed, readiness state per rover; on connect and on change); tests "Rover arms", "Connect".
-- [ ] 5.3 `GET` and `POST /api/hw_mode` per rover; test "Report for one rover" and a rover that reported nothing.
-- [ ] 5.4 The existing 223 Python and 310 UI tests run and pass without an edit (baseline taken before 1.1: both fully passing), and again here.
+- [x] 5.1 The `rover` parameter on the endpoints and sockets of spec "Rover-scoped requests name their rover": 400 with the valid ids when missing or unlisted (multi-rover mode), 400 when present in single-rover mode; `GET /api/rovers`. Tests "Request without a rover", "Two operators at once", "Single-rover mode refuses a rover".
+- [x] 5.2 `/ws/fleet` (id, name, fresh, armed, readiness state per rover; on connect and on change); tests "Rover arms", "Connect".
+- [x] 5.3 `GET` and `POST /api/hw_mode` per rover; test "Report for one rover" and a rover that reported nothing.
+- [x] 5.4 The existing 223 Python and 310 UI tests run and pass without an edit (baseline taken before 1.1: both fully passing), and again here.
 
 ## 6. Page
 
-- [ ] 6.1 `useWebSocket` and the ten `fetch` calls in `ui/src/App.jsx` (and the modules it uses) take the rover through one helper that adds `rover=<id>` in multi-rover mode and nothing in single-rover mode; node tests for the helper.
-- [ ] 6.2 Rover bar: chips from `/ws/fleet`, E-STOP per chip, `?rover=<id>` in the address read on load and set on select, the rover-scoped part under a `key` of the rover id (D8), the rover name in the header of the command cards, nothing sent while no rover is selected.
-- [ ] 6.3 Drive loop bound to the rover captured when drive is enabled; its cleanup sends the last zero drive to that rover; open confirmations dismissed on switch. The binding rule as a pure function with a node test ("Switch while driving").
-- [ ] 6.4 `npm run build` and commit the rebuilt `ui/dist` (the TX1 image copies the git-tracked `ui/dist`).
+- [x] 6.1 `useWebSocket` and the ten `fetch` calls in `ui/src/App.jsx` (and the modules it uses) take the rover through one helper that adds `rover=<id>` in multi-rover mode and nothing in single-rover mode; node tests for the helper.
+- [x] 6.2 Rover bar: chips from `/ws/fleet`, E-STOP per chip, `?rover=<id>` in the address read on load and set on select, the rover-scoped part under a `key` of the rover id (D8), the rover name in the header of the command cards, nothing sent while no rover is selected.
+- [x] 6.3 Drive loop bound to the rover captured when drive is enabled; its cleanup sends the last zero drive to that rover; open confirmations dismissed on switch. The binding rule as a pure function with a node test ("Switch while driving").
+- [x] 6.4 `npm run build` and commit the rebuilt `ui/dist` (the TX1 image copies the git-tracked `ui/dist`).
+
+Sections 1, 2, 4 and 5 (server) and 6 (page) measured by the lead on the merged branch feat/multi-rover-cc (2026-12-18): `pytest tests` 529 passed (the 223 existing alone: 223 passed, no existing test file changed; 306 new), `node --test` 379 pass (310 existing + 69 new), `scripts/tests/rover_cc/test_installers.sh` PASSED; ui/dist rebuilt in 317d594. Which test proves which scenario is listed in the final report.
 
 ## 7. Fake rovers and the private stack
 
@@ -74,7 +76,7 @@ Run in this order, one run per open condition, with the results in `artifacts/ai
 ## 9. Review and documentation
 
 - [ ] 9.1 Review of the diff by an agent that has not seen the work, against the finish condition; the lead checks each finding in the code and drops what it cannot confirm.
-- [ ] 9.2 `control_center/` documentation: the `rovers:` key, the `?rover=` parameter, the installer option, the identification check of D9. No progress or status text in READMEs.
+- [x] 9.2 `control_center/` documentation: the `rovers:` key, the `?rover=` parameter, the installer option, the identification check of D9. No progress or status text in READMEs.
 - [ ] 9.3 Update the project's OpenSpec specs by `/opsx:archive` only after section 10 or after the user decides to archive with the real-rover items open.
 
 ## 10. Waits for the user (real rovers; not started without a yes)
