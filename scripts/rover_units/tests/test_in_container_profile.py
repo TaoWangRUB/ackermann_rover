@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tests of the Fast DDS profile in_container.sh gives each rover component: the D435i driver gets
-config/fastdds_eth_shm_images.xml (a 16 MiB shared-memory segment), every other component and
-every other DDS mode keep the profile the entrypoint's hook chose.
+a 16 MiB shared-memory segment, config/fastdds_eth_shm_images.xml in place of the Ethernet +
+shared-memory profile and config/fastdds_local_images.xml when there is no profile; every other
+component, and the Ethernet-only mode, keep what the entrypoint's hook chose.
 
     python3 -m unittest discover -s scripts/rover_units/tests -v   (in the dev container)
 
@@ -57,10 +58,14 @@ class ComponentProfile(unittest.TestCase):
             self.assertEqual(self.profile_for(name, os.path.join(CONFIG, 'fastdds_eth_shm.xml')),
                              os.path.join(CONFIG, 'fastdds_eth_shm.xml'), name)
 
-    def test_other_dds_modes_are_left_alone(self):
+    def test_without_a_profile_the_d435i_driver_gets_the_local_images_profile(self):
+        self.assertEqual(self.profile_for('d435i', ''), os.path.join(CONFIG, 'fastdds_local_images.xml'))
+        for name in ('t265', 'slam', 'nav2', 'monitor', 'base'):
+            self.assertEqual(self.profile_for(name, ''), '', name)
+
+    def test_the_ethernet_only_mode_is_left_alone(self):
         self.assertEqual(self.profile_for('d435i', os.path.join(CONFIG, 'fastdds_eth_only.xml')),
                          os.path.join(CONFIG, 'fastdds_eth_only.xml'))
-        self.assertEqual(self.profile_for('d435i', ''), '')
 
 
 class ImagesProfileFile(unittest.TestCase):
@@ -74,6 +79,19 @@ class ImagesProfileFile(unittest.TestCase):
         shm[0].remove(shm[0].find('f:segment_size', NS))
         canon = lambda e: ET.canonicalize(ET.tostring(e), strip_text=True)
         self.assertEqual(canon(images), canon(base))
+
+    def test_local_images_is_the_builtin_default_with_a_16_mib_segment(self):
+        root = ET.parse(os.path.join(CONFIG, 'fastdds_local_images.xml')).getroot()
+        kinds = {d.findtext('f:type', namespaces=NS): d for d in root.iterfind('.//f:transport_descriptor', NS)}
+        self.assertEqual(sorted(kinds), ['SHM', 'UDPv4'])
+        self.assertEqual(kinds['SHM'].findtext('f:segment_size', namespaces=NS), '16777216')
+        self.assertEqual([c.tag.split('}')[1] for c in kinds['UDPv4']], ['transport_id', 'type'],
+                         'UDPv4 as Fast DDS builds it by default: no interface list, no options')
+        part = root.find('f:participant', NS)
+        self.assertEqual(part.get('is_default_profile'), 'true')
+        self.assertEqual(part.findtext('f:rtps/f:useBuiltinTransports', namespaces=NS), 'false')
+        used = [e.text for e in part.iterfind('f:rtps/f:userTransports/f:transport_id', NS)]
+        self.assertEqual(sorted(used), sorted(d.findtext('f:transport_id', namespaces=NS) for d in kinds.values()))
 
 
 if __name__ == '__main__':

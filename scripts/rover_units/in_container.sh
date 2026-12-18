@@ -24,12 +24,21 @@ if [[ -f "${HOME}/.fastdds_eth_env.sh" ]]; then
 fi
 # The depth camera's driver sends 0.6-0.9 MB images 30 times a second: in Fast DDS's default
 # 512 KiB shared-memory segment they get lost on the way to best-effort subscribers. It alone
-# gets a 16 MiB segment (config/fastdds_eth_shm_images.xml says why and what it costs).
-if [[ "${name}" == d435i && "${FASTRTPS_DEFAULT_PROFILES_FILE:-}" == */fastdds_eth_shm.xml \
-        && -f "${FASTRTPS_DEFAULT_PROFILES_FILE%.xml}_images.xml" ]]; then
+# gets a 16 MiB segment (config/fastdds_eth_shm_images.xml says why and what it costs): with
+# the Ethernet + shared-memory profile, or without any profile (Fast DDS defaults, as on a rover
+# computer with no 10.42.x.x address). The Ethernet-only profile has no shared memory to resize.
+images_profile=
+if [[ "${name}" == d435i ]]; then
+    if [[ "${FASTRTPS_DEFAULT_PROFILES_FILE:-}" == */fastdds_eth_shm.xml ]]; then
+        images_profile="${FASTRTPS_DEFAULT_PROFILES_FILE%.xml}_images.xml"
+    elif [[ -z "${FASTRTPS_DEFAULT_PROFILES_FILE:-}${FASTDDS_DEFAULT_PROFILES_FILE:-}" ]]; then
+        images_profile="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../config" && pwd)/fastdds_local_images.xml"
+    fi
+fi
+if [[ -n "${images_profile}" && -f "${images_profile}" ]]; then
     # Both names, as the hook sets them: Fast DDS 2.x reads the first, 3.x the second.
-    export FASTRTPS_DEFAULT_PROFILES_FILE="${FASTRTPS_DEFAULT_PROFILES_FILE%.xml}_images.xml"
-    export FASTDDS_DEFAULT_PROFILES_FILE="${FASTRTPS_DEFAULT_PROFILES_FILE}"
+    export FASTRTPS_DEFAULT_PROFILES_FILE="${images_profile}"
+    export FASTDDS_DEFAULT_PROFILES_FILE="${images_profile}"
 fi
 # shellcheck source=/dev/null
 source "/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash"
