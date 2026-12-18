@@ -30,7 +30,7 @@
 # reach them.
 #
 # Options of `up`:
-#   --rovers a,b      ids of the fake rovers (default a,b); each gets a rover
+#   --rovers X,Y      ids of the fake rovers (default alfa,bravo); each gets a rover
 #                     broker, a bridge named after it and a fake
 #   --single          one fake rover without an id, and a Control Center
 #                     without a `rovers:` list: today's single-rover set-up
@@ -71,7 +71,7 @@ ID_RE='^[a-z0-9][a-z0-9_-]{0,31}$'
 
 CMD="${1:-}"
 if [[ -n "${CMD}" ]]; then shift; fi
-ROVERS="a,b"; SINGLE=false; SIM_ID=""; UI_DIR="${REPO_DIR}/control_center/ui/dist"
+ROVERS="alfa,bravo"; SINGLE=false; SIM_ID=""; UI_DIR="${REPO_DIR}/control_center/ui/dist"
 RUN_DIR="${MAIN_DIR}/artifacts/ai/add-multi-rover-control-center/proof_stack"
 while [[ $# -gt 0 ]]; do
     case "$1" in
