@@ -27,7 +27,9 @@ fi
 # gets a 16 MiB segment (config/fastdds_eth_shm_images.xml says why and what it costs).
 if [[ "${name}" == d435i && "${FASTRTPS_DEFAULT_PROFILES_FILE:-}" == */fastdds_eth_shm.xml \
         && -f "${FASTRTPS_DEFAULT_PROFILES_FILE%.xml}_images.xml" ]]; then
+    # Both names, as the hook sets them: Fast DDS 2.x reads the first, 3.x the second.
     export FASTRTPS_DEFAULT_PROFILES_FILE="${FASTRTPS_DEFAULT_PROFILES_FILE%.xml}_images.xml"
+    export FASTDDS_DEFAULT_PROFILES_FILE="${FASTRTPS_DEFAULT_PROFILES_FILE}"
 fi
 # shellcheck source=/dev/null
 source "/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash"

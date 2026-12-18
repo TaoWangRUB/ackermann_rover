@@ -34,15 +34,19 @@ class ComponentProfile(unittest.TestCase):
 
     def profile_for(self, name, hook_profile):
         with open(os.path.join(self.home, '.fastdds_eth_env.sh'), 'w') as f:
-            f.write('unset FASTRTPS_DEFAULT_PROFILES_FILE\n')
-            if hook_profile:
+            f.write('unset FASTRTPS_DEFAULT_PROFILES_FILE FASTDDS_DEFAULT_PROFILES_FILE\n')
+            if hook_profile:  # as docker/entrypoint.sh: both names
                 f.write('export FASTRTPS_DEFAULT_PROFILES_FILE=%s\n' % hook_profile)
+                f.write('export FASTDDS_DEFAULT_PROFILES_FILE=%s\n' % hook_profile)
         env = dict(os.environ, HOME=self.home, ROVER_UNITS_RUN_DIR=self.run_dir)
-        r = subprocess.run(['bash', SCRIPT, name, 'bash', '-c', 'echo "P=${FASTRTPS_DEFAULT_PROFILES_FILE:-}"'],
+        r = subprocess.run(['bash', SCRIPT, name, 'bash', '-c', 'echo "P=${FASTRTPS_DEFAULT_PROFILES_FILE:-}"; echo "Q=${FASTDDS_DEFAULT_PROFILES_FILE:-}"'],
                            env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(os.path.exists(os.path.join(self.run_dir, name + '.pid')))
-        return [l for l in r.stdout.splitlines() if l.startswith('P=')][-1][2:]
+        p = [l for l in r.stdout.splitlines() if l.startswith('P=')][-1][2:]
+        q = [l for l in r.stdout.splitlines() if l.startswith('Q=')][-1][2:]
+        self.assertEqual(p, q, 'both profile variables name the same file')
+        return p
 
     def test_the_d435i_driver_gets_the_images_profile(self):
         self.assertEqual(self.profile_for('d435i', os.path.join(CONFIG, 'fastdds_eth_shm.xml')),
