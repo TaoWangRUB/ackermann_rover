@@ -57,8 +57,10 @@ In multi-rover mode the page SHALL show a rover bar with one chip per listed rov
 from the fleet summary) and an E-STOP on each chip that stops that chip's rover only. The selected rover SHALL be part of the page address (`?rover=<id>`), so that a
 reload or a second tab keeps its own selection. The name of the rover the page acts on SHALL be visible
 at every control that sends a command (arm, disarm, E-STOP, drive, goals, mode, restart, network, exposure,
-EKF origin, recording). Without a selected rover the page SHALL send nothing and SHALL say that a rover
-has to be chosen.
+EKF origin, recording). Without a selected rover the page SHALL send nothing about a rover and SHALL say
+that a rover has to be chosen; the one exception is the E-STOP of a chip, which names its own rover
+(a safety control must not wait for a selection). A chip's E-STOP SHALL report whether its rover
+confirmed it, as the page does for the selected rover.
 
 #### Scenario: Selecting a rover
 - **WHEN** the operator selects rover `b` in the bar
@@ -68,6 +70,15 @@ has to be chosen.
 - **GIVEN** rover `a` is selected
 - **WHEN** the operator presses the E-STOP on `b`'s chip
 - **THEN** one E-STOP for `b` SHALL be sent, none for `a`, and the selection SHALL stay `a`
+
+#### Scenario: E-STOP from the bar with no rover selected
+- **GIVEN** no rover is selected
+- **WHEN** the operator presses the E-STOP on `b`'s chip
+- **THEN** one E-STOP for `b` SHALL be sent and nothing else, and the page SHALL still say that a rover has to be chosen
+
+#### Scenario: E-STOP from the bar is not confirmed
+- **GIVEN** rover `a` is selected and the E-STOP of `b`'s chip got no confirming ACK within the ACK timeout
+- **THEN** the page SHALL say that the E-STOP of `b` was NOT confirmed and that its power may have to be cut
 
 #### Scenario: Old data is never shown under the new name
 - **WHEN** the operator switches from `a` to `b` and `b` has delivered nothing yet

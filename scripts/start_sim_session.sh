@@ -15,9 +15,22 @@
 #   ./scripts/start_sim_session.sh --lane-borrow         # pass a blocked lane through the oncoming one
 #   ./scripts/start_sim_session.sh --lane-borrow --no-oncoming-traffic   # the course has no oncoming traffic
 #   ./scripts/start_sim_session.sh --domain 79           # another ROS domain
+#   ./scripts/start_sim_session.sh --publisher-config /workspace/path/to/publisher.yaml
+#                                                        # rover_monitor publishes to another broker
 #   ./scripts/stop_sim_session.sh [--domain N]           # stops it again
 #
 # Options:
+#   --publisher-config FILE
+#                       rover_monitor's publisher configuration, as a path inside the
+#                       dev container (/workspace/...). Default:
+#                       /workspace/src/rover_monitor/config/publisher.localhost.yaml,
+#                       which publishes to the MQTT broker on this machine (port 1883:
+#                       the laptop's Control Center, which a real rover reaches too).
+#                       A proof run of the multi-rover Control Center gives a file for
+#                       a private broker on another port. With a Control Center that
+#                       lists several rovers, set CC_URL to its page and CC_ROVER to
+#                       the id this simulator has there: the waits below then read
+#                       /api/status?rover=<id>.
 #   --course NAME|PATH  course of course_map (name in course_map/config/courses
 #                       or a file inside this repository); none = the plain
 #                       warehouse world without course. Default: hall.
@@ -259,6 +272,8 @@ BAY_PARKING="false"
 # PX4 drive mode (--drive-mode, see Drive mode in the header): "speed_rate" (default) or "manual".
 # Written to session.env so that every scenario result names it.
 DRIVE_MODE="speed_rate"
+# rover_monitor's publisher configuration (--publisher-config), a path in the dev container.
+PUBLISHER_CONFIG="/workspace/src/rover_monitor/config/publisher.localhost.yaml"
 MARKERS_FIRST_ONLY="false"
 COURSE_START=""
 COURSE_MARKERS="on"
@@ -319,6 +334,8 @@ while [[ $# -gt 0 ]]; do
         --lane-borrow) LANE_BORROW="true"; shift ;;
         --no-oncoming-traffic) ONCOMING_TRAFFIC="false"; shift ;;
         --bay-parking) BAY_PARKING="true"; shift ;;
+        --publisher-config)   need_value "$@"; PUBLISHER_CONFIG="$2"; shift 2 ;;
+        --publisher-config=*) PUBLISHER_CONFIG="${1#--publisher-config=}"; shift ;;
         --drive-mode)   need_value "$@"; DRIVE_MODE="$2"; shift 2 ;;
         --drive-mode=*) DRIVE_MODE="${1#--drive-mode=}"; shift ;;
         --domain)    need_value "$@"; DOMAIN="$2"; shift 2 ;;
@@ -330,6 +347,8 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 [[ "${DOMAIN}" =~ ^[0-9]+$ && "${DOMAIN}" -le 232 ]] || { echo "ERROR: --domain must be 0..232" >&2; exit 2; }
+[[ "${PUBLISHER_CONFIG}" =~ ^/workspace/[A-Za-z0-9_./-]+\.yaml$ ]] \
+    || { echo "ERROR: --publisher-config must be a .yaml path inside the container, under /workspace/, got '${PUBLISHER_CONFIG}'" >&2; exit 2; }
 [[ "${DOMAIN}" != "0" ]] || { echo "ERROR: domain 0 is the real rover's; pick another" >&2; exit 2; }
 [[ "${STAGE_TIMEOUT}" =~ ^[0-9]+$ ]] || { echo "ERROR: --timeout must be seconds" >&2; exit 2; }
 [[ "${LANE_MARKINGS}" == "true" || "${LANE_MARKINGS}" == "false" ]] \
@@ -403,6 +422,10 @@ NAME="sim_session_${DOMAIN}"
 STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/${NAME}"
 CT_DIR="/tmp/${NAME}"                 # in the container: RTAB-Map DB + params
 CC_URL="${CC_URL:-http://localhost:8080}"
+# A Control Center that lists several rovers answers /api/status only for one of
+# them: CC_ROVER is this simulator's id there. Unset (default): the URL as before.
+CC_ROVER="${CC_ROVER:-}"
+CC_ROVER_QS="${CC_ROVER:+?rover=${CC_ROVER}}"
 WORLD="warehouse"                     # Gazebo world name (the hall keeps it too)
 IMU_TOPIC="/world/${WORLD}/model/ackermann/link/base_link/sensor/imu_sensor/imu"
 AGENT_PORT=8888
@@ -839,12 +862,16 @@ fi
 # A build that predates the drive_mode launch argument would refuse it in a launch pane.
 in_ct "grep -q \"'drive_mode'\" /workspace/install/ackermann_nav2_bringup/share/ackermann_nav2_bringup/launch/nav2_bringup.launch.py && grep -q \"'drive_mode'\" /workspace/install/rover_monitor/share/rover_monitor/launch/monitor.launch.py && grep -q \"'drive_mode'\" /workspace/install/robot_bringup/share/robot_bringup/launch/robot_bringup.launch.py" \
     || { echo "ERROR: the installed robot_bringup, ackermann_nav2_bringup or rover_monitor has no drive_mode launch argument (build them)" >&2; exit 2; }
+# The publisher configuration is read in the container, at /workspace (the main checkout).
+in_ct "test -f '${PUBLISHER_CONFIG}'" \
+    || { echo "ERROR: ${PUBLISHER_CONFIG} does not exist in the dev container (it reads the main checkout at /workspace, not a worktree)" >&2; exit 2; }
 : > "${STATE_DIR}/stages.txt"
 
 echo "Simulator session ${NAME}"
 echo "  Course:        ${COURSE_LABEL}"
 echo "  Gazebo:        $([[ "${GUI}" == "true" ]] && echo "with window (DISPLAY ${DISPLAY:-:0})" || echo headless)"
 echo "  ROS domain:    ${DOMAIN} (localhost discovery, no static peers)"
+echo "  Telemetry:     ${PUBLISHER_CONFIG##*/}$([[ -n "${CC_ROVER}" ]] && echo ", as rover ${CC_ROVER} of ${CC_URL}")"
 echo "  gz partition:  ${NAME} (GZ_IP=127.0.0.1)"
 echo "  Drive mode:    ${DRIVE_LABEL}"
 echo "  Drive:         reversible ESC, mode selects itself while disarmed"
@@ -916,7 +943,7 @@ tmux new-session -d -s "${NAME}" -n info \
 
 # Control Center check: fresh health (and PX4 connected when $1 = px4).
 cc_health_ok() {
-    curl -sf -m 3 "${CC_URL}/api/status" | python3 -c '
+    curl -sf -m 3 "${CC_URL}/api/status${CC_ROVER_QS}" | python3 -c '
 import json, sys
 d = json.load(sys.stdin).get("health") or {}
 h = d.get("data") or {}
@@ -992,7 +1019,7 @@ stage_done "2 Gazebo + rover IMU"
 log "Stage 3: rover_monitor with telemetry to the local MQTT broker"
 MON_CMD="ros2 launch rover_monitor monitor.launch.py use_sim_time:=true use_gazebo:=true"
 MON_CMD+=" depth_camera:=d435i tracking_expect_stream:=false enable_telemetry:=true bench_mode:=false"
-MON_CMD+=" publisher_config_file:=/workspace/src/rover_monitor/config/publisher.localhost.yaml"
+MON_CMD+=" publisher_config_file:=${PUBLISHER_CONFIG}"
 MON_CMD+=" drive_mode:=${DRIVE_MODE}"
 new_window monitor --ct "${MON_CMD}"
 ros_wait "${STAGE_TIMEOUT}" \
@@ -1119,7 +1146,7 @@ fi
 # The rover's own arming verdict as the page shows it (PX4 needs some
 # seconds after the VO bridge starts before its position checks pass). The
 # verdict follows the drive mode rover_monitor was started for (drive_mode).
-curl -sf -m 3 "${CC_URL}/api/status" | python3 -c '
+curl -sf -m 3 "${CC_URL}/api/status${CC_ROVER_QS}" | python3 -c '
 import json, sys
 h = (json.load(sys.stdin).get("health") or {}).get("data") or {}
 r = h.get("readiness") or {}
