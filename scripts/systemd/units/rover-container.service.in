@@ -16,6 +16,8 @@ User=@USER@
 Group=@GROUP@
 WorkingDirectory=@REPO@
 ExecStart=@REPO@/scripts/rover_units/wait_for.sh container --timeout 300
+# As root, never fails the unit: Docker's CPU weight against host processes (the script says why).
+ExecStartPost=-+@REPO@/scripts/rover_units/container_cpu_weight.sh
 TimeoutStartSec=330
 
 [Install]
