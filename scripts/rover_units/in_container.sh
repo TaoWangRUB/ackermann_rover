@@ -48,14 +48,16 @@ if [[ -f /workspace/install/setup.bash ]]; then
     source /workspace/install/setup.bash
 fi
 
-# The depth camera's driver runs at nice -10. Its frame thread publishes every image itself; when
-# the board's CPU saturates for a moment (another ROS node joining, the stack starting) that thread
-# stays runnable but gets a third of its CPU, librealsense runs out of its frame buffers and resets
-# the USB endpoint after 333 ms: seconds without images. Measured on the Jetson Nano 2026-12-18
-# (log/d435i_stall/nano_prio): 5 node joins at nice 0 stalled it 5 times (gaps 3-5 s, a reset
-# each), 5 at nice -10 never (gaps up to 0.27 s). The driver's CPU depth alignment worker puts
-# itself back to nice 0. Without the container's nice limit (docker-compose.yml ulimits) the
-# driver runs at normal priority, and this says so.
+# The depth camera's unit runs at nice -10: the whole `ros2 launch` tree, launcher and driver. The
+# driver's frame thread publishes every image itself; when the board's CPU saturates for a moment
+# (another ROS node joining, the stack starting) that thread stays runnable but gets a third of its
+# CPU, librealsense runs out of its frame buffers and resets the USB endpoint after 333 ms: seconds
+# without images. Measured on the Jetson Nano 2026-12-18, 5 node joins each: at nice 0 all 5
+# stalled (longest gap of colour or depth 3-5 s, at least one reset each; log/d435i_stall/nano_prio),
+# with every driver thread at -10 none did (gaps up to 0.27 s); as shipped, with the driver's depth
+# alignment worker back at nice 0, none did either (gaps up to 0.23 s, no reset; nano_fix). Without
+# the container's nice limit (docker-compose.yml ulimits) the driver runs at normal priority, and
+# this says so.
 prio=()
 if [[ "${name}" == d435i ]]; then
     lim=$(ulimit -e)
