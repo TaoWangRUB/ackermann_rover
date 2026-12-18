@@ -32,29 +32,112 @@
 #   disarm    disarm for sim: PX4 disarmed
 #   laptop    the laptop broker's connected-client count is the same before, during and after
 #
-# Usage: scripts/tests/rover_cc/sim_rover_proof.sh [--ui-dir DIR] [--out DIR]
+# --via-page (tasks 8.3 "through the multi-rover page" and 8.6 with sim): the
+# same set-up and clean-up, but the actions are done on the page, in headless
+# Chrome driven over CDP (sim_page_proof.mjs; verdicts sim_page_verdicts.py),
+# with rover `fake` selected for the switch. The stack runs with
+# --disarm-answer none (the script passes it): fake never answers a disarm or
+# an E-STOP; sim is the real rover_monitor and is not affected. Evidence in proof/sim_page_<ts>/:
+# result.txt, page/ (screenshots, network.jsonl, states.json, marks.json,
+# samples.json = sim's /api/status and /api/ego every 250 ms, read from outside
+# the page), stack/records/ (witness.jsonl, fake.jsonl), and the session,
+# doctor and stack logs. Rules then (start and laptop as above):
+#   bar-estop-no-selection  first, before ?rover=sim is loaded: the page with no
+#               rover in the address, fake's chip fresh (waited <= 120 s), fake's
+#               chip E-STOP pressed, 8 s watched without navigating. From the
+#               press to +8 s: the witness has exactly one command,
+#               rover/fake/cmd/estop, and no other; the page's network log has
+#               exactly one POST /api/command, cmd_type estop with rover fake;
+#               its only other requests are unscoped ones and
+#               /api/command/history?rover=fake polls; the page still shows
+#               "Choose a rover" and the address has no rover=
+#   bar-estop-not-confirmed  within 8 s of the press a sticky "Fake: E-STOP NOT
+#               confirmed: no answer from the rover ... cut its power." toast is
+#               on screen (the CC times out at 5 s) and no "Fake: E-STOP
+#               confirmed" appears in that window. Sticky is shown by the toast
+#               still being on screen more than 7 s after it appeared (a plain
+#               toast goes after 7 s): the page is watched, still without
+#               navigating, until 7.5 s after it appeared, at most 16 s after
+#               the press. Screenshot: no_selection_sticky
+#   page-fresh  within 120 s of loading ?rover=sim, the Sim chip shows a fresh
+#               state (not "No telemetry", "Armed? No telemetry", "No data" or
+#               "No fleet link") and the vitals show LINK LIVE; fake's chip is
+#               fresh too
+#   page-arm    sim armed with the page's own controls: the Drive readiness
+#               card's Arm and its "Click again to arm"; the page's network log
+#               has exactly one POST /api/command with cmd_type arm and rover
+#               sim; the witness exactly one rover/sim/cmd/arm; /api/status?rover=sim
+#               shows armed within 5 s of the confirm click; fake.jsonl has
+#               nothing except the bar E-STOP (excluded by its cmd_id). The run
+#               stays in PX4's speed and rate mode: no Activate button is ever
+#               clicked. If the card asks for a mode or offers no
+#               Arm within 60 s, its text and a screenshot are recorded, page-arm
+#               FAILs, and sim is armed by ONE REST POST so that the later rules
+#               still run; those rules then say "(armed by REST)"
+#   page-drive  on the page: Manual drive on, speed 0.5 m/s, steering 0, held
+#               6 s: the odometry (/api/ego?rover=sim odomPose, odom.vx) moves
+#               >= 1.0 m from the speed set to the switch click, max vx >= 0.2 m/s;
+#               every drive the witness saw is on rover/sim/cmd/drive; fake.jsonl
+#               has no drive
+#   switch      (8.6) drive still on and sim moving (setup line: vx >= 0.2 m/s at
+#               the click), a click on fake's chip: the last rover/sim/cmd/drive
+#               is 0/0 and comes within 1.0 s after the click; no sim drive later
+#               than 1.0 s after it; no drive ever on rover/fake/cmd/drive or in
+#               fake.jsonl; the page (on ?rover=fake) shows drive off or disabled;
+#               |odom vx| <= 0.05 m/s within 3.0 s after the click (10 % of the
+#               command, about the standstill noise); the distance from the
+#               click to +5 s is <= 1.0 m (2 s at 0.5 m/s)
+#   chip-estop  fake still selected and sim still armed, Sim's chip E-STOP: the
+#               witness has exactly one rover/sim/cmd/estop and nothing for fake;
+#               sim's answer to it is ACK_COMPLETED (rover_monitor's
+#               ACK_RECEIVED before it allowed, no ACK_FAILED or ACK_REJECTED);
+#               within 7 s exactly one "Sim: E-STOP confirmed: ..." toast and no
+#               "NOT confirmed"; /api/status?rover=sim shows not armed; the
+#               address still says ?rover=fake
+#   accounted   every command the witness saw matches, by rover and type, its own
+#               POST /api/command in the page's network log (the POST at most
+#               5 s before the broker message, or 0.5 s after it: CDP events
+#               arrive late); none on a topic of no listed rover; REST set-up
+#               commands, if any, are listed separately
+# Exit 0 only if every rule PASSes.
+#
+# Usage: scripts/tests/rover_cc/sim_rover_proof.sh [--via-page] [--ui-dir DIR] [--out DIR]
 #   Run from the checkout whose Control Center code is to be proven (the stack
 #   builds it). The simulator itself runs from the main checkout's build, as
 #   every session does. Stops what it started, on any exit.
+#   Environment: CC_PORT (18080), SIM_BROKER_PORT (18830); with --via-page also
+#   CDP_PORT (9334) and CHROME (google-chrome).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 MAIN_DIR="$(cd "$(git -C "${REPO_DIR}" rev-parse --git-common-dir)/.." && pwd)"
 PROOF_DIR="${MAIN_DIR}/artifacts/ai/add-multi-rover-control-center/proof"
-OUT="${PROOF_DIR}/sim_run_$(date +%Y%m%d_%H%M%S)"
+OUT=""
 UI_DIR="${REPO_DIR}/control_center/ui/dist"
 CC_PORT="${CC_PORT:-18080}"
 SIM_BROKER_PORT="${SIM_BROKER_PORT:-18830}"
 DOMAIN=78
+VIA_PAGE=false
+CDP_PORT="${CDP_PORT:-9334}"
+CHROME="${CHROME:-google-chrome}"
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --via-page) VIA_PAGE=true; shift ;;
         --ui-dir) UI_DIR="$(cd "$2" && pwd)"; shift 2 ;;
         --out)    OUT="$2"; shift 2 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
+if [[ -z "${OUT}" ]]; then
+    if [[ "${VIA_PAGE}" == true ]]; then
+        OUT="${PROOF_DIR}/sim_page_$(date +%Y%m%d_%H%M%S)"
+    else
+        OUT="${PROOF_DIR}/sim_run_$(date +%Y%m%d_%H%M%S)"
+    fi
+fi
 mkdir -p "${OUT}"
+OUT="$(cd "${OUT}" && pwd)"
 RESULT="${OUT}/result.txt"
 : > "${RESULT}"
 say() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "${OUT}/run.log"; }
@@ -65,9 +148,17 @@ clients_connected() { docker exec "${LAPTOP_BROKER}" mosquitto_sub -p 1883 -t '$
 
 STARTED_SIM=false
 STARTED_STACK=false
+CHROME_PID=""
+CHROME_PROFILE=""
 cleanup() {
     local rc=$?
     set +e
+    if [[ -n "${CHROME_PID}" ]]; then
+        say "stopping Chrome (pid ${CHROME_PID})"
+        kill "${CHROME_PID}" 2>/dev/null
+        wait "${CHROME_PID}" 2>/dev/null
+    fi
+    [[ -z "${CHROME_PROFILE}" ]] || rm -rf "${CHROME_PROFILE}"
     if [[ "${STARTED_SIM}" == true ]]; then
         say "stopping the simulator session (domain ${DOMAIN})"
         "${REPO_DIR}/scripts/stop_sim_session.sh" --domain "${DOMAIN}" > "${OUT}/stop_sim_session.log" 2>&1
@@ -83,6 +174,11 @@ trap cleanup EXIT
 # ── before anything starts ───────────────────────────────────────────
 "${REPO_DIR}/scripts/sim_doctor.sh" --preflight --domain "${DOMAIN}" > "${OUT}/preflight.txt" 2>&1 \
     || { cat "${OUT}/preflight.txt"; echo "the simulator is not free: not starting"; exit 1; }
+if [[ "${VIA_PAGE}" == true ]]; then
+    command -v node > /dev/null || { echo "node is missing: not starting"; exit 1; }
+    command -v "${CHROME}" > /dev/null || { echo "${CHROME} is missing: not starting"; exit 1; }
+    ! ss -Hltn "sport = :${CDP_PORT}" | grep -q . || { echo "port ${CDP_PORT} (CDP) is in use: not starting"; exit 1; }
+fi
 CLIENTS_BEFORE="$(clients_connected)"
 say "laptop broker: ${CLIENTS_BEFORE} clients connected (read only)"
 
@@ -96,7 +192,9 @@ grep -q "broker_port: ${SIM_BROKER_PORT}" "${MAIN_DIR}/${PUB_REL}" || { echo "pu
 
 say "starting the private stack: rovers fake + sim"
 STARTED_STACK=true
-"${REPO_DIR}/scripts/multi_rover_proof_stack.sh" up --rovers fake --sim sim --ui-dir "${UI_DIR}" --dir "${OUT}/stack" \
+STACK_OPTS=()
+[[ "${VIA_PAGE}" != true ]] || STACK_OPTS=(--disarm-answer none)
+"${REPO_DIR}/scripts/multi_rover_proof_stack.sh" up --rovers fake --sim sim "${STACK_OPTS[@]}" --ui-dir "${UI_DIR}" --dir "${OUT}/stack" \
     > "${OUT}/stack_up.log" 2>&1 || { tail -20 "${OUT}/stack_up.log"; exit 1; }
 CC_URL="http://127.0.0.1:${CC_PORT}"
 
@@ -125,6 +223,24 @@ fi
 CLIENTS_DURING="$(clients_connected)"
 
 # ── the proof, through the private Control Center ────────────────────
+if [[ "${VIA_PAGE}" == true ]]; then
+    say "the proof through the page: headless Chrome on CDP port ${CDP_PORT}"
+    mkdir -p "${OUT}/page"
+    CHROME_PROFILE="$(mktemp -d)"
+    "${CHROME}" --headless=new --remote-debugging-port="${CDP_PORT}" --remote-allow-origins='*' \
+        --user-data-dir="${CHROME_PROFILE}" --no-first-run --disable-gpu about:blank > "${OUT}/page/chrome.log" 2>&1 &
+    CHROME_PID=$!
+    for _ in $(seq 1 20); do
+        curl -sf "http://127.0.0.1:${CDP_PORT}/json/version" > /dev/null && break
+        sleep 0.5
+    done
+    set +e
+    node "${SCRIPT_DIR}/sim_page_proof.mjs" "${CDP_PORT}" "${CC_URL}" "${OUT}/page" 2>&1 | tee "${OUT}/page/driver.log"
+    PAGE_RC=${PIPESTATUS[0]}
+    set -e
+    (( PAGE_RC == 0 )) || echo "FAIL page: sim_page_proof.mjs exit ${PAGE_RC} (${OUT}/page/driver.log)" >> "${RESULT}"
+    python3 "${SCRIPT_DIR}/sim_page_verdicts.py" "${OUT}"
+else
 python3 - "${CC_URL}" "${OUT}/stack/records" "${RESULT}" <<'PYEOF'
 import json, math, sys, time, urllib.error, urllib.request
 url, records, result = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -257,6 +373,7 @@ verdict(not unknown and not wrong and not missing and len(seen) == len(sent),
         "accounted", f"{len(sent)} accepted by the script, {len(seen)} seen by the witness; not sent by the script: {len(unknown)}; "
                      f"on another rover's topic: {wrong}; never seen: {len(missing)}")
 PYEOF
+fi
 
 CLIENTS_AFTER="$(clients_connected)"
 if [[ "${CLIENTS_BEFORE}" == "${CLIENTS_DURING}" && "${CLIENTS_BEFORE}" == "${CLIENTS_AFTER}" && "${CLIENTS_BEFORE}" != unknown ]]; then
