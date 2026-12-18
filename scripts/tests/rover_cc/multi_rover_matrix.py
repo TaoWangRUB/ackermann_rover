@@ -405,6 +405,18 @@ def phase_single(st, rep):
             '"rover"' not in json.dumps(hist))
 
 
+def bridges_stable(st, rep):
+    """The same-client-id case: every rover's bridge is up and none was ever taken over."""
+    for rover in st.fakes:
+        out = subprocess.run(["docker", "exec", st.container(f"broker-{rover}"), "mosquitto_sub", "-p", "1883",
+                              "-t", "$SYS/broker/connection/+/state", "-C", "1", "-W", "3"],
+                             capture_output=True, text=True).stdout.strip()
+        rep.add("bridges", f"bridge of {rover} is connected at the end", "state 1", f"state {out or 'unknown'}", out == "1")
+    log = subprocess.run(["docker", "logs", st.container("shared")], capture_output=True, text=True)
+    taken = [l for l in (log.stdout + log.stderr).splitlines() if "already connected" in l]
+    rep.add("bridges", "no client of the shared broker was taken over", "0 'already connected' lines", f"{len(taken)}", not taken)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--stack", required=True, help="directory of the stack (has stack.env)")
@@ -420,6 +432,8 @@ def main():
         print(f"== phase {name}", flush=True)
         {"matrix": phase_matrix, "silent": phase_silent, "ack": phase_ack,
          "data": phase_data, "single": phase_single}[name](st, rep)
+    if st.multi:
+        bridges_stable(st, rep)
     if args.out:
         with open(args.out, "w") as f:
             f.write("phase\tcheck\texpected\tobserved\tverdict\n")

@@ -199,7 +199,10 @@ no `rover` key or parameter appears anywhere, so today's messages stay byte-iden
   last zero drive to that captured rover, so the zero goes to the rover that was being
   driven, not to the one just selected.
 - Each chip has an E-STOP for its own rover: with several rovers moving, stopping `b`
-  while looking at `a` should not need a switch. It sends one rover's E-STOP, nothing wider.
+  while looking at `a` should not need a switch. It sends one rover's E-STOP, nothing wider. It works with no rover selected (an explicit
+  target, so it breaks no 'no implicit target' rule), and the page reads that rover's command
+  history until the ACK arrives or the timeout passes, because the selected rover's ACK socket
+  is not open for it.
 - The selected rover's name sits in the header of the cards that send commands.
 
 ### D9. Rollout, in an order where every half-done state is "no data", not "wrong rover"
