@@ -179,7 +179,20 @@ export function chipView(rover, entry, selectedId = null) {
 
 // The chips of the bar: one per listed rover, in the listed order. Entries of
 // the snapshot for rovers that are not listed are ignored.
-export function fleetChips(rovers, snapshot, selectedId = null) {
+// linkUp false: /ws/fleet is closed. No chip then shows a state from before
+// (neither Ready nor Armed or Disarmed) until the next snapshot arrives.
+export function fleetChips(rovers, snapshot, selectedId = null, { linkUp = true } = {}) {
+  if (!linkUp) {
+    return (rovers || []).map((rover) => ({
+      id: rover.id,
+      name: rover.name || rover.id,
+      selected: rover.id === selectedId,
+      hasData: false,
+      fresh: null,
+      armed: null,
+      state: { text: 'No fleet link', tone: 'idle' },
+    }));
+  }
   const entries = Array.isArray(snapshot?.rovers) ? snapshot.rovers : [];
   return (rovers || []).map((rover) => chipView(rover, entries.find((e) => e && e.id === rover.id), selectedId));
 }
@@ -242,40 +255,74 @@ export function driveStep(state, event) {
   }
 }
 
-// ── E-STOP from a chip: its answer ──────────────────────────────────
+// ── The answer to a disarm or an E-STOP ─────────────────────────────
 //
-// The page reads the ACK stream of the selected rover only. For an E-STOP sent
-// from the chip of another rover it reads that rover's command history
-// (GET /api/command/history?rover=<id>) until the E-STOP has an answer.
+// The rover answers a disarm or an E-STOP only once PX4 itself reports
+// disarmed: ACK_COMPLETED, or ACK_FAILED when it stays armed (rover_monitor,
+// telemetry_publisher.cpp start_disarm / on_disarm_timer). An ACK_ACCEPTED or
+// ACK_RECEIVED does not say the motor is off, so it is not a confirmation.
+// In multi-rover mode the page reads the answer from the rover's command
+// history (GET /api/command/history?rover=<id>), so it outlives a switch.
 
-// The Control Center gives up on an ACK after ack_timeout_s (5 s); one poll
-// period on top, so its own "ACK timeout" record is normally read first.
-export const ESTOP_TIMEOUT_MS = 7000;
-export const ESTOP_POLL_MS = 500;
+export const STOP_COMMANDS = Object.freeze({ disarm: 'Disarm', estop: 'E-STOP' });
+
+// The Control Center gives up on an ACK after ack_timeout_s (5 s,
+// config/control_center.yaml); one poll period and more on top, so that its
+// own "ACK timeout" record decides first (a test checks the margin).
+export const STOP_ANSWER_TIMEOUT_MS = 7000;
+export const STOP_ANSWER_POLL_MS = 500;
+export const ESTOP_TIMEOUT_MS = STOP_ANSWER_TIMEOUT_MS;
+export const ESTOP_POLL_MS = STOP_ANSWER_POLL_MS;
 
 const NO_ANSWER = 'no answer from the rover';
-const failedText = (why) => `E-STOP NOT confirmed: ${why}. If the motor may still be live, cut its power.`;
+const failedText = (name, why) => `${name} NOT confirmed: ${why}. If the motor may still be live, cut its power.`;
 
 // { state: 'pending' | 'confirmed' | 'failed', text }
+//   cmdType: 'disarm' or 'estop' (the name in the text)
 //   history: the answer of the history request (null when it could not be read)
-//   rover: the chip's rover (multi-rover mode: a record of another rover is
+//   rover: the commanded rover (multi-rover mode: a record of another rover is
 //          ignored, as in belongsToScope); null in single-rover mode
-export function estopOutcome({ history, cmdId, rover = null, nowMs, sentAtMs, timeoutMs = ESTOP_TIMEOUT_MS }) {
+export function stopAnswerOutcome({
+  cmdType = 'estop', history, cmdId, rover = null, nowMs, sentAtMs, timeoutMs = STOP_ANSWER_TIMEOUT_MS,
+}) {
+  const name = STOP_COMMANDS[cmdType] || cmdType;
   const records = Array.isArray(history) ? history : [];
   const record = records.find((r) => r
     && (r.cmd_id ?? r.cmdId) === cmdId
     && (rover === null || r.rover === rover));
   const status = record ? (record.ack_status ?? record.ackStatus ?? '') : '';
   const message = record ? String(record.message ?? '') : '';
-  if (status === 'ACK_ACCEPTED' || status === 'ACK_COMPLETED') {
-    return { state: 'confirmed', text: message ? `E-STOP confirmed: ${message}` : 'E-STOP confirmed' };
+  if (status === 'ACK_COMPLETED') {
+    return { state: 'confirmed', text: message ? `${name} confirmed: ${message}` : `${name} confirmed` };
   }
   if (status === 'ACK_REJECTED' || status === 'ACK_FAILED') {
-    return { state: 'failed', text: failedText(message === '' || message === 'ACK timeout' ? NO_ANSWER : message) };
+    return { state: 'failed', text: failedText(name, message === '' || message === 'ACK timeout' ? NO_ANSWER : message) };
   }
-  // No record yet, still SENT, or a status that ends nothing: wait, up to the timeout.
+  // No record yet, SENT, ACK_RECEIVED, ACK_ACCEPTED or another status that
+  // does not say disarmed: wait, up to the timeout.
   if (nowMs - sentAtMs >= timeoutMs) {
-    return { state: 'failed', text: failedText(Array.isArray(history) ? NO_ANSWER : 'no answer from the Control Center') };
+    return { state: 'failed', text: failedText(name, Array.isArray(history) ? NO_ANSWER : 'no answer from the Control Center') };
   }
   return { state: 'pending', text: '' };
+}
+
+// The E-STOP case of stopAnswerOutcome.
+export function estopOutcome(args) {
+  return stopAnswerOutcome({ ...args, cmdType: 'estop' });
+}
+
+// ── Toasts ──────────────────────────────────────────────────────────
+
+// The toast list after adding `toast` ({ id, text, tone, sticky }). Single-rover
+// mode keeps the last four, as before. In multi-rover mode a sticky toast (an
+// answer the operator must act on, such as "E-STOP NOT confirmed") is never
+// pushed out: only the other toasts are capped, at four.
+export const LOOSE_TOAST_CAP = 4;
+
+export function addToast(list, toast, { multi = false } = {}) {
+  if (!multi) return [...list.slice(-3), toast];
+  const next = [...list, toast];
+  const loose = next.filter((t) => !t.sticky);
+  const drop = new Set(loose.slice(0, Math.max(0, loose.length - LOOSE_TOAST_CAP)).map((t) => t.id));
+  return next.filter((t) => !drop.has(t.id));
 }

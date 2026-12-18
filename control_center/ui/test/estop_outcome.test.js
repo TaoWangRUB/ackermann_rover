@@ -27,8 +27,13 @@ describe('estopOutcome', () => {
       { state: 'confirmed', text: 'E-STOP confirmed: PX4 disarmed' });
   });
 
-  test('ACK_ACCEPTED: confirmed; without a message just the word', () => {
+  test('ACK_ACCEPTED is not a confirmation: still waiting (the rover answers only COMPLETED or FAILED)', () => {
     assert.deepEqual(outcome([record({ ack_status: 'ACK_ACCEPTED', message: '' })]),
+      { state: 'pending', text: '' });
+  });
+
+  test('ACK_COMPLETED without a message: just the word', () => {
+    assert.deepEqual(outcome([record({ ack_status: 'ACK_COMPLETED', message: '' })]),
       { state: 'confirmed', text: 'E-STOP confirmed' });
   });
 
