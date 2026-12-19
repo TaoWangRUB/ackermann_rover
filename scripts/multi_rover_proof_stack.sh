@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A private Control Center stack for proving the multi-rover Control Center
-# (openspec/changes/add-multi-rover-control-center, tasks 7.2 and 8). It runs in
+# (openspec/changes/archive/2026-12-19-add-multi-rover-control-center, tasks 7.2 and 8). It runs in
 # its own Docker Compose project and its own network, apart from the laptop's
 # Control Center (control_center-*, ports 1883/8080/8086), which serves the
 # simulator and the real rover and which this script never uses or changes.

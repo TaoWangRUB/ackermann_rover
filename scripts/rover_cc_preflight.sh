@@ -4,7 +4,7 @@
 # and will it do what is meant. Changes nothing, starts nothing, arms nothing:
 # it reads git state, files, systemd state, one HTTP GET of the rover's own
 # page and two read-only MQTT subscriptions inside the broker container.
-# Runbook: openspec/changes/add-multi-rover-control-center/runbook-arcanine.md
+# Runbook: openspec/changes/archive/2026-12-19-add-multi-rover-control-center/runbook-arcanine.md
 #
 # Usage:
 #   scripts/rover_cc_preflight.sh HOST      # over ssh (e.g. jetson = the Xavier)

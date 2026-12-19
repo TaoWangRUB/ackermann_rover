@@ -7,7 +7,7 @@
 // In multi-rover mode every rover-scoped request and socket carries
 // `rover=<id>` in its query, and a command body carries "rover": "<id>". In
 // single-rover mode nothing carries a rover. The contract is in
-// openspec/changes/add-multi-rover-control-center/design.md (D7, D8).
+// openspec/changes/archive/2026-12-19-add-multi-rover-control-center/design.md (D7, D8).
 //
 // A scope says where a request goes:
 //   SINGLE                     single-rover mode: no rover anywhere

@@ -1,7 +1,7 @@
 // Tests of the rover addressing of the page (src/rover.js). Run from ui/: node --test
 //
 // The contract with the server is design.md D7 of
-// openspec/changes/add-multi-rover-control-center; the scenarios named below
+// openspec/changes/archive/2026-12-19-add-multi-rover-control-center; the scenarios named below
 // are from its specs (control-center, command-system).
 
 import assert from 'node:assert/strict';
