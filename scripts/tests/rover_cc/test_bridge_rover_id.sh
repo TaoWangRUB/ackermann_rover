@@ -10,7 +10,7 @@
 # command published for one id reaches that rover once and no other; a command
 # for no id, or for an id no rover holds, reaches no rover; a command given on
 # a rover's own broker does not leave it; both bridges stay connected side by
-# side. Design: openspec/changes/add-multi-rover-control-center (D2, D10).
+# side. Design: openspec/changes/archive/2026-12-19-add-multi-rover-control-center (D2, D10).
 #
 # Runs on a development machine with Docker. Touches nothing else: the
 # installer runs with ROVER_CC_ROOT (a temporary directory), and the only change

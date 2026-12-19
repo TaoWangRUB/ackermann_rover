@@ -292,7 +292,7 @@ Multi-stage build ([`Dockerfile`](../../control_center/Dockerfile)):
 ### 2.6 Several rovers on one Control Center
 
 A Control Center serves one rover unless its configuration has a `rovers:` list
-(design: `openspec/changes/add-multi-rover-control-center/design.md`).
+(design: `openspec/changes/archive/2026-12-19-add-multi-rover-control-center/design.md`).
 
 | | Without `rovers:` (single-rover mode) | With `rovers:` (multi-rover mode) |
 |---|---|---|

@@ -52,7 +52,7 @@
 #                              (rover-bridge-ID), so two rovers cannot collide on one
 #                              host. Nothing on the rover itself changes: its units
 #                              and its broker keep the topics under rover/.
-#                              Design: openspec/changes/add-multi-rover-control-center.
+#                              Design: openspec/changes/archive/2026-12-19-add-multi-rover-control-center.
 #   --page-hosts=A,B,...       IP addresses the page listens on (default: 127.0.0.1,
 #                              the tailnet address, 10.43.0.1); 127.0.0.1 is always
 #                              included: the rover's own units use it
@@ -347,7 +347,7 @@ EOF
 # bridge subscribes over there to rover/${ROVER_ID}/cmd/... only, so a command for
 # another rover id, or for none, never reaches this rover. The Control Center
 # there must list ${ROVER_ID} under rovers:. Design D2:
-# openspec/changes/add-multi-rover-control-center/design.md
+# openspec/changes/archive/2026-12-19-add-multi-rover-control-center/design.md
 EOF
     fi
     for entry in "${OUT_TOPICS[@]}"; do bridge_topic_line "${entry}" out; done

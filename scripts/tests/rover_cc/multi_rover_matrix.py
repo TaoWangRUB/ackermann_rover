@@ -5,7 +5,7 @@ Runs against a stack started by scripts/multi_rover_proof_stack.sh (it reads
 DIR/stack.env), through the Control Center's REST and WebSocket interface only,
 and judges by what the broker saw (the witness) and what each fake rover
 received (their record files). The verdict rules below are fixed before a run;
-they come from the specs of openspec/changes/add-multi-rover-control-center
+they come from the specs of openspec/changes/archive/2026-12-19-add-multi-rover-control-center
 (rover-identity, control-center, command-system) and are NOT read from the
 Control Center's code.
 
