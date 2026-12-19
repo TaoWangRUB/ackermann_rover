@@ -77,6 +77,13 @@ with what differs from the task's text after "As built:". Not ticked = not done.
 - [ ] 6.5 `park_nose_in` with the reverse arc first (design D3 as built, 2026-12-19), one run:
       the reverse part is driven (not ended by `park_goal_checker` within a few mm, see Open
       points), the outline stays inside lane + bay, and the file's limits hold.
+- [ ] 6.6 `park_goal_checker` as `StopDistanceGoalChecker` (design D5 as built, 2026-12-19):
+      reached within 0.018 m + |v| x 0.207 s, 0.080 m at 0.30 m/s as before; unit tests
+      `test_stop_distance_goal_checker` and `test_stop_distance_goal_checker_plugin`. Then one
+      run each (PX4 speed and rate mode): `park_nose_in`, whose reverse part is driven (backward
+      travel and heading change each at least half of the planned arc's, the planned arc from
+      the run's Nav2 log) with the checks of 6.5; and `park_parallel` PASS, whose parts the
+      checker ends as well.
 
 ## 7. Leaving a bay (0.5 to 1 d)
 - [ ] 7.1 The leave branch against `park_and_leave`, three runs.

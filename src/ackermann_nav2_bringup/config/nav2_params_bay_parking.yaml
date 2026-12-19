@@ -11,12 +11,19 @@ controller_server:
     controller_plugins: ["FollowPath", "FollowLane", "ParkPath"]
     goal_checker_plugins: ["general_goal_checker", "lane_goal_checker", "park_goal_checker"]
     # Ends each part of the path (one direction) on position only; the heading and the place in
-    # the bay are judged afterwards by the tree's ParkedInBay against the bay's limits. 0.08 m:
-    # the rover runs on 0.062 m after a stop from 0.30 m/s (px4brake, nav2_params_sim_speed.yaml)
-    # plus a little (design D5, first value).
+    # the bay are judged afterwards by the tree's ParkedInBay against the bay's limits (design D5).
+    # Reached within xy_goal_tolerance + |v| * run_on_s of the part's end, |v| the speed of the
+    # odometry the controller server reads: the part is meant to end where the rover comes to rest
+    # (run-on taken as proportional to the speed; measured at 0.30 m/s only, design D5).
+    # run_on_s 0.207 s: the rover runs on 0.062 m after a stop from 0.30 m/s (px4brake,
+    # nav2_params_sim_speed.yaml), divided by that speed. xy_goal_tolerance 0.018 m: what is left
+    # of the 0.08 m used before, at the parking speed (0.018 + 0.30 * 0.207 = 0.080 m).
+    # A fixed 0.08 m ended a 0.086 m reverse part after 8.7 mm in the simulator (2026-12-19): the
+    # rover had not got up to speed (about 0.15 m from standstill to its steady 0.28 m/s).
     park_goal_checker:
-      plugin: "nav2_controller::PositionGoalChecker"
-      xy_goal_tolerance: 0.08
+      plugin: "ackermann_nav2_bringup::StopDistanceGoalChecker"
+      xy_goal_tolerance: 0.018
+      run_on_s: 0.207
       stateful: True
     # Regulated Pure Pursuit (installed with Nav2) at one speed, 0.30 m/s (the lowest the rover
     # drives), forward and in reverse; it sends a speed and a yaw rate (drive_mode speed_rate).

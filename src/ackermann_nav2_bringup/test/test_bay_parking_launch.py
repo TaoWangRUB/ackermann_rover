@@ -115,7 +115,11 @@ def test_on_adds_the_parking_parts_only(course):
         'nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController'
     assert controller['ParkPath.allow_reversing'] is True
     assert controller['ParkPath.desired_linear_vel'] == 0.30
-    assert controller['park_goal_checker.plugin'] == 'nav2_controller::PositionGoalChecker'
+    assert controller['park_goal_checker.plugin'] == \
+        'ackermann_nav2_bringup::StopDistanceGoalChecker'
+    assert controller['park_goal_checker.xy_goal_tolerance'] == 0.018
+    assert controller['park_goal_checker.run_on_s'] == 0.207
+    assert controller['park_goal_checker.stateful'] is True
 
     bt = found['bt_navigator'][1]
     assert bt['error_code_names'][-1] == 'bay_parking_error_code'
