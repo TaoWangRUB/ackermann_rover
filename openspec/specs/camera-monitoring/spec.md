@@ -51,8 +51,9 @@ The cam_probe SHALL monitor the RealSense IMU topic for liveness.
 - **THEN** it SHALL report `imu_active=true`
 
 #### Scenario: IMU stream lost
-- **WHEN** the IMU delivered at least once since the probe started and no IMU messages arrive for more than `imu_timeout_ms` (default 2000 ms, two of the probe's 1 Hz IMU checks)
-- **THEN** it SHALL report `imu_active=false` with `error_code=4`
+- **WHEN** the IMU delivered at least once since the probe started and no IMU messages arrive for more than `imu_timeout_ms` (default 2500 ms, between two and three of the probe's 1 Hz IMU checks: a silent IMU reads false 2 to 3 s after its last message)
+- **THEN** it SHALL report `imu_active=false`
+- **AND** it SHALL report `error_code=4` while the camera's other streams flow; `error_code=1` (no stream, depth, IMU or odometry: disconnected) and `error_code=5` (odometry lost) outrank it, as do codes 2 and 3
 
 #### Scenario: IMU topic that never delivers
 - **WHEN** the IMU topic has a publisher that never sent a message since the probe started (a camera without IMU)
