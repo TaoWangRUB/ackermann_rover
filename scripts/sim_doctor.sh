@@ -89,7 +89,7 @@
 # checkout.
 #
 # Environment (for tests): SIM_DOCTOR_PROC (default /proc),
-# SIM_DOCTOR_POWER_DIR (default /sys/class/power_supply), CC_URL.
+# SIM_DOCTOR_POWER_DIR (default /sys/class/power_supply), CC_URL, CC_ROVER.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -119,6 +119,9 @@ NAME="sim_session_${DOMAIN}"
 STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/${NAME}"
 SESSION_ENV_FILE="${STATE_DIR}/session.env"
 CC_URL="${CC_URL:-http://localhost:8080}"
+# A Control Center that lists several rovers answers /api/ego only for one of them:
+# CC_ROVER is this simulator's id there. Unset (default): the URL as before.
+CC_ROVER_QS="${CC_ROVER:+?rover=${CC_ROVER}}"
 PROC="${SIM_DOCTOR_PROC:-/proc}"
 POWER_DIR="${SIM_DOCTOR_POWER_DIR:-/sys/class/power_supply}"
 AGENT_PORT=8888
@@ -351,9 +354,9 @@ ct_exec() {
 check_control_center() {
     local tmp code1 code2 seq1 seq2
     tmp="$(mktemp -d)"
-    code1="$(curl -s -m 3 -o "${tmp}/1.json" -w '%{http_code}' "${CC_URL}/api/ego" 2>/dev/null || true)"
+    code1="$(curl -s -m 3 -o "${tmp}/1.json" -w '%{http_code}' "${CC_URL}/api/ego${CC_ROVER_QS}" 2>/dev/null || true)"
     sleep 1
-    code2="$(curl -s -m 3 -o "${tmp}/2.json" -w '%{http_code}' "${CC_URL}/api/ego" 2>/dev/null || true)"
+    code2="$(curl -s -m 3 -o "${tmp}/2.json" -w '%{http_code}' "${CC_URL}/api/ego${CC_ROVER_QS}" 2>/dev/null || true)"
     seq1="$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["seq"]))' "${tmp}/1.json" 2>/dev/null || true)"
     seq2="$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["seq"]))' "${tmp}/2.json" 2>/dev/null || true)"
     rm -rf "${tmp}"

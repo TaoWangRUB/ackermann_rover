@@ -5,6 +5,7 @@ from typing import Any
 from cc import camera_exposure
 from cc.network import NETWORK_MODES
 from cc.readiness import arm_allowed, arm_refusal, get_readiness
+from cc.rovers import RoverRegistry
 from cc.telemetry_cache import TelemetryCache
 
 logger = logging.getLogger(__name__)
@@ -18,14 +19,26 @@ RESTART_SCOPES = ("tracking_camera", "slam", "navigation")
 
 
 class SafetyGate:
-    """Validates command preconditions using telemetry cache state."""
+    """Validates command preconditions using telemetry cache state.
 
-    def __init__(self, cache: TelemetryCache, cfg: dict[str, Any]) -> None:
+    Every check reads the slots of the rover the command names (None: the
+    single anonymous rover), never another rover's.
+    """
+
+    def __init__(self, cache: TelemetryCache, cfg: dict[str, Any],
+                 registry: RoverRegistry | None = None) -> None:
         self._cache = cache
         self._cfg = cfg
+        self._registry = registry or RoverRegistry.single()
 
-    async def check(self, cmd_type: str, params: dict[str, Any] | None = None) -> tuple[bool, str]:
+    async def check(self, cmd_type: str, params: dict[str, Any] | None = None,
+                    rover: str | None = None) -> tuple[bool, str]:
         """Return (allowed, reason). Check preconditions for given command type."""
+        # The gateway refuses a rover that is not listed before it asks here;
+        # this second look keeps the bypasses below for listed rovers only.
+        if self._registry.get(rover) is None:
+            return False, f"Rover {rover!r} is not listed"
+
         # E-STOP always passes
         if cmd_type == "estop":
             return True, "E-STOP always allowed"
@@ -35,20 +48,20 @@ class SafetyGate:
             return True, "Record always allowed"
 
         # Check cache staleness
-        health_data, health_stale = await self._cache.get("health")
+        health_data, health_stale = await self._cache.get("health", rover)
 
         if cmd_type == "arm":
             return await self._check_arm(health_data, health_stale)
         elif cmd_type == "disarm":
             return True, "Disarm always allowed"
         elif cmd_type == "nav_goal":
-            return await self._check_nav_goal(health_data, health_stale)
+            return await self._check_nav_goal(health_data, health_stale, rover)
         elif cmd_type == "set_mode":
             return await self._check_set_mode(health_data, health_stale)
         elif cmd_type == "cancel_goal":
             return True, "Cancel goal always allowed"
         elif cmd_type == "drive":
-            return await self._check_drive(health_data, health_stale)
+            return await self._check_drive(health_data, health_stale, rover)
         elif cmd_type in ("register_mode", "unregister_mode"):
             return await self._check_set_mode(health_data, health_stale)
         elif cmd_type == "set_ekf_origin":
@@ -85,8 +98,9 @@ class SafetyGate:
 
         return True, "Arm preconditions met"
 
-    async def _check_nav_goal(self, health: Any, stale: bool) -> tuple[bool, str]:
-        px4, px4_stale = await self._cache.get_effective_px4()
+    async def _check_nav_goal(self, health: Any, stale: bool,
+                              rover: str | None = None) -> tuple[bool, str]:
+        px4, px4_stale = await self._cache.get_effective_px4(rover)
 
         if px4_stale or px4 is None:
             return False, "Telemetry stale — cannot navigate"
@@ -174,8 +188,9 @@ class SafetyGate:
 
         return True, camera_exposure.ACCEPTED
 
-    async def _check_drive(self, health: Any, stale: bool) -> tuple[bool, str]:
-        px4, px4_stale = await self._cache.get_effective_px4()
+    async def _check_drive(self, health: Any, stale: bool,
+                           rover: str | None = None) -> tuple[bool, str]:
+        px4, px4_stale = await self._cache.get_effective_px4(rover)
 
         if px4_stale or px4 is None:
             return False, "Telemetry stale — cannot drive"

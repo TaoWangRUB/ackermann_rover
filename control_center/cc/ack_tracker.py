@@ -9,9 +9,21 @@ from cc.event_bus import EventBus
 
 logger = logging.getLogger(__name__)
 
+# Records kept per rover for the page's command history.
+HISTORY_LENGTH = 50
+
+
+def _tag(rover: str | None) -> dict[str, Any]:
+    """The `rover` key of a record: none for the anonymous rover of single-rover mode."""
+    return {} if rover is None else {"rover": rover}
+
 
 class AckTracker:
-    """Tracks pending commands and resolves futures on matching CommandAck."""
+    """Tracks pending commands and resolves futures on matching CommandAck.
+
+    Each pending command remembers the rover it was sent to; an ACK counts
+    only when it came from that rover (design D6).
+    """
 
     def __init__(self, bus: EventBus, cfg: dict[str, Any]) -> None:
         self._bus = bus
@@ -23,7 +35,8 @@ class AckTracker:
         bus.subscribe("evt.cmd_ack", self._on_cmd_ack)
 
     async def _on_cmd_sent(self, cmd_id: str = "", cmd_type: str = "",
-                           timestamp: int = 0, **kwargs: Any) -> None:
+                           timestamp: int = 0, rover: str | None = None,
+                           **kwargs: Any) -> None:
         future = asyncio.get_running_loop().create_future()
         timeout_s = 120.0 if cmd_type == "nav_goal" else self._timeout_s
         self._pending[cmd_id] = {
@@ -32,6 +45,7 @@ class AckTracker:
             "sent_at": time.monotonic(),
             "sent_ts": timestamp,
             "timeout_s": timeout_s,
+            "rover": rover,
         }
 
         record = {
@@ -40,6 +54,7 @@ class AckTracker:
             "ack_status": "SENT",
             "message": "Command sent",
             "round_trip_ms": 0,
+            **_tag(rover),
         }
         self._upsert_history(record)
         await self._bus.emit("evt.cmd_ack_resolved", **record)
@@ -47,11 +62,18 @@ class AckTracker:
         # Start timeout watcher
         asyncio.create_task(self._watch_timeout(cmd_id))
 
-    async def _on_cmd_ack(self, data: Any = None, **kwargs: Any) -> None:
+    async def _on_cmd_ack(self, data: Any = None, rover: str | None = None,
+                          **kwargs: Any) -> None:
         cmd_id = data.cmd_id
         entry = self._pending.get(cmd_id)
         if entry is None:
             logger.debug("ACK for unknown cmd_id=%s (may have timed out)", cmd_id)
+            return
+        if entry["rover"] != rover:
+            # A misrouted ACK is a fault to see, not an answer: the command
+            # stays pending and times out as usual if its rover never answers.
+            logger.warning("ACK for cmd_id=%s came from rover %r, but the command was sent "
+                           "to rover %r: ignored", cmd_id, rover, entry["rover"])
             return
 
         round_trip = int((time.monotonic() - entry["sent_at"]) * 1000)
@@ -66,6 +88,7 @@ class AckTracker:
             "ack_status": status_name,
             "message": data.message,
             "round_trip_ms": round_trip,
+            **_tag(rover),
         }
         self._upsert_history(record)
 
@@ -99,6 +122,7 @@ class AckTracker:
             "ack_status": "ACK_FAILED",
             "message": "ACK timeout",
             "round_trip_ms": int(self._timeout_s * 1000),
+            **_tag(entry["rover"]),
         }
         self._upsert_history(record)
 
@@ -107,13 +131,15 @@ class AckTracker:
 
         await self._bus.emit("evt.cmd_ack_resolved", **record)
 
-    async def record_local_rejection(self, cmd_type: str, message: str) -> dict[str, Any]:
+    async def record_local_rejection(self, cmd_type: str, message: str,
+                                     rover: str | None = None) -> dict[str, Any]:
         record = {
             "cmd_id": str(uuid.uuid4()),
             "cmd_type": cmd_type,
             "ack_status": "ACK_REJECTED",
             "message": message,
             "round_trip_ms": 0,
+            **_tag(rover),
         }
         self._upsert_history(record)
         await self._bus.emit("evt.cmd_ack_resolved", **record)
@@ -125,7 +151,13 @@ class AckTracker:
                 self._history[index] = record
                 return
         self._history.insert(0, record)
-        del self._history[50:]
+        # The newest HISTORY_LENGTH per rover, so that a busy rover does not
+        # push another rover's commands out of its history.
+        rover = record.get("rover")
+        same = [index for index, existing in enumerate(self._history)
+                if existing.get("rover") == rover]
+        for index in reversed(same[HISTORY_LENGTH:]):
+            del self._history[index]
 
     def _is_terminal_status(self, cmd_type: str, status_name: str) -> bool:
         if status_name in {"ACK_REJECTED", "ACK_COMPLETED", "ACK_FAILED"}:
@@ -134,8 +166,9 @@ class AckTracker:
             return cmd_type not in {"nav_goal", "cancel_goal"}
         return False
 
-    def get_history(self) -> list[dict[str, Any]]:
-        return list(self._history)
+    def get_history(self, rover: str | None = None) -> list[dict[str, Any]]:
+        """The command history of one rover (None: the anonymous rover's), newest first."""
+        return [record for record in self._history if record.get("rover") == rover]
 
 
 def _ack_status_name(status: int) -> str:

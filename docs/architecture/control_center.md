@@ -289,6 +289,87 @@ Multi-stage build ([`Dockerfile`](../../control_center/Dockerfile)):
 1. **Stage 1 (Node 20):** `npm install` + `npx vite build` → produces `dist/` with React SPA assets
 2. **Stage 2 (Python 3.11):** Install Python deps, copy app code + built UI assets, `protoc` generates Python stubs from shared `rover_health.proto`
 
+### 2.6 Several rovers on one Control Center
+
+A Control Center serves one rover unless its configuration has a `rovers:` list
+(design: `openspec/changes/add-multi-rover-control-center/design.md`).
+
+| | Without `rovers:` (single-rover mode) | With `rovers:` (multi-rover mode) |
+|---|---|---|
+| Topics on the CC's broker | `rover/health/overall`, `rover/cmd/arm`, ... as before | `rover/<id>/health/overall`, `rover/<id>/cmd/arm`, ... per listed id; nothing else under `rover/` is read |
+| Page | as before, no rover bar | rover bar (a chip per rover with its state and an E-STOP), selected rover in the address: `/?rover=<id>` |
+| REST and WebSockets | no `rover` parameter (one is refused with HTTP 400) | every rover-scoped call needs `?rover=<id>` of a listed rover (else HTTP 400 naming the ids; a socket is refused) |
+| `POST /api/command` | body as before; a `rover` key is rejected | body needs `"rover": "<id>"`, one listed id as a string; no default, no "all" |
+| InfluxDB | no `rover` tag | every point has `rover=<id>`; points written before the switch have no tag |
+
+The rover's software does not know its id. The bridge of the rover's own broker
+adds and removes it (`rover/...` on the rover, `rover/<id>/...` on the shared
+broker), so `rover_monitor` and the protobuf messages are unchanged.
+
+**Configuration** (TX1, `config/control_center.yaml`; the tracked file has the
+example commented out):
+
+```yaml
+rovers:
+  - id: arcanine          # 1-32 of a-z 0-9 _ -, starting with a letter or digit; not health, alerts, cmd
+    name: "Arcanine"      # optional, shown on the page; default: the id
+  - id: bulbasaur
+```
+
+An empty list, a repeated, reserved or invalid id, or an unknown key in an entry
+stops the start (exit code 2) with a message naming the entry. Rover ids follow
+the Pokémon rule of design D10 (first rover `arcanine`, next `bulbasaur`).
+
+**On each rover**, its own Control Center mirrors to the shared broker under its id:
+
+```bash
+scripts/rover_cc_preflight.sh <rover>     # read-only: READY / NOT READY / unreachable
+scripts/install_rover_control_center.sh --mirror-host=<TX1 address> --rover-id=arcanine
+scripts/install_rover_control_center.sh --status   # shows "rover id: arcanine" and the bridge state
+```
+
+Without `--rover-id` the bridge is the single-rover one, byte for byte. Each
+bridge's client id is `rover-bridge-<id>`, so two rovers do not take over each
+other's session on the shared broker.
+
+**Rollout order** (design D9): the code first with the TX1 still in single-rover
+mode; then per rover the installer with `--rover-id`, the `rovers:` list on the
+TX1 and a restart. A half-done state shows a rover as having no data; it never
+shows or commands the wrong rover.
+
+**Identification check before the first drive with several rovers:** an id is
+configuration, not identity. If two rovers were given each other's id, a command
+would go to the other physical rover. Without arming anything, stop one rover's
+`rover-monitor` unit and check that its chip, and only its chip, turns to "No
+telemetry" within the stale threshold (15 s); start the unit again.
+
+**Commands** name exactly one rover. The safety gate reads only that rover's
+telemetry (an E-STOP, disarm, goal cancel or recording still passes for a listed
+rover with stale telemetry). An ACK counts only when it comes from the rover the
+command went to; one from another rover is ignored and logged with both ids.
+The chip's E-STOP works also with no rover selected and reports whether its rover
+confirmed it. The answer to every disarm and E-STOP is reported for the rover it
+went to, also after a switch of rover: "confirmed" only once the rover reports
+PX4 disarmed, "NOT confirmed" on a refusal, a failure or no answer; that notice
+stays until dismissed. While the page has no fleet summary (for example while
+the Control Center restarts), the chips read "No fleet link". Switching rover
+while Manual drive is on ends drive with one zero command to the rover that was
+driven.
+
+**History of one rover** (InfluxDB, Flux):
+
+```
+from(bucket: "rover_telemetry")
+  |> range(start: -1h)
+  |> filter(fn: (r) => r.rover == "arcanine")
+```
+
+**Proof tooling** (no real rover, no laptop Control Center):
+`scripts/multi_rover_proof_stack.sh` (a private stack with the installer's real
+bridges and fake rovers), `scripts/fake_rover_mqtt.py`, and the runners in
+`scripts/tests/rover_cc/` (`multi_rover_matrix.py`, `ws_traffic.py`,
+`sim_rover_proof.sh`, `test_bridge_rover_id.sh`).
+
 ## 3. Specification Reference
 
 | Spec | Path | Covers |
