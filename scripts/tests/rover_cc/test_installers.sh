@@ -148,6 +148,11 @@ accepts_ids() {
 }
 expect "ids of the grammar are accepted (nano-2, sim_1, 32 characters)" accepts_ids
 refuses "id with upper case" "not a rover id" idcc --dry-run --mirror-host=100.124.173.51 --rover-id=Arcanine
+# In a UTF-8 locale glibc's [a-z] also matches letters such as ä and é (measured
+# 2026-12-19 on the Nano's glibc 2.27 and this laptop's 2.39); the installer
+# matches in the C locale. Without that, this case fails (mutation-checked).
+LC_ALL=en_US.UTF-8 refuses "id with a non-ASCII letter (en_US.UTF-8)" "not a rover id" \
+    idcc --dry-run --mirror-host=100.124.173.51 --rover-id=ärcanine
 refuses "id with a slash" "not a rover id" idcc --dry-run --mirror-host=100.124.173.51 --rover-id=a/b
 refuses "id with a wildcard" "not a rover id" idcc --dry-run --mirror-host=100.124.173.51 --rover-id=a+b
 refuses "id that is a wildcard" "not a rover id" idcc --dry-run --mirror-host=100.124.173.51 '--rover-id=#'
