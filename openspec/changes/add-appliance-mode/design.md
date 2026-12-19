@@ -186,6 +186,7 @@ Rules for every row:
   after a start (boot, systemd's own restart, any action on the part, a
   supervisor start or a gap between decisions) the row does not count: the
   pose may still be coming, in the dark only with the D435i's projector.
+  [Corrected 2026-12-19 (fix/t265-imu-liveness): the IMU check now means messages arrived within imu_timeout_ms (2500 ms), not "a publisher exists".]
 - A part may have several rows; they share its tries per hour, the first due
   acts, and the part is good only when every row's "good" holds.
 - When a limit is used up the part is `gave_up` until the next boot or until

@@ -22,7 +22,12 @@ CamProbe::CamProbe(const rclcpp::NodeOptions & options)
   this->declare_parameter("probes.cam.odom_topic", "");
   this->declare_parameter("probes.cam.stream_required", true);
   this->declare_parameter("probes.cam.depth_quality_sample_interval", 10);
-  this->declare_parameter("probes.cam.imu_timeout_ms", 500);
+  // imu_active turns false when no IMU message arrived for this long, counted
+  // from the check before the newest message (on_imu_check). 2500 ms lies
+  // between two and three of the 1 Hz checks, so the result does not depend
+  // on timer jitter: one empty check is tolerated, two are not, and a silent
+  // IMU reads false 2 to 3 s after its last message.
+  this->declare_parameter("probes.cam.imu_timeout_ms", 2500);
   this->declare_parameter("probes.cam.odom_timeout_ms", 500);
   this->declare_parameter("probes.cam.frame_stutter_threshold_ms", 99.0);
   this->declare_parameter("probes.cam.stream_fallback_timeout_ms", 500);
@@ -71,13 +76,32 @@ CamProbe::CamProbe(const rclcpp::NodeOptions & options)
       std::bind(&CamProbe::on_depth_image, this, std::placeholders::_1), sub_opts);
   }
 
-  // IMU at 200 Hz × N cameras dispatched too many no-op callbacks. We only
-  // need to know "is something publishing IMU?", which a 1 Hz poll of
-  // count_publishers() answers without consuming any of the 200 messages/s.
+  // IMU liveness by message arrival, at the cost of one take per second.
+  // A callback per message (200 Hz per camera) costs too much on the
+  // rover computers (the Nano's CPU is saturated), and a publisher count is
+  // not enough: on 2026-12-18 the Nano's T265 driver sent nothing for 16 h
+  // while its /t265/imu publisher stayed, and the probe said "IMU active".
+  // So: a keep-last-1 subscription in a callback group that is not added to
+  // the executor (no callback ever runs; the middleware keeps the newest
+  // message), and a 1 Hz check that takes from it. Intra-process off for
+  // this subscription: its messages must reach the middleware's history, and
+  // nothing would ever drain an intra-process buffer.
   imu_topic_ = imu_topic;
-  imu_check_timer_ = this->create_wall_timer(
-    std::chrono::seconds(1),
-    std::bind(&CamProbe::on_imu_check, this), cb_group_);
+  if (!imu_topic_.empty()) {
+    imu_take_group_ = this->create_callback_group(
+      rclcpp::CallbackGroupType::MutuallyExclusive,
+      /*automatically_add_to_executor_with_node=*/ false);
+    rclcpp::SubscriptionOptions imu_opts;
+    imu_opts.callback_group = imu_take_group_;
+    imu_opts.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
+    imu_sub_ = this->create_subscription<sensor_msgs::msg::Imu>(
+      imu_topic_, rclcpp::SensorDataQoS().keep_last(1),
+      [](sensor_msgs::msg::Imu::ConstSharedPtr) {}, imu_opts);
+    last_imu_check_ = std::chrono::steady_clock::now();
+    imu_check_timer_ = this->create_wall_timer(
+      std::chrono::seconds(1),
+      std::bind(&CamProbe::on_imu_check, this), cb_group_);
+  }
 
   if (!odom_topic.empty()) {
     odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
@@ -85,7 +109,6 @@ CamProbe::CamProbe(const rclcpp::NodeOptions & options)
       std::bind(&CamProbe::on_odom, this, std::placeholders::_1), sub_opts);
   }
 
-  last_imu_stamp_ = this->now();
   auto period = std::chrono::duration<double>(1.0 / std::max(publish_rate_hz, 0.5));
   status_timer_ = this->create_wall_timer(
     std::chrono::duration_cast<std::chrono::milliseconds>(period),
@@ -187,13 +210,37 @@ void CamProbe::on_depth_image(sensor_msgs::msg::Image::ConstSharedPtr msg)
 
 void CamProbe::on_imu_check()
 {
-  // Liveness check: a publisher counts as "IMU active". This avoids
-  // dispatching a callback per 200 Hz IMU message just to update a timestamp.
-  const bool alive = this->count_publishers(imu_topic_) > 0;
-  if (alive) {
-    last_imu_stamp_ = this->now();
+  const auto now = std::chrono::steady_clock::now();
+  // A message in the keep-last-1 history arrived after the previous take,
+  // so between the previous check and now. Taking it empties the history.
+  rclcpp::MessageInfo info;
+  bool arrived = false;
+  try {
+    arrived = imu_sub_->take_serialized(imu_take_buffer_, info);
+  } catch (const rclcpp::exceptions::RCLError & e) {
+    RCLCPP_WARN_THROTTLE(
+      this->get_logger(), *this->get_clock(), 60000,
+      "IMU take on %s failed: %s", imu_topic_.c_str(), e.what());
   }
-  imu_active_ = alive;
+  if (arrived) {
+    // The earliest moment it can have arrived: the previous check. With the
+    // newest arrival, a message taken one check after the IMU went silent
+    // would keep the flag up for one more second.
+    last_imu_stamp_ = last_imu_check_;
+    imu_delivered_once_ = true;
+  }
+  last_imu_check_ = now;
+
+  // A check that took a message is active whatever the timeout: after an
+  // executor stall it may run a timeout after the previous check, and a
+  // message in hand is never "silent".
+  const bool active = arrived || (imu_delivered_once_ &&
+    now - last_imu_stamp_ < std::chrono::milliseconds(imu_timeout_ms_));
+  const bool changed = active != imu_active_;
+  imu_active_ = active;
+  if (changed) {
+    publish_status();  // without waiting up to one status period
+  }
 }
 
 void CamProbe::publish_status()
@@ -215,7 +262,7 @@ void CamProbe::publish_status()
     stream_required_ && is_recent(last_color_stamp_, stream_fallback_timeout_ms_);
   bool depth_available =
     depth_sub_ && is_recent(last_depth_stamp_, stream_fallback_timeout_ms_);
-  // imu_active_ is maintained by the 1 Hz on_imu_check() poll; don't overwrite here.
+  // imu_active_ is maintained by the 1 Hz on_imu_check(); don't overwrite here.
   odom_active_ = odom_sub_ && is_recent(last_odom_stamp_, odom_timeout_ms_);
   connected_ = stream_available || depth_available || imu_active_ || odom_active_;
 
@@ -250,7 +297,10 @@ void CamProbe::publish_status()
   } else if (depth_sub_ && depth_available && depth_quality_sampled_ < 0.5f) {
     status->error_code = 3;
     status->error_msg = "Depth fill ratio below 50% (sampled)";
-  } else if (imu_check_timer_ && !imu_active_) {
+  } else if (imu_delivered_once_ && !imu_active_) {
+    // Only an IMU that delivered since the probe started can be lost: a
+    // camera without one (the Nano's D435) has the topic but never a
+    // message, and imu_active false is all it reports.
     status->error_code = 4;
     status->error_msg = "IMU stream lost";
   } else {
