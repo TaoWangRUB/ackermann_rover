@@ -31,7 +31,7 @@ The mqtt_receiver SHALL reconnect automatically with exponential backoff (min 1 
 
 ---
 
-### CC-2: Telemetry Cache
+<!-- CC-2: Telemetry Cache -->
 
 ### Requirement: In-memory latest-value store
 The telemetry_cache SHALL maintain the latest snapshot of every `rover/health/*` topic in an `asyncio.Lock`-protected dict keyed by subsystem (health, cam, px4, jetson) with an `updated_at` monotonic timestamp.
@@ -50,7 +50,7 @@ The telemetry_cache SHALL report itself as stale if `time.monotonic() - updated_
 
 ---
 
-### CC-3: InfluxDB Writer
+<!-- CC-3: InfluxDB Writer -->
 
 ### Requirement: Async batch writes for telemetry
 The influxdb_writer SHALL write telemetry data to the `rover_telemetry` measurement using `WriteApi` in ASYNCHRONOUS mode with configurable batch size (default 50) and flush interval (default 2000 ms). It SHALL drop oldest points if the buffer exceeds 1000 points.
@@ -79,7 +79,7 @@ The influxdb_writer SHALL log errors and continue operating if InfluxDB is unava
 
 ---
 
-### CC-4: Alert Notifier
+<!-- CC-4: Alert Notifier -->
 
 ### Requirement: Alert deduplication
 The alert_notifier SHALL suppress re-notification for the same `alert_id` within a configurable `cooldown_s` (default 60 s) per alert ID.
@@ -111,7 +111,7 @@ The alert_notifier SHALL support configurable notification channels defined in `
 
 ---
 
-### CC-5: Dashboard Server
+<!-- CC-5: Dashboard Server -->
 
 ### Requirement: FastAPI REST API
 The dashboard_server SHALL expose REST endpoints: `POST /api/command` (submit a RoverCommand), `GET /api/command/history` (paginated command log from InfluxDB), `GET /api/health/history` (time-range telemetry query), `GET /api/status` (control_center process health: broker connected, cache age).
@@ -144,7 +144,7 @@ The dashboard_server SHALL serve the React SPA static build from a `dist/` direc
 
 ---
 
-### CC-6: Command Gateway
+<!-- CC-6: Command Gateway -->
 
 ### Requirement: Safety gate validation
 The cmd_gateway SHALL validate every command against the telemetry_cache via a safety gate before publishing to MQTT. The safety gate rules are defined per-CommandType in the command-system spec. CMD_ESTOP SHALL always bypass the safety gate.
@@ -168,7 +168,7 @@ The cmd_gateway SHALL assign a UUID v4 `cmd_id`, serialize the command as `Rover
 
 ---
 
-### CC-7: ACK Tracker
+<!-- CC-7: ACK Tracker -->
 
 ### Requirement: Command-ACK matching
 The ack_tracker SHALL maintain a dict of pending commands keyed by `cmd_id` with `asyncio.Future` values. When a `CommandAck` arrives via `evt.cmd_ack`, it SHALL resolve the matching future, update the InfluxDB command log, and broadcast the ACK to `/ws/cmd_ack`.
