@@ -373,9 +373,11 @@ def no_frames(view):
 def imu_arrives(view):
     # type: (View) -> Optional[bool]
     # The T265's frame rate is always 0 (fisheye stream off), so its IMU, not
-    # its frames. The monitor's IMU flag only says that /t265/imu has a
-    # publisher: a driver that stopped sending keeps it true (2026-12-17), see
-    # the odometry row below.
+    # its frames. The monitor's IMU flag says that /t265/imu messages arrived
+    # in the last two seconds (it used to say only that the topic had a
+    # publisher, which a driver that stopped sending kept true: 2026-12-17,
+    # and 2026-12-18 on the Nano for 16 h). A T265 that sends nothing now
+    # shows here, with or without light.
     return _flag(view.cam(TRACKING_CAMERA_ID).get('imu'))
 
 
@@ -419,10 +421,12 @@ def no_odom(view):
     symptom. But "no pose" is not always the dark room: on 2026-12-17 the
     rover's T265 stopped sending odometry in normal room light while its IMU
     publisher stayed, SLAM and Nav2 stalled at their gates, and a restart of
-    the camera group cured it. The row only counts once the T265 delivered
-    odometry after its (re)start (Row.once): until then the pose may still be
-    coming, and in the dark it only comes with the D435i's projector, which
-    starts after the T265.
+    the camera group cured it. A T265 that stops sending altogether, IMU
+    included, is the IMU row's (the monitor's IMU flag counts messages, not
+    publishers); this row is for the odometry alone stopping. The row only
+    counts once the T265 delivered odometry after its (re)start (Row.once):
+    until then the pose may still be coming, and in the dark it only comes
+    with the D435i's projector, which starts after the T265.
     """
     odom = odom_delivered(view)
     if odom is None:
