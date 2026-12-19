@@ -260,6 +260,8 @@ struct Pass
   int held_stops{0};                 // plans during a borrow that stopped on the held trajectory
   int way_back_refusals{0};          // ways back refused because they had a pose in the band
   int move_out_band_refusals{0};     // moves out refused because they had a pose in the band
+  int fine_fallbacks{0};             // plans in which the fine fallback's end offsets were tried
+  int fine_taken{0};                 // plans that took one of them
   // Standing still (true speed below 0.01 m/s) during a borrow: for how long, where it first
   // stood, and the smallest clearances to the boxes while it stood.
   double stood_in_borrow_s{0.0};
@@ -964,6 +966,8 @@ Pass drive(Scenario sc, const SimConfig & cfg, World world, double s_box_far = 1
       out.held_stops += r.held_stop ? 1 : 0;
       out.way_back_refusals += r.plan_stats.way_back_band_refusals;
       out.move_out_band_refusals += r.plan_stats.move_out_band_refusals;
+      out.fine_fallbacks += r.plan_stats.fine_fallbacks;
+      out.fine_taken += r.plan_stats.fine_taken;
       out.max_cmd_v = std::max(out.max_cmd_v, r.v);
       out.borrow_starts += r.borrow_started ? 1 : 0;
       out.backs += r.back_in_lane ? 1 : 0;
@@ -1109,6 +1113,11 @@ Pass drive(Scenario sc, const SimConfig & cfg, World world, double s_box_far = 1
       const double dc = signedOffset(truth[nearestTrue(truth, c.x, c.y, h)], c.x, c.y);
       out.end_corner = std::isnan(out.end_corner) ? dc : std::max(out.end_corner, dc);
     }
+  }
+  // Only for runs in which the fine fallback was tried (the run's own lines follow).
+  if (out.fine_fallbacks > 0) {
+    std::printf("[fine fallback] tried in %d plans, taken in %d; d_end max %.3f, end s %.2f\n",
+      out.fine_fallbacks, out.fine_taken, out.max_d_end, out.end_s);
   }
   return out;
 }

@@ -149,6 +149,49 @@ TEST(LaneCorridor, BoundsAndEndOffsetsOnAStraight)
   EXPECT_NEAR(c.baseBounds(ref, 2.0).first, -0.462, 1e-6);
 }
 
+// The fine fallback's end offsets on the same straight: every 0.005 m in the two grid cells beside
+// the outermost grid offset 0.45 (0.40 .. 0.50), the grid's points left out, up to the corridor's
+// bound 0.462: 0.405 .. 0.445 and 0.455, 0.460 (11). None in the own lane, none on a path
+// without borrowing, none without a finer step; mirrored for the oncoming lane on the right.
+TEST(LaneCorridor, FineEndOffsetsBesideTheOutermostGridOffset)
+{
+  const ReferenceLine ref = referenceOf({hall::straight(0.0, 0.0, 0.0, 10.0)});
+  LaneCorridor c;
+  c.build(ref, hallBorrow(), true);
+  ASSERT_TRUE(c.active());
+  auto fine = c.endOffsetsFine(ref, 2.0);
+  ASSERT_EQ(fine.size(), 11u);
+  EXPECT_NEAR(fine.front(), 0.405, 1e-9);
+  EXPECT_NEAR(fine[8], 0.445, 1e-9);
+  EXPECT_NEAR(fine[9], 0.455, 1e-9);
+  EXPECT_NEAR(fine.back(), 0.460, 1e-9);
+  for (std::size_t i = 0; i < fine.size(); ++i) {
+    const double on_grid = fine[i] / 0.05;
+    EXPECT_GT(std::fabs(on_grid - std::round(on_grid)), 1e-6) << fine[i];
+    EXPECT_TRUE(c.contains(ref, 2.0, fine[i], 0.0, true)) << fine[i];
+    EXPECT_FALSE(c.contains(ref, 2.0, fine[i], 0.0, false)) << fine[i];
+    if (i > 0) {
+      EXPECT_GT(fine[i], fine[i - 1]);
+    }
+  }
+  c.build(ref, hallBorrow(), false);
+  EXPECT_TRUE(c.endOffsetsFine(ref, 2.0).empty());
+  LaneBorrowParams p = hallBorrow();
+  p.lateral_fine_step_m = 0.0;
+  c.build(ref, p, true);
+  EXPECT_TRUE(c.endOffsetsFine(ref, 2.0).empty());
+  p.lateral_fine_step_m = 0.05;
+  c.build(ref, p, true);
+  EXPECT_TRUE(c.endOffsetsFine(ref, 2.0).empty());
+  LaneBorrowParams right = hallBorrow();
+  right.oncoming_left = false;
+  c.build(ref, right, true);
+  fine = c.endOffsetsFine(ref, 2.0);
+  ASSERT_EQ(fine.size(), 11u);
+  EXPECT_NEAR(fine.front(), -0.405, 1e-9);
+  EXPECT_NEAR(fine.back(), -0.460, 1e-9);
+}
+
 // The corner model against the exact projection of the corners onto the reference line.
 TEST(LaneCorridor, CornerModelAgainstTheProjection)
 {
@@ -346,6 +389,47 @@ TEST(LaneCorridor, ChoosesTheSmallestFreeOffsetAwayFromTheOncomingLane)
   EXPECT_TRUE(stats.own_offsets_only);
 }
 
+// A window of valid end offsets between two grid points: between x 2.6 and 3.3 base_link must
+// keep y within 0.43 .. 0.445 m (an obstacle on either side). The grid's 0.40 and 0.45 both
+// collide, so it has no valid candidate; the fine fallback takes an end offset in the window,
+// off the grid. Without the fallback: version 1's obstacle stop.
+TEST(LaneCorridor, FineFallbackFindsAWindowBetweenGridPoints)
+{
+  const ReferenceLine ref = referenceOf({hall::straight(0.0, 0.0, 0.0, 12.0)});
+  const FrenetPlanner planner(stackPlanner());
+  const CollisionFn wall = [](double x, double y, double) {
+      return x > 2.6 && x < 3.3 && (y < 0.43 || y > 0.445);
+    };
+  LaneCorridor c;
+  c.build(ref, hallBorrow(), true);
+  PlanStats stats;
+  Trajectory t = planner.plan(ref, at(1.0, 0.0), 0.30, ref.length(), wall, &stats, &c);
+  EXPECT_FALSE(stats.own_offsets_only);
+  EXPECT_FALSE(t.obstacle_stop);
+  EXPECT_EQ(stats.fine_fallbacks, 1);
+  EXPECT_EQ(stats.fine_taken, 1);
+  EXPECT_EQ(stats.candidates, 143);
+  EXPECT_EQ(stats.fine_candidates, 11 * 13);
+  EXPECT_GT(t.d_end, 0.43);
+  EXPECT_LT(t.d_end, 0.445);
+  EXPECT_GT(std::fabs(t.d_end / 0.05 - std::round(t.d_end / 0.05)), 1e-6);
+  std::printf("[fine] window 0.43 .. 0.445 m: d_end %.3f m, T %.1f s; %d grid + %d fine "
+    "candidates, %d evaluated\n", t.d_end, t.T, stats.candidates, stats.fine_candidates,
+    stats.evaluated);
+  // The oncoming lane not allowed: no fallback.
+  t = planner.plan(ref, at(1.0, 0.0), 0.30, ref.length(), wall, &stats, &c, false);
+  EXPECT_EQ(stats.fine_fallbacks, 0);
+  EXPECT_TRUE(stats.own_offsets_only);
+  // Without the fallback: blocked.
+  LaneBorrowParams off = hallBorrow();
+  off.lateral_fine_step_m = 0.0;
+  c.build(ref, off, true);
+  t = planner.plan(ref, at(1.0, 0.0), 0.30, ref.length(), wall, &stats, &c);
+  EXPECT_EQ(stats.fine_fallbacks, 0);
+  EXPECT_TRUE(stats.own_offsets_only);
+  EXPECT_TRUE(t.obstacle_stop);
+}
+
 // Nothing valid in the corridor = version 1's plan, obstacle stop included.
 TEST(LaneCorridor, BlockedRoadGivesVersionOnesObstacleStop)
 {
@@ -385,5 +469,6 @@ TEST(LaneCorridor, FreeLaneCostsNoMoreCollisionChecks)
   EXPECT_EQ(with.collision_checks, without.collision_checks);
   EXPECT_EQ(with.corridor_rejections, 0);
   EXPECT_EQ(with.candidates, 143);
+  EXPECT_EQ(with.fine_fallbacks, 0);
   EXPECT_EQ(without.candidates, 13);
 }

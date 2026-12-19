@@ -17,7 +17,10 @@ struct Candidate
 {
   Trajectory traj;
   double violation{0.0};  // max of |kappa| / kappa_max and a_lat / a_lat_max
-  int k{0};               // grid index of the end offset in a lane corridor
+  int k{0};               // grid index of the end offset in a lane corridor (grid candidates
+                          // only; unused with fine)
+  bool fine{false};       // in a lane corridor: an end offset of the fine fallback
+                          // (endOffsetsFine), off the grid
   bool leaves_own_lane{false};  // in a lane corridor: a move out of the own lane, or back during
                                 // a borrow (driven at the borrow speed)
   bool ends_outside{false};     // in a lane corridor: the end offset is outside the own lane
@@ -499,6 +502,57 @@ bool FrenetPlanner::planInCorridor(
     }
     g0 = g1;
   }
+  // Fine fallback: the oncoming lane allowed and no candidate on the grid that ends outside the
+  // own lane is valid (none was taken, none was kept for the band count). The grid's points can
+  // straddle a narrow window of valid moves out (free of the band from one end offset, inside the
+  // corridor up to one a few millimetres further out, both between two of its points), so end
+  // offsets lateral_fine_step_m apart are tried between the grid's points beside its outermost
+  // one (LaneCorridor::endOffsetsFine), at every horizon. They end outside the own lane and pass
+  // exactly the checks above; among the valid ones the cheapest is taken (walked by cost, the
+  // first valid one), and those valid only with a pose in the band join the count below.
+  // Appended after the grid's candidates, which are walked and done by now: the two never share
+  // a walk, and the grid's choice is untouched wherever the grid has a valid end outside.
+  const bool grid_end_outside = std::any_of(in_band_only.begin(), in_band_only.end(),
+      [&cands](std::size_t i) {return cands[i].ends_outside;});
+  const std::size_t n_grid = cands.size();
+  int fine_candidates = 0;
+  bool fine_fired = false;
+  bool fine_taken = false;
+  if (!found && allow_borrow && !grid_end_outside) {
+    const std::vector<double> fine = corridor.endOffsetsFine(ref, start.s);
+    fine_fired = !fine.empty();
+    for (double T = params_.horizon_min_s; fine_fired && T <= params_.horizon_max_s + 1e-9;
+      T += hstep)
+    {
+      // A move out (or a stay outside during a borrow): at the borrow speed.
+      const double s_T = capped.sAtTime(T);
+      double lateral = s_T - start.s;
+      if (params_.lateral_length_speed_mps > 0.0) {
+        lateral = std::min(lateral, T * params_.lateral_length_speed_mps);
+      }
+      const double S = std::max(lateral, params_.min_lateral_length_m);
+      for (const double d1 : fine) {
+        cands.push_back(initCandidate(start, params_, T, s_T, S, d1));
+        cands.back().fine = true;
+        cands.back().leaves_own_lane = true;
+        cands.back().ends_outside = true;
+      }
+    }
+    fine_candidates = static_cast<int>(cands.size() - n_grid);
+    std::stable_sort(cands.begin() + static_cast<std::ptrdiff_t>(n_grid), cands.end(),
+      [](const Candidate & a, const Candidate & b) {return a.traj.cost < b.traj.cost;});
+    for (std::size_t i = n_grid; i < cands.size() && !found; ++i) {
+      Candidate & c = cands[i];
+      checkLimits(c, ref, start, capped, params_, step);
+      ++evaluated;
+      if (!c.traj.feasible) {
+        continue;
+      }
+      ++feasible;
+      found = valid(i);
+      fine_taken = found;
+    }
+  }
   // No valid candidate keeps the band free: the one with the fewest poses in the band, the
   // first in the order of choice among equals.
   int band_poses = 0;
@@ -515,6 +569,7 @@ bool FrenetPlanner::planInCorridor(
     }
     *out = cands[best].traj;
     found = true;
+    fine_taken = cands[best].fine;
   }
   if (stats) {
     stats->evaluated = evaluated;
@@ -527,6 +582,9 @@ bool FrenetPlanner::planInCorridor(
     stats->move_out_rejections = move_out_rejections;
     stats->way_back_band_refusals = way_back_refusals;
     stats->move_out_band_refusals = move_out_band_refusals;
+    stats->fine_fallbacks = fine_fired ? 1 : 0;
+    stats->fine_candidates = fine_candidates;
+    stats->fine_taken = fine_taken ? 1 : 0;
   }
   return found;
 }

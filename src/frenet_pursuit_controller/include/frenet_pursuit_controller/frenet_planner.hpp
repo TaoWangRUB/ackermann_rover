@@ -25,6 +25,11 @@
 // during a borrow (start outside the own lane, borrow allowed, end inside it) and
 // a move out of it (start inside, end outside) are valid only with no pose in the
 // band: one inside it is refused, not counted.
+// With the oncoming lane allowed and no candidate on the grid valid that ends outside the own
+// lane (none taken, none kept for the band count), the fine fallback tries end offsets
+// lateral_fine_step_m apart between the grid's points beside its outermost one (ends outside the
+// own lane only, the same checks, the cheapest valid one taken) before the band poses are
+// counted: the grid's points can straddle a window of valid moves out a few millimetres wide.
 // If no candidate is valid, the plan is made as without a corridor, on
 // lateral_end_offsets_m only, without the band (so a blocked road ends in the
 // obstacle stop within the own lane); that stop's speed profile is capped at
@@ -166,6 +171,13 @@ struct PlanStats
   /// With a lane corridor: moves out of the own lane (start inside it, end outside) that were
   /// free of contact but had a pose in the band, refused.
   int move_out_band_refusals{0};
+  /// With a lane corridor and the oncoming lane allowed: plans in which no candidate on the
+  /// grid that ends outside the own lane was valid, so the fine fallback's end offsets were
+  /// tried, and plans that took one of them (each 0 or 1 per plan; summed where the caller merges
+  /// the stats of several plans); the candidates the fallback added to this plan.
+  int fine_fallbacks{0};
+  int fine_taken{0};
+  int fine_candidates{0};
 };
 
 class FrenetPlanner

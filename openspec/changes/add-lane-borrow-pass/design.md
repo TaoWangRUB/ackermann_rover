@@ -106,6 +106,52 @@ path = own lane centre), left positive.
 Why: the user's 5 cm; one grid per plan, from the rover's station, keeps the
 number of candidates fixed and known.
 
+As built (2026-12-19, lead's decision): a fine fallback beside the grid. With
+the outline's half width 0.108 m (6bbf2b8; 0.087 before) the grid's points
+straddled the window of valid moves out on the backward half circle (0.025 s
+seed 3): at the confirming plan (s 1.602, 0.50 m/s) free of the band from
+d_end 0.428 (T 5 s) / 0.431 (T 6 s), inside the corridor up to 0.436 / 0.440,
+so 0.008 m wide [measured, lb-diag `diag_B_scan.txt`]; 0.40 was refused for
+the band, 0.45 for the corridor, no move out was valid and the rover stood at
+D18's wait point (3 tests failed). The grid, the clearance, the margins and the
+corridor stay. Only when the oncoming lane is allowed and no grid candidate
+that ends outside the own lane is valid (none taken, none kept for the band
+count), end offsets every `lateral_fine_step_m` (0.005) are tried in the two
+grid cells beside the outermost grid offset on the oncoming side (one step
+inside it to one step outside it, the grid's points left out, body parallel
+inside the corridor and outside the own lane: 11 offsets and 143 candidates
+on the hall's straight (test_lane_corridor); by construction up to about 18
+offsets, 234 candidates, where the corridor's edge lies just below the next
+grid point). Why both cells: the trajectories' corridor bound lies below the
+parallel body's at the start station (0.436-0.445 against an outermost grid
+offset 0.45 in that trace), so the window can lie below the outermost offset
+as well as above it. Why 0.005: a step hits every window at least as wide as
+itself, and the measured one is 0.008 m. The fine candidates are moves out at
+the pass speed and go through exactly the grid's checks (`valid`); they are
+walked by cost, the first valid one (the cheapest) is taken, those valid only
+with a band pose join D4's count. They are appended after the grid's walk
+(flag `fine`; the grid index k is not used for them), so a grid candidate and
+a fine one never share a walk, and wherever the grid has a valid end outside
+the own lane the plan is the grid's, unchanged. A fine end offset is held as
+any other: the held trajectory, D13 (b), D16 and the way back test `d_end`
+against the own lane, not the grid. `PlanStats::fine_fallbacks`,
+`fine_taken`, `fine_candidates` count it (the wait probe's and the confirming
+plan's are summed); 0 switches it off.
+
+Results [measured, `log/lb_fine/` (not in git)]: the three tests pass;
+`test_lane_borrow` 75 of 76 (before 72; `SightForOncomingTrafficPassesWhereItSeesFarEnough`
+fails before and after, its own cause). Of 5029 closed-loop runs, 2118 tried
+the fallback, 130 changed, none changed without it (per-run comparison with
+the fallback off, `fallback_runs.txt`); with it off the result lines equal the
+version before. Where it fired and took a move out, passes start one plan
+earlier or from a wait point that had none before (`[room]`: a move out from
+standstill fits from 0.95 m before the near face, before 1.00 m). Time per plan
+where it fires [measured, `timing.txt`, quiet laptop]: the all-blocked
+confirming re-plan 0.82-0.85 ms to 1.26-1.28 ms (143 fine candidates more),
+a borrow with the band only touched 2.9-3.1 ms to 5.2-5.3 ms, the plugin's
+both-lanes-blocked cycle 1.1-1.2 ms to 1.7-2.0 ms; a free lane (26-27 us) and
+version 1 (78-84 us) unchanged.
+
 ### D2. Corridor
 
 Every corner of the body outline stays `line_margin_m` (0.02) inside the

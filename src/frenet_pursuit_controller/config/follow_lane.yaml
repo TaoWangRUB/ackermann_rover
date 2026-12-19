@@ -133,6 +133,13 @@ controller_server:
                                     # (obstacle stop)
       lateral_sample_step_m: 0.05   # grid of the end offsets between the corridor's bounds at the
                                     # rover (0 is always one of them)
+      lateral_fine_step_m: 0.005    # only when no candidate on that grid that ends outside the
+                                    # own lane is valid (oncoming lane allowed): end offsets this
+                                    # far apart between the grid's points beside its outermost one
+                                    # (ends outside the own lane, the same checks). A step hits
+                                    # every window of valid end offsets at least as wide as
+                                    # itself; the one measured where the grid found none was
+                                    # 0.008 m (0.428 to 0.436 m, 2026-12-19). 0: no fallback
       lane_width_m: 0.0             # line centre to line centre; 0 = unknown: no corridor, as
       line_width_m: 0.0             # lane_borrow off (the launch file sets both from the lane map)
       oncoming_lane_side: "left"    # side of the oncoming lane ("left" for right-hand traffic;
