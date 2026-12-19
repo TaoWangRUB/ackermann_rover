@@ -5913,18 +5913,26 @@ TEST_F(LaneBorrowSimSpeed, SightForOncomingTrafficWaitsOnTheHallGeometries)
   }
 }
 
-// Where the camera sees far enough the sight lets the pass go: the 14 m straight with the
-// camera's view reaching 6 m (a test camera; the stack's view stays 2.5 m): the rover passes.
+// Where the camera sees far enough the sight lets the pass go: the 14 m straight, a test camera
+// whose view reaches 12 m (the stack's view stays 2.5 m), from where the rover waits that is the
+// straight's end, and the box at the kerb (its right face on the lane's right edge; the 0.20 m
+// beside it are less than the rover's 0.216 m, so the lane stays blocked): the rover passes.
+// Measured 2026-12-19 at the rover's width (0.216 m since 6bbf2b8, 0.174 m before), box x
+// view: a box in the lane's middle hides the far end of the stretch from the commit point (the
+// cells at the oncoming lane's inner edge 5.5-6 m ahead) with a 6 m or a 12 m view, and the rover
+// waits there; at the kerb the stretch reaches 10.3 m along the path, beyond a 6 m view from the
+// commit point (about 3.8 m), and it waits too. Only the kerb box seen to 12 m shows a pass.
 TEST_F(LaneBorrowSimSpeed, SightForOncomingTrafficPassesWhereItSeesFarEnough)
 {
   for (const double period : kPeriods) {
     Scenario sc = straight(14.0);
     sc.t_max = 40.0;
     camera::CameraParams cam;
-    cam.view_max_range_m = 6.0;
+    cam.view_max_range_m = 12.0;
     const Pass p = drive(sc, withSight(withBorrow(simSpeed(1, period), {})),
-        cameraWorld({obstacles::box(5.0, 0.0, 0.0, 0.2, 0.2)}, true, cam), 5.1);
-    printOncomingRun("sight 0.5 m/s, view 6 m, 14 m straight " + periodLabel(period, 1), p);
+        cameraWorld({obstacles::box(5.0, -0.10, 0.0, 0.2, 0.2)}, true, cam), 5.1);
+    printOncomingRun("sight 0.5 m/s, view 12 m, kerb box, 14 m straight " +
+      periodLabel(period, 1), p);
     SCOPED_TRACE(period);
     EXPECT_TRUE(p.r.finished);
     EXPECT_FALSE(touches(p));

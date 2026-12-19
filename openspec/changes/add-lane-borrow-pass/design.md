@@ -140,7 +140,8 @@ plan's are summed); 0 switches it off.
 
 Results [measured, `log/lb_fine/` (not in git)]: the three tests pass;
 `test_lane_borrow` 75 of 76 (before 72; `SightForOncomingTrafficPassesWhereItSeesFarEnough`
-fails before and after, its own cause). Of 5029 closed-loop runs, 2118 tried
+fails before and after, its own cause: see "Closed loop" under D20, its box and test camera
+changed 2026-12-19). Of 5029 closed-loop runs, 2118 tried
 the fallback, 130 changed, none changed without it (per-run comparison with
 the fallback off, `fallback_runs.txt`); with it off the result lines equal the
 version before. Where it fired and took a move out, passes start one plan
@@ -1148,6 +1149,17 @@ circle either way (8.19-8.60 m against 8.65 m); with 0 the same 24 pass as befor
 `SightWaitEndsWhenTheOwnLaneClears` (forward half circle, the box taken away after 5 s at the wait
 point): 4 of 4 drive on to the goal in their lane (corners at most 0.096 m). `SightForOncomingTrafficPassesWhereItSeesFarEnough`
 (a 14 m straight, a test camera seeing 6 m): 4 of 4 pass, the stretch 3.8-3.9 m beyond the box.
+Since the rover's true width (0.216 m, 2026-12-17) it failed, 4 of 4 waiting at the commit point
+for the view [measured 2026-12-19, `log/lb_test4/`, not in git]: the stretch is longer (to
+9.5-9.6 m along the path with the box in the lane's middle, 4.4 m beyond it), and from the commit
+point the box hides its far end, the cells at the oncoming lane's inner edge 5.5-6 m ahead.
+Box x test camera: box in the middle, view 6 m or 12 m: waits (the same lines for both); box at
+the kerb (right face on the lane's right edge, the 0.20 m beside it less than the rover's width),
+view 6 m: waits, the stretch to 10.3 m along the path, beyond the view from the commit point at
+about 3.8 m; kerb box, view 12 m: 4 of 4 pass. The test now has the kerb box and a 12 m view; its
+checks are unchanged. A limit at the true width that this shows: with oncoming traffic assumed,
+a box in the middle of the lane is not passed whatever the camera's range, as the rover cannot
+see past it from its lane edge (a rover that edges out to look is not built).
 `OncomingCarSeenBeforeThePassIsWaitedFor` (a car at 0.5 m/s, centre at x 7.0 at the start): with 0
 8 of 8 wait (strips set), let the car by at 0.178-0.210 m and pass; with 0.5 m/s 8 of 8 wait and
 never pass (corners at most 0.175 m, car at 0.188-0.211 m). Without the strips (the costmap
