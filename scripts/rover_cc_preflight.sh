@@ -45,7 +45,7 @@ echo "mirror_client_id=$CID"
 echo "mirror_rover_id=$(sed -n 's/^# rover id: //p' "$CFG/mosquitto.conf" 2>/dev/null | head -n 1)"
 echo "mirror_topic_lines=$(grep -c '^topic ' "$CFG/mosquitto.conf" 2>/dev/null)"
 echo "page_hosts=$(sed -n 's/^  hosts: //p' "$CFG/control_center.yaml" 2>/dev/null | head -n 1)"
-echo "influx_retention=$(grep -i retention "$CFG/stack.env" 2>/dev/null | head -n 1)"
+echo "influx_retention=$(sed -n 's/^ROVER_CC_INFLUX_RETENTION=//p' "$CFG/stack.env" 2>/dev/null | head -n 1)"
 echo "mosquitto_version=$(docker exec $SELF mosquitto_sub -h 127.0.0.1 -p 1883 -t '$SYS/broker/version' -C 1 -W 3 2>/dev/null | head -n 1)"
 if [ -n "$CID" ]; then
     echo "bridge_state=$(docker exec $SELF mosquitto_sub -h 127.0.0.1 -p 1883 -t "\$SYS/broker/connection/$CID/state" -C 1 -W 3 2>/dev/null | tail -n 1)"

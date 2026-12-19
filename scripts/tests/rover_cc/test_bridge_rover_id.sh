@@ -23,7 +23,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 INSTALLER="${REPO_DIR}/scripts/install_rover_control_center.sh"
-IMAGE="eclipse-mosquitto:2"
+IMAGE="${MOSQUITTO_IMAGE:-eclipse-mosquitto:2}"   # MOSQUITTO_IMAGE: another version, e.g. the one a rover runs (task 3.1)
 SHARED_PORT=1886
 A_ID=arcanine; A_PORT=1885
 B_ID=bulbasaur; B_PORT=1887
