@@ -51,8 +51,12 @@ The cam_probe SHALL monitor the RealSense IMU topic for liveness.
 - **THEN** it SHALL report `imu_active=true`
 
 #### Scenario: IMU stream lost
-- **WHEN** no IMU messages arrive for more than 500 ms
+- **WHEN** the IMU delivered at least once since the probe started and no IMU messages arrive for more than `imu_timeout_ms` (default 2000 ms, two of the probe's 1 Hz IMU checks)
 - **THEN** it SHALL report `imu_active=false` with `error_code=4`
+
+#### Scenario: IMU topic that never delivers
+- **WHEN** the IMU topic has a publisher that never sent a message since the probe started (a camera without IMU)
+- **THEN** it SHALL report `imu_active=false` and SHALL NOT report `error_code=4`
 
 ### Requirement: Camera status publishing
 The cam_probe SHALL publish a `CamStatus` message on `/monitor/cam` using intra-process shared pointer hand-off.

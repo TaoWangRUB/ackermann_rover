@@ -209,6 +209,21 @@ if(BUILD_TESTING)
     endif()
   endforeach()
 
+  # The camera probe's IMU liveness on a real ROS graph (CamProbe and
+  # Aggregator against fake drivers). The test puts itself on ROS domain 77
+  # with localhost discovery before rclcpp::init; ENV says the same for the
+  # record.
+  ament_add_gtest(test_cam_probe_imu test/test_cam_probe_imu.cpp
+    TIMEOUT 120
+    ENV ROS_DOMAIN_ID=77 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
+  if(TARGET test_cam_probe_imu)
+    target_link_libraries(test_cam_probe_imu ${PROJECT_NAME}_components)
+    ament_target_dependencies(test_cam_probe_imu rclcpp sensor_msgs nav_msgs)
+    target_include_directories(test_cam_probe_imu PRIVATE
+      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    )
+  endif()
+
   # The ego view's command parameters against the drive's and FollowLane's
   # files in this source tree.
   find_package(ament_cmake_pytest REQUIRED)

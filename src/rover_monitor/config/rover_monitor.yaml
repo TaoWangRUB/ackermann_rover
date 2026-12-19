@@ -26,7 +26,11 @@
         depth_topic: "/d435i/depth/image_rect_raw"
         imu_topic: "/d435i/imu"
         depth_quality_sample_interval: 10
-        imu_timeout_ms: 500
+        # imu_active turns false when no IMU message arrived for this long
+        # (counted from the check before the newest one: 1 to 2 s of silence
+        # at 2000). Two of the probe's 1 Hz IMU checks, so one late check
+        # does not flicker the flag.
+        imu_timeout_ms: 2000
         frame_stutter_threshold_ms: 99.0
         # Brightness of the colour image (the readiness verdict's light
         # meter): one sparse sample per period, every Nth pixel in both

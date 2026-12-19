@@ -1,6 +1,7 @@
 #pragma once
 
 #include <rclcpp/rclcpp.hpp>
+#include <rclcpp/serialized_message.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <sensor_msgs/msg/imu.hpp>
@@ -32,18 +33,22 @@ private:
 
   // Timers
   rclcpp::TimerBase::SharedPtr status_timer_;
-  // 1 Hz liveness poll for the IMU topic — replaces the prior per-message
-  // subscription (which dispatched callbacks at 200 Hz × N cameras even though
-  // the body only updated a timestamp).
+  // 1 Hz IMU liveness check: takes at most one message from imu_sub_ (see
+  // on_imu_check), instead of a callback per message at 200 Hz.
   rclcpp::TimerBase::SharedPtr imu_check_timer_;
 
   // Subscribers
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr color_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr depth_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
+  // Keep-last-1 IMU subscription in imu_take_group_, a callback group no
+  // executor runs: its callback never fires, on_imu_check() takes from it.
+  rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
 
   // Callback group
   rclcpp::CallbackGroup::SharedPtr cb_group_;
+  // Not added to any executor (see imu_sub_).
+  rclcpp::CallbackGroup::SharedPtr imu_take_group_;
 
   // Frame delta tracking
   rclcpp::Time last_stream_stamp_;
@@ -62,12 +67,15 @@ private:
   int depth_quality_sample_interval_{10};
   float depth_quality_sampled_{1.0f};
 
-  // IMU liveness — tracked by polling count_publishers(imu_topic_) at 1 Hz
+  // IMU liveness by message arrival (on_imu_check). Steady clock, like the
+  // brightness sample and the 1 Hz wall timer that checks: ROS time stands
+  // still or runs slow under use_sim_time.
   std::string imu_topic_;
-  rclcpp::Time last_imu_stamp_;
+  rclcpp::SerializedMessage imu_take_buffer_;
+  std::chrono::steady_clock::time_point last_imu_stamp_{};   // earliest arrival of the newest message
+  std::chrono::steady_clock::time_point last_imu_check_{};   // the previous on_imu_check()
+  bool imu_delivered_once_{false};  // a message arrived since the probe started
   bool imu_active_{false};
-  // imu_timeout_ms_ is no longer used for the liveness decision (imu_active_
-  // is set directly by the 1 Hz poll); kept for backward-compatible param.
   int imu_timeout_ms_{2000};
 
   // Colour image brightness (see image_brightness.hpp): the light meter of
