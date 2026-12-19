@@ -94,6 +94,12 @@
 #                       (robot_bringup bay_parking:=true; openspec change
 #                       add-bay-parking). Default off. Needs a course and
 #                       --lane-controller frenet and --drive-mode speed_rate.
+#   --controller-log-level debug|info|warn|error|fatal
+#                       log level of Nav2's controller server alone, which
+#                       FollowLane logs through (robot_bringup
+#                       controller_log_level); for a diagnosis: FollowLane's
+#                       re-plan lines (corridor, candidates, refused moves out)
+#                       are DEBUG. Default: as the rest of Nav2 (info).
 #   --course-start markers|place:NAME|pose:X,Y,YAW_DEG|remembered|auto
 #                       where the first course position comes from
 #                       (robot_bringup course_start, default markers): a
@@ -269,6 +275,8 @@ LANE_BORROW="false"
 ONCOMING_TRAFFIC="true"
 # Bay parking (--bay-parking): "false" (default) or "true". Written to session.env.
 BAY_PARKING="false"
+# Log level of the controller server alone (--controller-log-level): empty = as the rest of Nav2.
+CONTROLLER_LOG_LEVEL=""
 # PX4 drive mode (--drive-mode, see Drive mode in the header): "speed_rate" (default) or "manual".
 # Written to session.env so that every scenario result names it.
 DRIVE_MODE="speed_rate"
@@ -334,6 +342,8 @@ while [[ $# -gt 0 ]]; do
         --lane-borrow) LANE_BORROW="true"; shift ;;
         --no-oncoming-traffic) ONCOMING_TRAFFIC="false"; shift ;;
         --bay-parking) BAY_PARKING="true"; shift ;;
+        --controller-log-level)   need_value "$@"; CONTROLLER_LOG_LEVEL="$2"; shift 2 ;;
+        --controller-log-level=*) CONTROLLER_LOG_LEVEL="${1#--controller-log-level=}"; shift ;;
         --publisher-config)   need_value "$@"; PUBLISHER_CONFIG="$2"; shift 2 ;;
         --publisher-config=*) PUBLISHER_CONFIG="${1#--publisher-config=}"; shift ;;
         --drive-mode)   need_value "$@"; DRIVE_MODE="$2"; shift 2 ;;
@@ -384,6 +394,8 @@ if [[ "${BAY_PARKING}" == "true" ]]; then
     [[ "${DRIVE_MODE}" == "speed_rate" ]] \
         || { echo "ERROR: --bay-parking needs --drive-mode speed_rate; not ${DRIVE_MODE}" >&2; exit 2; }
 fi
+[[ -z "${CONTROLLER_LOG_LEVEL}" || "${CONTROLLER_LOG_LEVEL}" =~ ^(debug|info|warn|error|fatal)$ ]] \
+    || { echo "ERROR: --controller-log-level must be debug, info, warn, error or fatal; not ${CONTROLLER_LOG_LEVEL}" >&2; exit 2; }
 [[ -z "${START_POSE_ERROR}" || "${START_POSE_ERROR}" =~ ^${NUM},${NUM},${NUM}$ ]] \
     || { echo "ERROR: --start-pose-error must be ALONG,ACROSS,YAW_DEG, e.g. 0.10,0.08,8" >&2; exit 2; }
 if [[ -n "${RACE_SPEED}" ]]; then
@@ -991,6 +1003,7 @@ SIM_CMD+=" lane_controller:=${LANE_CONTROLLER} drive_mode:=${DRIVE_MODE}"
 [[ "${LANE_BORROW}" != "true" ]] || SIM_CMD+=" lane_borrow:=true"
 [[ "${ONCOMING_TRAFFIC}" != "false" ]] || SIM_CMD+=" oncoming_traffic:=false"
 [[ "${BAY_PARKING}" != "true" ]] || SIM_CMD+=" bay_parking:=true"
+[[ -z "${CONTROLLER_LOG_LEVEL}" ]] || SIM_CMD+=" controller_log_level:=${CONTROLLER_LOG_LEVEL}"
 [[ "${SPEED_PROFILE}" != "sim" && "${SPEED_PROFILE}" != "race" ]] || SIM_CMD+=" nav2_speed_params:=${NAV2_SPEED_FILE}"
 [[ -z "${LANE_FIT_RATE_HZ}" ]] || SIM_CMD+=" lane_fit_rate_hz:=${LANE_FIT_RATE_HZ}"
 [[ -z "${MARKER_FIT_RADIUS_M}" ]] || SIM_CMD+=" marker_fit_radius_m:=${MARKER_FIT_RADIUS_M}"

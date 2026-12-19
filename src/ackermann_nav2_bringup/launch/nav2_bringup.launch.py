@@ -205,6 +205,16 @@ ARGUMENTS = [
         ),
     ),
     DeclareLaunchArgument(
+        'controller_log_level',
+        default_value='',
+        choices=['', 'debug', 'info', 'warn', 'error', 'fatal'],
+        description=(
+            'Log level of the controller server alone (its logger, which its controller plugins '
+            'such as FollowLane log through), on top of log_level; empty (default): log_level. '
+            "For a diagnosis: FollowLane's re-plan lines are DEBUG. Not with use_composition"
+        ),
+    ),
+    DeclareLaunchArgument(
         'bay_parking',
         default_value='false',
         choices=['true', 'false'],
@@ -610,6 +620,10 @@ def launch_setup(context, *args, **kwargs):
     container_name_full = (namespace, '/', container_name)
     use_respawn = LaunchConfiguration('use_respawn')
     log_level = LaunchConfiguration('log_level')
+    # The controller server's own logger on top of log_level (a diagnosis of FollowLane).
+    controller_log_level = LaunchConfiguration('controller_log_level').perform(context)
+    controller_log_args = (['--log-level', 'controller_server:=' + controller_log_level]
+                           if controller_log_level else [])
     is_reversible = LaunchConfiguration('reversible_drive').perform(context).lower() == 'true'
     # Nav2's default trees recover with Spin, which an Ackermann rover cannot
     # do (see the comment in the XML files).
@@ -925,7 +939,7 @@ def launch_setup(context, *args, **kwargs):
                 respawn=use_respawn,
                 respawn_delay=2.0,
                 parameters=controller_params,
-                arguments=['--ros-args', '--log-level', log_level],
+                arguments=['--ros-args', '--log-level', log_level] + controller_log_args,
                 remappings=remappings + [('cmd_vel', 'cmd_vel_nav')],
             ),
             Node(

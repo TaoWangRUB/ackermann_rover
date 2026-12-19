@@ -244,6 +244,13 @@ if(BUILD_TESTING)
     TIMEOUT 120
   )
 
+  # The controller server's own log level (controller_log_level): empty = as before; set = only
+  # the controller server gets the extra --log-level.
+  ament_add_pytest_test(test_controller_log_level_launch test/test_controller_log_level_launch.py
+    APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
+    TIMEOUT 120
+  )
+
   # The drive mode (drive_mode manual / speed_rate): FollowLane's angular output and the
   # monitor's chain for each, nothing else changed.
   ament_add_pytest_test(test_drive_mode_launch test/test_drive_mode_launch.py

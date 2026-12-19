@@ -178,6 +178,14 @@ ARGUMENTS = [
                     'where the oncoming lane is seen clear far enough for traffic not seen yet.'
     ),
     DeclareLaunchArgument(
+        'controller_log_level',
+        default_value='',
+        choices=['', 'debug', 'info', 'warn', 'error', 'fatal'],
+        description="Log level of Nav2's controller server alone (ackermann_nav2_bringup "
+                    'controller_log_level; FollowLane logs through it); empty (default): as the '
+                    'rest of Nav2. start_sim_session.sh --controller-log-level.'
+    ),
+    DeclareLaunchArgument(
         'bay_parking',
         default_value='false',
         choices=['true', 'false'],
@@ -1155,6 +1163,7 @@ def generate_launch_description() -> LaunchDescription:
             'oncoming_traffic': LaunchConfiguration('oncoming_traffic'),
             'drive_mode': LaunchConfiguration('drive_mode'),
             'bay_parking': LaunchConfiguration('bay_parking'),
+            'controller_log_level': LaunchConfiguration('controller_log_level'),
         }.items()
     )
 
