@@ -100,6 +100,7 @@
 #                       controller_log_level); for a diagnosis: FollowLane's
 #                       re-plan lines (corridor, candidates, refused moves out)
 #                       are DEBUG. Default: as the rest of Nav2 (info).
+#                       In session.env as CONTROLLER_LOG_LEVEL.
 #   --course-start markers|place:NAME|pose:X,Y,YAW_DEG|remembered|auto
 #                       where the first course position comes from
 #                       (robot_bringup course_start, default markers): a
@@ -197,8 +198,8 @@
 # The ROS waits of a stage run as one call of scripts/lib/session_wait.py in
 # the container: one ROS node for all of them, not a ros2 command line call
 # per check. Once ready, the start writes the options it was started with
-# (SPEED_PROFILE=sim, rover or race, MAX_SPEED_MPS, LANE_BORROW, ONCOMING_TRAFFIC and BAY_PARKING=true or false and DRIVE_MODE=speed_rate
-# or manual among them) to
+# (SPEED_PROFILE=sim, rover or race, MAX_SPEED_MPS, LANE_BORROW, ONCOMING_TRAFFIC and BAY_PARKING=true or false, DRIVE_MODE=speed_rate
+# or manual and CONTROLLER_LOG_LEVEL, empty unless given, among them) to
 # ${XDG_RUNTIME_DIR:-/tmp}/sim_session_<domain>/session.env on the host and
 # /tmp/sim_session_<domain>/session.env in the container (run_scenario.sh and
 # the scenario runner read it; stop_sim_session.sh removes the host's).
@@ -874,6 +875,10 @@ fi
 # A build that predates the drive_mode launch argument would refuse it in a launch pane.
 in_ct "grep -q \"'drive_mode'\" /workspace/install/ackermann_nav2_bringup/share/ackermann_nav2_bringup/launch/nav2_bringup.launch.py && grep -q \"'drive_mode'\" /workspace/install/rover_monitor/share/rover_monitor/launch/monitor.launch.py && grep -q \"'drive_mode'\" /workspace/install/robot_bringup/share/robot_bringup/launch/robot_bringup.launch.py" \
     || { echo "ERROR: the installed robot_bringup, ackermann_nav2_bringup or rover_monitor has no drive_mode launch argument (build them)" >&2; exit 2; }
+if [[ -n "${CONTROLLER_LOG_LEVEL}" ]]; then
+    in_ct "grep -q \"'controller_log_level'\" /workspace/install/ackermann_nav2_bringup/share/ackermann_nav2_bringup/launch/nav2_bringup.launch.py && grep -q \"'controller_log_level'\" /workspace/install/robot_bringup/share/robot_bringup/launch/robot_bringup.launch.py" \
+        || { echo "ERROR: the installed robot_bringup or ackermann_nav2_bringup has no controller_log_level launch argument (build them)" >&2; exit 2; }
+fi
 # The publisher configuration is read in the container, at /workspace (the main checkout).
 in_ct "test -f '${PUBLISHER_CONFIG}'" \
     || { echo "ERROR: ${PUBLISHER_CONFIG} does not exist in the dev container (it reads the main checkout at /workspace, not a worktree)" >&2; exit 2; }
@@ -1213,6 +1218,7 @@ SESSION_ENV_TEXT="$(
         "ONCOMING_TRAFFIC=${ONCOMING_TRAFFIC}" \
         "BAY_PARKING=${BAY_PARKING}" \
         "DRIVE_MODE=${DRIVE_MODE}" \
+        "CONTROLLER_LOG_LEVEL=${CONTROLLER_LOG_LEVEL}" \
         "LANE_MARKINGS=${LANE_MARKINGS}" \
         "COURSE_MARKERS=${COURSE_MARKERS}" \
         "COURSE_START=${EFFECTIVE_COURSE_START}" \

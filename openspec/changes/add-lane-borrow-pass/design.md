@@ -1145,21 +1145,32 @@ that they assume none.
 circles): with 0.5 m/s 24 of 24 wait in their lane, corners at most 0.175 m, nothing touched: the
 straight at the commit point (sight 8.9-9.0 m on a 10 m path), the forward half circle at D18's
 wait point without moving out (sight 10.7-11.0 m beyond the path's 9.91 m), the backward half
-circle either way (8.19-8.60 m against 8.65 m); with 0 the same 24 pass as before.
+circle either way (8.19-8.60 m against 8.65 m); with 0 the same 24 pass as before. At the
+rover's true width (0.216 m) the same 24 of 24 wait, corners at most 0.173 m: sight 9.51-9.60 m
+on the straight, 11.10-11.42 m on the forward half circle, 8.32-8.72 m on the backward one
+[measured 2026-12-19, `log/lb_test4/final_sight.txt`, not in git].
 `SightWaitEndsWhenTheOwnLaneClears` (forward half circle, the box taken away after 5 s at the wait
 point): 4 of 4 drive on to the goal in their lane (corners at most 0.096 m). `SightForOncomingTrafficPassesWhereItSeesFarEnough`
 (a 14 m straight, a test camera seeing 6 m): 4 of 4 pass, the stretch 3.8-3.9 m beyond the box.
 Since the rover's true width (0.216 m, 2026-12-17) it failed, 4 of 4 waiting at the commit point
 for the view [measured 2026-12-19, `log/lb_test4/`, not in git]: the stretch is longer (to
-9.5-9.6 m along the path with the box in the lane's middle, 4.4 m beyond it), and from the commit
-point the box hides its far end, the cells at the oncoming lane's inner edge 5.5-6 m ahead.
+9.5-9.6 m along the path with the box in the lane's middle, 4.4-4.5 m beyond it), and from the
+commit point the box hides its far end, the cells at the oncoming lane's inner edge 5.5-6 m ahead
+(`log/lb_test4/diag_B_sight.txt`).
 Box x test camera: box in the middle, view 6 m or 12 m: waits (the same lines for both); box at
 the kerb (right face on the lane's right edge, the 0.20 m beside it less than the rover's width),
 view 6 m: waits, the stretch to 10.3 m along the path, beyond the view from the commit point at
-about 3.8 m; kerb box, view 12 m: 4 of 4 pass. The test now has the kerb box and a 12 m view; its
-checks are unchanged. A limit at the true width that this shows: with oncoming traffic assumed,
-a box in the middle of the lane is not passed whatever the camera's range, as the rover cannot
-see past it from its lane edge (a rover that edges out to look is not built).
+about 3.8 m; kerb box, view 12 m: 4 of 4 pass. The test now has the kerb box, a 12 m view and
+a seen-space window of 480 cells (the plugin's rule, the costmap's longer side, for the model's
+x -6..18 m; the default 160 cells, 8 m, are shorter than a 12 m view, so cells 8 m apart shared a
+slot in the runs above); its checks are unchanged. Again with that window [measured 2026-12-19,
+`log/lb_followup/`]: kerb box 4 of 4 pass (never waiting for the view), box in the middle 4 of 4
+wait at the commit point with the same lines as before. A limit at the true width that this
+shows, for this box and straight: with oncoming traffic assumed, the box in the middle of the lane
+is not passed with any view tried (6 m, 12 m): from where the rover waits, near its lane centre,
+the box hides the far end of the stretch, and seeing past its corner would need the camera 0.043
+to 0.059 m left of the lane centre against the 0.001 to 0.055 m it had (two snapshots,
+`log/lb_test4/diag_B_sight.txt`). A rover that edges out to look is not built.
 `OncomingCarSeenBeforeThePassIsWaitedFor` (a car at 0.5 m/s, centre at x 7.0 at the start): with 0
 8 of 8 wait (strips set), let the car by at 0.178-0.210 m and pass; with 0.5 m/s 8 of 8 wait and
 never pass (corners at most 0.175 m, car at 0.188-0.211 m). Without the strips (the costmap

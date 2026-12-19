@@ -5929,6 +5929,10 @@ TEST_F(LaneBorrowSimSpeed, SightForOncomingTrafficPassesWhereItSeesFarEnough)
     sc.t_max = 40.0;
     camera::CameraParams cam;
     cam.view_max_range_m = 12.0;
+    // The seen space's window as the plugin sizes it, the costmap's longer side (the model's
+    // x -6..18 m): the default 160 cells (8 m) are shorter than a 12 m view, and cells 8 m apart
+    // would share a slot.
+    cam.window_cells = 480;
     const Pass p = drive(sc, withSight(withBorrow(simSpeed(1, period), {})),
         cameraWorld({obstacles::box(5.0, -0.10, 0.0, 0.2, 0.2)}, true, cam), 5.1);
     printOncomingRun("sight 0.5 m/s, view 12 m, kerb box, 14 m straight " +

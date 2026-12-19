@@ -275,7 +275,8 @@ With the view rule, a pass SHALL leave the own lane only once the oncoming lane 
 - **THEN** no pass SHALL start and the rover SHALL wait in its lane
 
 #### Scenario: Sight far enough
-- **WHEN** the camera sees the oncoming lane far enough (a 14 m straight, 6 m of view)
+- **WHEN** the camera sees the oncoming lane far enough (a 14 m straight, a box at the kerb, 12 m
+  of view)
 - **THEN** the rover SHALL pass with oncoming traffic possible
 
 #### Scenario: A car seen closing before the pass

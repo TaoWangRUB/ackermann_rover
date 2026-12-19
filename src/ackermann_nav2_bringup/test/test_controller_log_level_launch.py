@@ -53,8 +53,10 @@ def test_default_is_empty():
 
 @pytest.mark.parametrize('arguments', [SIM, {'reversible_drive': 'true'}])
 def test_empty_is_todays_stack(arguments):
-    assert _node_arguments(dict(arguments, controller_log_level='')) == _node_arguments(arguments)
-    assert _node_arguments(arguments)['controller_server'] == ['--ros-args', '--log-level', 'info']
+    # Today's stack: every node gets the global level and nothing else.
+    nodes = _node_arguments(dict(arguments, controller_log_level=''))
+    assert 'controller_server' in nodes and len(nodes) > 1
+    assert {k: v for k, v in nodes.items() if v != ['--ros-args', '--log-level', 'info']} == {}
 
 
 def test_debug_reaches_the_controller_server_alone():
