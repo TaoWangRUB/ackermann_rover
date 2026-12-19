@@ -19,8 +19,8 @@ import {
 } from './ego';
 import {
   DRIVE_IDLE, NOWHERE, NO_ROVER, SINGLE, STOP_ANSWER_POLL_MS, STOP_COMMANDS, addToast, belongsToScope, commandBody,
-  driveStep, fleetChips, hasNoData, parseRoversAnswer, roverScope, scopedUrl, searchSelecting, selectionFromSearch,
-  stopAnswerOutcome,
+  driveStep, fleetChips, hasNoData, parseRoversAnswer, roverListChanged, roverScope, scopedUrl, searchSelecting,
+  selectionFromSearch, stopAnswerOutcome,
 } from './rover';
 
 const WS_PROTO = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -2504,18 +2504,32 @@ function RoverView({ roverBar = null, theme, cycleTheme, notify: notifyAll, onSt
 // enough to be no load.
 const ROVERS_RETRY_MS = 3000;
 
+// Between two re-asks of GET /api/rovers while the page shows a mode: an open
+// page follows a changed rover list (single <-> multi, a rover added, removed
+// or renamed) within about 10 s of the Control Center restart that applies it,
+// without a reload; one small GET per open tab every 10 s is no load. A re-ask
+// that waits longer than this is given up and asked again.
+const ROVERS_RECHECK_MS = 10000;
+
 // GET /api/rovers decides the page: one rover as before, or the rover bar. Until
 // it answers, the page shows that and sends nothing about a rover; a failed
 // answer is never taken as single-rover mode.
+// Once the page shows a mode it asks again every ROVERS_RECHECK_MS. Only a
+// valid answer that differs (rover.js roverListChanged) changes the page, in
+// place; a failed or invalid re-ask keeps the page as it is (the page's own
+// link indicators show an outage), and an equal answer changes nothing.
 function useRoverList() {
   const [answer, setAnswer] = useState({ status: 'loading' });
   useEffect(() => {
     let cancelled = false;
     let timer = null;
+    let shown = null; // the parsed answer the page shows (status ready), or null
     const ask = async () => {
       let next;
+      const abort = new AbortController();
+      const giveUp = setTimeout(() => abort.abort(), ROVERS_RECHECK_MS);
       try {
-        const res = await serverFetch(NOWHERE, '/api/rovers');
+        const res = await serverFetch(NOWHERE, '/api/rovers', { signal: abort.signal, cache: 'no-store' });
         if (!res.ok) {
           next = { status: 'unreachable', httpStatus: res.status };
         } else {
@@ -2525,10 +2539,19 @@ function useRoverList() {
         }
       } catch {
         next = { status: 'unreachable' };
+      } finally {
+        clearTimeout(giveUp);
       }
       if (cancelled) return;
-      setAnswer(next);
-      if (next.status !== 'ready') timer = setTimeout(ask, ROVERS_RETRY_MS);
+      if (shown === null) {
+        // No mode shown yet: show what the server says, the failure included.
+        setAnswer(next);
+        if (next.status === 'ready') shown = { multi: next.multi, rovers: next.rovers };
+      } else if (next.status === 'ready' && roverListChanged(shown, next)) {
+        shown = { multi: next.multi, rovers: next.rovers };
+        setAnswer(next);
+      }
+      timer = setTimeout(ask, shown === null ? ROVERS_RETRY_MS : ROVERS_RECHECK_MS);
     };
     ask();
     return () => {
