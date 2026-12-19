@@ -14,6 +14,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -3988,6 +3989,17 @@ GiveUpTotals afterTheJ2Turn(
   sc.route = hall::route({"loop/F0", "J1/through_left", "cross/F0", "J2/side_left", "loop/F4"});
   sc.t_max = t_max;
   const double s_turn_end = 2.6 + 1.7279 + 2.2 + 1.7279;
+  // By hand (GIVEUP_MARKERS=1): the plates of the course's markers 7 to 10 (hall.yaml; 0.30 m wide,
+  // facing as given, 0.02 m thick here), which stand beside the top straight in the simulator.
+  std::vector<obstacles::Rect> plates;
+  if (std::getenv("GIVEUP_MARKERS") && std::atoi(std::getenv("GIVEUP_MARKERS")) != 0) {
+    const double deg = M_PI / 180.0;
+    for (const auto & [mx, my, facing] : std::vector<std::array<double, 3>>{
+        {-1.00, 3.05, -59.9}, {-1.00, 1.40, 57.3}, {-2.75, 2.75, -21.3}, {-2.75, 1.40, 28.3}})
+    {
+      plates.push_back(obstacles::box(mx, my, facing * deg, 0.02, 0.30));
+    }
+  }
   GiveUpTotals tot;
   for (const int mode : {0, 1, 2}) {
     const bool known = mode == 0;
@@ -4019,6 +4031,7 @@ GiveUpTotals afterTheJ2Turn(
             world.late_box = box;
             world.appear_at_s = s_near - appear_gap;
           }
+          world.boxes.insert(world.boxes.end(), plates.begin(), plates.end());
           world.diagnose_give_up = true;
           world.label = trace;
           Pass p = drive(sc, withBorrow(config(seed, period)), world, s_near + 0.2);
@@ -4480,8 +4493,12 @@ TEST_F(LaneBorrowSimSpeed, DISABLED_GiveUpLateBoxSweep)
 // 2.4 m after J2's left turn, known from the start and seen by the camera model.
 TEST_F(LaneBorrowSimSpeed, DISABLED_GiveUpAfterTheJ2Turn)
 {
+  const double from = std::getenv("GIVEUP_AFTER_FROM") ?
+    std::atof(std::getenv("GIVEUP_AFTER_FROM")) : 1.8;
+  const double to = std::getenv("GIVEUP_AFTER_TO") ? std::atof(std::getenv("GIVEUP_AFTER_TO")) :
+    2.4;
   expectGiveUpAcceptance(afterTheJ2Turn("sim",
-    [](unsigned seed, double period) {return plantFromEnv(simSpeed(seed, period));}, 1.8, 2.4,
+    [](unsigned seed, double period) {return plantFromEnv(simSpeed(seed, period));}, from, to,
     giveUpSeeds(), 35.0));
 }
 

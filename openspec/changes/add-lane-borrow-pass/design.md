@@ -2258,6 +2258,31 @@ stack change. Evidence `log/scenario_checks/knowngaps/` (`NOTES.md`, `res_<tag>/
     (longer than the wait limit and the approach) 12 of 12 pass at both settings. Settled by the
     lead's decision (D19): the memory is 150 s since, with a warning at configure when it is shorter
     than the wait limit; the 40 s case is a regular gate (`LongWaitEndsInAPassWithTheView`).
+22. **No pass on the top straight at the rover's true width: marker 10's plate beside the
+    oncoming lane (simulator and closed loop, 2026-12-19)**. `pass_box_on_straight` failed four
+    times since the width 0.216 m (2026-12-17), `both_lanes_blocked_then_clear` too (the same box
+    place): the rover waits at D18's wait point (0.85 m) and the goal ends after the 120 s wait.
+    With FollowLane's DEBUG lines (`start_sim_session.sh --controller-log-level debug`, speed and
+    rate mode, simulator profile, story RTF 0.41,
+    `artifacts/ai/d435i-stall/sim_20261219c/`, not in git): 586 of 586 re-plans in the wait had
+    no valid candidate, 577 of them with 33 to 76 moves out "refused inside the clearance" (free of
+    contact, inside the corridor, a pose in the band), 0 ways back; the corridor reached +0.462 m.
+    The costmap at the wait: the box's near face (cells y 2.10-2.30, course frame) and, 0.75-0.90
+    m beyond it, the 0.30 m plate of marker 10 (hall.yaml: x -2.75, y 1.40, 0.2 m beyond the
+    inner edge line; the plate's end at y 1.532, its cells to 1.55, 0.05 m from the edge line).
+    The band, the costmap footprint (0.316 m wide) padded by 0.10 m, is 0.516 m wide; between the
+    box's cells and the plate's there are 0.55 m, so end offsets d +0.358 to +0.392 m only (a
+    3.4 cm window; the grid's +0.40 m, where every pass without the plate ends, overlaps the
+    plate's cells by 8 mm). At 0.174 m wide the band left 7.6 cm.
+    Closed loop (`DISABLED_GiveUpAfterTheJ2Turn`, the box 2.10-2.15 m after the turn and the late
+    box, four periods, three seeds, simulator profile; `GIVEUP_MARKERS=1` adds the plates of
+    markers 7 to 10; `log/lb_markers/`, not in git): without the plates 204 of 204 pass (d_end
+    +0.40), with them 204 of 204 stop in their lane, 2758 to 11483 moves out refused for the band
+    per run, the fine fallback tried in 222 plans per run and taken in none: no trajectory of the
+    planner fits the window. The rover does what D12 asks (the 0.10 m band is D12's margin for a
+    cell, the tracking error and the cut); the simulator's world leaves no room for it there.
+    Open, for the user: the world (marker 10 further from the road), the scenarios' box place, or
+    the band.
 
 ## Limits
 
