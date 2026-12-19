@@ -577,8 +577,9 @@ requires, when the files are written.
   (speed profile sim, run at df848e5: `artifacts/ai/d435i-stall/sim_20261219/park_nose_in/`,
   `result.json` and `samples.csv`, not in git). The reverse
   arcs into A2 are 0.055 to 0.141 m long. Changed: `park_goal_checker`'s tolerance now grows
-  with the measured speed (D5 as built), 0.018 m at standstill, 0.080 m at 0.30 m/s. Not yet
-  run in the simulator with it (task 6.6). Open: whether a short blind reverse on the lane (D7)
+  with the measured speed (D5 as built), 0.018 m at standstill, 0.080 m at 0.30 m/s. Run once
+  with it (tasks 6.5, 6.6, the same folder `sim_20261219b/`): the 10.0 deg reverse part was
+  driven 0.069 m back and turned 7.35 deg, `park_nose_in` and `park_parallel` PASS. Open: whether a short blind reverse on the lane (D7)
   is acceptable on the rover before nose in, and a correction after a miss.
 - 0.30 m/s as the only parking speed: the rover's rule. The simulator could park slower.
 - Empty neighbour bays are free space for the planner. Treating them as closed would need a

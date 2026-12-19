@@ -74,16 +74,26 @@ with what differs from the task's text after "As built:". Not ticked = not done.
 - [ ] 6.4 `park_bay_occupied`, `park_beside_parked` and `park_parallel_beside_parked`, three
       runs each.
 
-- [ ] 6.5 `park_nose_in` with the reverse arc first (design D3 as built, 2026-12-19), one run:
+- [x] 6.5 `park_nose_in` with the reverse arc first (design D3 as built, 2026-12-19), one run:
       the reverse part is driven (not ended by `park_goal_checker` within a few mm, see Open
       points), the outline stays inside lane + bay, and the file's limits hold.
-- [ ] 6.6 `park_goal_checker` as `StopDistanceGoalChecker` (design D5 as built, 2026-12-19):
+- [x] 6.6 `park_goal_checker` as `StopDistanceGoalChecker` (design D5 as built, 2026-12-19):
       reached within 0.018 m + |v| x 0.207 s, 0.080 m at 0.30 m/s as before; unit tests
       `test_stop_distance_goal_checker` and `test_stop_distance_goal_checker_plugin`. Then one
       run each (PX4 speed and rate mode): `park_nose_in`, whose reverse part is driven (backward
       travel and heading change each at least half of the planned arc's, the planned arc from
       the run's Nav2 log) with the checks of 6.5; and `park_parallel` PASS, whose parts the
       checker ends as well.
+      As built (6.5 and 6.6, 2026-12-19, PX4 speed and rate mode, speed profile sim, at e09ad53,
+      one run each; `artifacts/ai/d435i-stall/sim_20261219b/`, not in git): the controller server
+      loaded `StopDistanceGoalChecker` as `park_goal_checker`. `park_nose_in` PASS (story real-time
+      factor 0.46; the doctor's 2.3 s window after it 0.38): plan "reverse: left 10.0 deg; then
+      forward: straight 0.200, right 8.0 deg, straight 0.346, right 94.0 deg", reverse part driven
+      0.069 m back and 7.35 deg (limits 0.039 m, 5.0 deg; with the fixed 0.08 m before: 0.043 m,
+      2.1 deg), outline inside lane + bay by +0.0045 m at least (interpolated; +0.0057 m at
+      the samples); stop error along 0.021 m, across 0.000 m, 14.6 deg, `backward_m` 0.067 m
+      (limit 0.149). `park_parallel` PASS (0.47,
+      doctor without FAIL): along 0.020 m, across 0.002 m, 9.5 deg.
 
 ## 7. Leaving a bay (0.5 to 1 d)
 - [ ] 7.1 The leave branch against `park_and_leave`, three runs.
