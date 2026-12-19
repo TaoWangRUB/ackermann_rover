@@ -419,8 +419,8 @@ NCAP, ISO 23374-1); the files are not those tests.
 | `crossing_box_nearside` | A walker (0.10 x 0.10 x 0.30 m) crosses from the bays' side at 0.15 m/s, entering the rover's path when the rover is 2 m away at 2.0 m/s. | Stops for it in its lane (corners within 0.19 m) with at least 0.05 m clearance; then reaches its goal. |
 | `crossing_box_behind_parked` | As `crossing_box_nearside`, but the walker steps out from behind a van parked in bay P1. | As `crossing_box_nearside`. |
 | **Parking** | | |
-| `park_nose_in` | A goal in perpendicular bay A2, nose in. | Stands in the bay: within 0.123 m along, 0.103 m across, 28 deg; no reversing. |
-| `park_parallel` | A goal in parallel bay P1. | Stands in the bay: within 0.17 m along, 0.073 m across, 19 deg (reversing allowed). |
+| `park_nose_in` | A goal in perpendicular bay A2, nose in. | Stands in the bay: within 0.123 m along, 0.082 m across, 22 deg; at most 0.149 m driven backward (one reverse arc first). |
+| `park_parallel` | A goal in parallel bay P1. | Stands in the bay: within 0.17 m along, 0.052 m across, 13 deg (reversing allowed). |
 
 Measured results are kept with the design documents, not here:
 [`openspec/changes/add-driving-scenarios/`](openspec/changes/add-driving-scenarios/design.md)

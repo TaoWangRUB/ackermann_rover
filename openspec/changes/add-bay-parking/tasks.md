@@ -74,6 +74,10 @@ with what differs from the task's text after "As built:". Not ticked = not done.
 - [ ] 6.4 `park_bay_occupied`, `park_beside_parked` and `park_parallel_beside_parked`, three
       runs each.
 
+- [ ] 6.5 `park_nose_in` with the reverse arc first (design D3 as built, 2026-12-19), one run:
+      the reverse part is driven (not ended by `park_goal_checker` within a few mm, see Open
+      points), the outline stays inside lane + bay, and the file's limits hold.
+
 ## 7. Leaving a bay (0.5 to 1 d)
 - [ ] 7.1 The leave branch against `park_and_leave`, three runs.
 

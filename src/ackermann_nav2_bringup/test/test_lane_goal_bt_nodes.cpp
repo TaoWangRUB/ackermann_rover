@@ -21,7 +21,8 @@
 //    lane map: a lane goal runs exactly as in the lane trees (the tests above); a goal in bay A2
 //    routes to its hand-over pose, then FollowPath gets the path into the bay with ParkPath and
 //    park_goal_checker, and the goal succeeds only when the rover's pose (TF) is in the bay
-//    (error 95 with the numbers otherwise); for bay P1 two parts, reverse and forward.
+//    (error 95 with the numbers otherwise); for bay P1 two parts, reverse and forward; for A2
+//    from its hand-over pose too (a reverse arc, then forward nose in).
 #include <gtest/gtest.h>
 #include <unistd.h>
 
@@ -809,14 +810,22 @@ TEST_F(ParkingTree, BayGoalRoutesToTheHandoverThenParksAndIsJudged)
   ASSERT_EQ(routed_goals_.size(), 1u);
   EXPECT_NEAR(routed_goals_[0].pose.position.x, -0.82, 1e-9);   // the hand-over pose
   EXPECT_NEAR(routed_goals_[0].pose.position.y, 2.20, 1e-9);
-  ASSERT_EQ(follow_log_.size(), 2u);                            // lanes, then one park part
+  // Lanes, then two park parts: A2 from its hand-over pose has no forward-only path that keeps
+  // the margin (outline half width 0.108 m), so a reverse arc comes first, then forward nose in.
+  ASSERT_EQ(follow_log_.size(), 3u);
   EXPECT_EQ(follow_log_[0].controller, "FollowPath");           // the selector's (stand-in)
-  EXPECT_EQ(follow_log_[1].controller, "ParkPath");
-  EXPECT_EQ(follow_log_[1].goal_checker, "park_goal_checker");
-  const auto & park = follow_log_[1].path;
-  EXPECT_EQ(park.header.frame_id, "course");
+  for (std::size_t i : {1u, 2u}) {
+    EXPECT_EQ(follow_log_[i].controller, "ParkPath");
+    EXPECT_EQ(follow_log_[i].goal_checker, "park_goal_checker");
+    EXPECT_EQ(follow_log_[i].path.header.frame_id, "course");
+  }
+  const auto & reverse = follow_log_[1].path;
+  const auto & park = follow_log_[2].path;
+  ASSERT_GE(reverse.poses.size(), 2u);
+  EXPECT_NEAR(reverse.poses.front().pose.position.x, -0.82, 1e-9);   // from the hand-over pose
+  EXPECT_GT(reverse.poses.back().pose.position.x, -0.82);           // backward (the lane: -x)
   ASSERT_GE(park.poses.size(), 10u);
-  EXPECT_NEAR(park.poses.front().pose.position.x, -0.82, 1e-9);
+  EXPECT_EQ(park.poses.front().pose, reverse.poses.back().pose);    // the cusp in both parts
   EXPECT_NEAR(park.poses.back().pose.position.x, -1.82, 1e-9);  // A2's parked pose
   EXPECT_NEAR(park.poses.back().pose.position.y, 2.5895, 1e-9);
   EXPECT_EQ(resultCode(), 0);
@@ -844,26 +853,33 @@ TEST_F(ParkingTree, StoppedBesideTheBayFailsWithTheNumbers)
 
 TEST_F(ParkingTree, NewGoalWhileParkingEndsTheGoal)
 {
-  // The lane part ends at A2's hand-over pose; the park drive runs until the goal changes.
+  // The lane part ends at A2's hand-over pose; the park drive has two parts there (A2's reverse
+  // arc, then forward nose in). The first part ends; the last one, which ends in the bay, runs
+  // until the goal changes.
   follow_succeeds_ = true;
   wait_result_ = NodeStatus::SUCCESS;
   setRobot(-0.82, 2.20, M_PI);
-  // The park drive ends in the bay (ParkedInBay would pass), but only after the goal changed.
-  on_follow_start_ = [this](const Followed & f) {
-      follow_succeeds_ = f.controller != "ParkPath";
-      if (f.controller == "ParkPath") {
+  // Each park part puts the rover at its path's end; the last part (the one into the bay) ends
+  // only after the goal changed, with the rover in the bay, so ParkedInBay would pass.
+  int park_parts = 0;
+  on_follow_start_ = [this, &park_parts](const Followed & f) {
+      const bool park = f.controller == "ParkPath";
+      park_parts += park ? 1 : 0;
+      follow_succeeds_ = !park || park_parts < 2;
+      if (park) {
         const auto & e = f.path.poses.back().pose;
         setRobot(e.position.x, e.position.y, 2.0 * std::atan2(e.orientation.z, e.orientation.w));
       }
     };
   createParkingTree(-1.75, 2.50);
   const auto end = std::chrono::steady_clock::now() + 3s;
-  while (follow_log_.size() < 2u && std::chrono::steady_clock::now() < end) {
+  while (follow_log_.size() < 3u && std::chrono::steady_clock::now() < end) {
     ASSERT_EQ(tree_->tickExactlyOnce(), NodeStatus::RUNNING);
     std::this_thread::sleep_for(10ms);
   }
-  ASSERT_EQ(follow_log_.size(), 2u);
-  ASSERT_EQ(follow_log_[1].controller, "ParkPath");
+  ASSERT_EQ(follow_log_.size(), 3u);   // lanes, reverse arc, forward into the bay
+  ASSERT_EQ(follow_log_[2].controller, "ParkPath");
+  EXPECT_NEAR(follow_log_[2].path.poses.back().pose.position.x, -1.82, 1e-9);   // in the bay
   EXPECT_EQ(tree_->tickExactlyOnce(), NodeStatus::RUNNING);
   // A new goal (a lane goal) arrives; the park drive would now succeed. The old bay's success
   // must not be reported: the goal ends with FAILURE and the park drive is halted.
@@ -871,6 +887,6 @@ TEST_F(ParkingTree, NewGoalWhileParkingEndsTheGoal)
   follow_succeeds_ = true;
   EXPECT_EQ(tree_->tickExactlyOnce(), NodeStatus::FAILURE);
   EXPECT_EQ(follow_.halts, 1);
-  EXPECT_EQ(follow_log_.size(), 2u);
+  EXPECT_EQ(follow_log_.size(), 3u);
   EXPECT_NE(resultCode(), 95);   // not ParkedInBay's verdict: the judge never ran
 }

@@ -8,10 +8,10 @@ says so; the decisions are left as written for the parts still to come.
 |---|---|
 | D1 parking goal | As designed: `BayGoal` tests the goal (held in the course frame) against every bay polygon of `lane_map.json`; inside one, the target is that bay's `parked_pose`, the goal's heading is not used. |
 | D2 hand-over | Computed by `BayGoal` from the lane map (projection of the parked pose on the bay's lane centre line, 1.00 m before a perpendicular bay, 0.90 m past a parallel bay's parked pose, refused off the lane piece or where the lane is not straight). `course_map` is unchanged (no `handover`, `exit`, `zone`, `room` in the lane map). The lane part is today's lane subtree with the hand-over pose as its goal. No skip rule. |
-| D3 manoeuvre | **Not Smac** (the probe of 2026-12-12: Smac's Reeds-Shepp path into P1 used 1.2 m arcs, 7 cm forward stubs and crossed into P2). One small geometric generator for both bay kinds, `planBayPath` in `src/bay_parking.cpp` (no ROS types), run once per goal by the BT node `BayParkingPath` from the pose where the rover stopped: a straight of 0 to 0.6 m, then arc - straight - arc (the four Dubins words) with radius 0.45 m to the parked pose; forward into a perpendicular bay; in reverse into a parallel bay, where the reverse part may end up to 0.30 m deeper in the bay and a forward straight then pulls the rover to the parked pose (one cusp). Of these candidates the one whose swept outline keeps the largest distance from the edge of "own lane + bay" is taken. Why a function in the BT library: the bay and the lane come from the lane map, which only the tree reads; no planner-server parameter changes (the probe: setting Smac parameters at run time reset Nav2). Why the forward pull: without it every reverse S ending at P1's parked pose left lane + bay by 0.052 m (the front corner over P2's line; prototype, lead straights 0 to 1.0 m, hand-over 0.9 to 1.4 m); ending 0.14 m deeper keeps 0.034 m (unit test). |
-| D4 zone | Reduced to the generator's own check: the rover's outline (front 0.237, rear 0.066, half width 0.087 m) along the whole path inside the band of the bay's lane (centre line +- half the lane width) or the bay polygon, at least 0.01 m from its edge; otherwise error 94 with the reason. No `zone` in the lane map, no `PathInZone` node. |
+| D3 manoeuvre | **Not Smac** (the probe of 2026-12-12: Smac's Reeds-Shepp path into P1 used 1.2 m arcs, 7 cm forward stubs and crossed into P2). One small geometric generator for both bay kinds, `planBayPath` in `src/bay_parking.cpp` (no ROS types), run once per goal by the BT node `BayParkingPath` from the pose where the rover stopped: a straight of 0 to 0.6 m, then arc - straight - arc (the four Dubins words) with radius 0.45 m to the parked pose; forward into a perpendicular bay; in reverse into a parallel bay, where the reverse part may end up to 0.30 m deeper in the bay and a forward straight then pulls the rover to the parked pose (one cusp). Of these candidates the one whose swept outline keeps the largest distance from the edge of "own lane + bay" is taken. Why a function in the BT library: the bay and the lane come from the lane map, which only the tree reads; no planner-server parameter changes (the probe: setting Smac parameters at run time reset Nav2). Why the forward pull: without it every reverse S ending at P1's parked pose left lane + bay by 0.052 m (the front corner over P2's line; prototype, lead straights 0 to 1.0 m, hand-over 0.9 to 1.4 m); ending 0.14 m deeper keeps 0.034 m (unit test). Since 2026-12-19 a perpendicular bay may need one reverse arc first: with the outline's measured half width 0.108 m (commit 6bbf2b8) no forward-only path into A2 keeps 0.01 m from its hand-over pose and five of its six offsets (best 0.007, 0.008, 0.005, -0.004, 0.008, 0.005 m; 0.03 m left of it 0.019 m). The limit is the outline's front left corner at the lane's edge away from the bay, where the last right arc starts: 0.606 m from that arc's centre, which the parked pose fixes (probe, `log/bay_a2_cusp/forward_limit.txt`); a wider bay does not help. So the forward-only search runs first, unchanged, and its path is taken when it keeps the margin; only otherwise one reverse arc of 0.45 m from the start (either way, 1 to 90 deg in 1 deg steps), then the same forward pieces, the same rule over both parts, one cusp, split in two FollowPath calls like the parallel bay's. A2 from the hand-over pose: reverse 11 deg (0.086 m; the nose turns away from the bay, base_link toward it), then forward nose in, 0.018 m (unit test). A reverse arc that turns the nose toward the bay gains nothing (0.007 m). |
+| D4 zone | Reduced to the generator's own check: the rover's outline (front 0.237, rear 0.066, half width 0.108 m since 2026-12-17, 0.087 m before) along the whole path inside the band of the bay's lane (centre line +- half the lane width) or the bay polygon, at least 0.01 m from its edge; otherwise error 94 with the reason. No `zone` in the lane map, no `PathInZone` node. |
 | D5 controller | As designed: `ParkPath` = Regulated Pure Pursuit, 0.30 m/s, look-ahead 0.20 m, `allow_reversing`, collision detection on the local costmap; velocity smoother and collision monitor in the path as before. Changed: `park_goal_checker` is Nav2's `PositionGoalChecker` (0.08 m, position only; the heading is judged by D6), and the path is driven in two FollowPath calls split at the cusp (a goal checker on the whole path ended the reverse part where it passes near the parked pose). A 1 s wait before planning and before the judge. |
-| D6 judge | `ParkedInBay` with the scenario files' limits (perpendicular 0.123 / 0.103 m / 28 deg, parallel 0.17 / 0.073 m / 19 deg), no estimate margin; outside: error 95 with the numbers. No second attempt (correction move: not in this round). |
+| D6 judge | `ParkedInBay` with the scenario files' limits (perpendicular 0.123 / 0.082 m / 22 deg since the half width 0.108 m, 0.103 m / 28 deg before; parallel 0.17 / 0.052 m / 13 deg, 0.073 m / 19 deg before), no estimate margin; outside: error 95 with the numbers. No second attempt (correction move: not in this round). |
 | D7 | Nothing built beyond D5. |
 | D8 leaving | Not built. A goal sent while the rover stands in a bay is driven by the lane part as before (FollowLane cannot back out). |
 | D9 tree | `navigate_to_pose_on_lanes_parking_reversible.xml`: the lane tree with `BayGoal` in its route sequence (route to `lane_goal`), then `Precondition bay_id != ''`: wait, `BayParkingPath`, FollowPath(ParkPath), the part after the cusp if any, wait, `ParkedInBay`. A lane goal runs exactly as in the lane tree (the lane trees' unit tests run on it too). Error codes in `bay_parking_error_code` / `_msg`. |
@@ -512,9 +512,11 @@ The change is done when all of these hold (PX4's speed and rate mode, simulator 
 profile, `--bay-parking`, a session `sim_doctor.sh` passes, three runs each unless said):
 
 1. `park_nose_in` PASS: goal succeeded, `stop_error` within 0.123 m along, 0.103 m across,
-   28 deg, `backward_m` at most 0.02 (the file's limits, unchanged).
+   28 deg, `backward_m` at most 0.02 (the file's limits, unchanged). Since the half width
+   0.108 m (2026-12-17/19) the file's limits are 0.123 m, 0.082 m, 22 deg and `backward_m`
+   0.149 m (the reverse arc first, D3 as built).
 2. `park_parallel` PASS: goal succeeded, `stop_error` within 0.17 m, 0.073 m, 19 deg
-   (unchanged).
+   (unchanged). Since the half width 0.108 m: 0.17 m, 0.052 m, 13 deg.
 3. New `park_bay_occupied` (a box in A2) PASS: goal aborted with error code 94, no contact
    (`min_clearance_m`), base_link still on the lane.
 4. New `park_beside_parked` (rover-sized boxes centred in A1 and A3, goal A2) and
@@ -560,8 +562,16 @@ requires, when the files are written.
 
 - Leaving a bay (D8) in this change, as proposed, or as its own change with a rule that
   refuses goals from inside a bay until then.
-- `backward_m` 0.02 for nose in: keep (no correction for a perpendicular bay), or allow one
-  Reeds-Shepp correction after a miss.
+- Nose in with a reverse arc first (As built, D3, since 2026-12-19): `park_nose_in`'s
+  `backward_m` is now 0.149 m (A2's planned 0.086 m plus the run-on 0.062 m after a stop from
+  0.30 m/s that `park_goal_checker`'s comment cites), was 0.02 m ("nose in needs no
+  reversing"). Not yet run in the simulator with the reverse arc. A risk found in review, not
+  measured: `park_goal_checker` (position only, 0.08 m, stateful) ends a part once the rover is
+  within 0.08 m of the part's last pose, and the reverse arcs into A2 are only 0.055 to 0.141 m
+  long (0.086 m from the hand-over pose), so the first part may end after a few mm and the
+  forward part start from where the reverse should have begun; `park_nose_in` shows whether it
+  does (task 6.5). Open: whether a short blind reverse on the lane (D7) is acceptable on the
+  rover before nose in, and a correction after a miss.
 - 0.30 m/s as the only parking speed: the rover's rule. The simulator could park slower.
 - Empty neighbour bays are free space for the planner. Treating them as closed would need a
   keep-out layer.

@@ -10,7 +10,8 @@
     1. the lane part, unchanged, drives to the bay's hand-over pose on the lane beside the bay
        (1.00 m before a perpendicular bay, 0.90 m past a parallel bay's parked pose) and stops;
     2. a 1 s wait, then BayParkingPath plans a small geometric path from where the rover stands
-       to the bay's parked pose (0.45 m arcs and straights; forward into a perpendicular bay,
+       to the bay's parked pose (0.45 m arcs and straights; forward into a perpendicular bay, or
+       one reverse arc first where forward only does not keep 0.01 m;
        reverse into a parallel bay with a short forward pull after the cusp), refused (error 94)
        when the rover's outline would leave the own lane and the bay;
     3. FollowPath with the controller ParkPath (Regulated Pure Pursuit, allow_reversing) and the

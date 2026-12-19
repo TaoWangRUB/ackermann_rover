@@ -52,8 +52,12 @@ story:
         along_m: 0.123     # geometry: room at each end of the bay (above)
         across_m: 0.082    # geometry: room at each side of the bay (above)
         yaw_deg: 22        # geometry: the outline inside the bay (above), rounded down
-      # Lead's own rule: nose in needs no reversing (today's back-up recovery breaks this).
-      backward_m: 0.02
+      # Stack: one reverse arc before nose in (add-bay-parking, design D3 as built; A2 has no
+      # forward-only path that keeps 0.01 m): the arc planned from A2's hand-over pose, 0.086 m
+      # (test_bay_parking, NoseIn/handover: reverse 11 deg at 0.45 m), plus the run-on after a
+      # stop from 0.30 m/s, 0.062 m (px4brake, the figure park_goal_checker's comment in
+      # nav2_params_bay_parking.yaml cites); 0.02 m before ("nose in needs no reversing").
+      backward_m: 0.149
 expect:
   position_state: confirmed   # stack: lane goals need a confirmed position (add-lane-goal-rules)
   tilt_deg: 5              # lead's own rule: the hall floor is flat (the runner's upright check)

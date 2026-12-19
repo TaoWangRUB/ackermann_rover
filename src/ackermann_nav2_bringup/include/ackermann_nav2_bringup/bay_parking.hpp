@@ -10,6 +10,10 @@
 //   RSR), ending at the bay's parked pose; for a parallel bay the reverse part may end up to
 //   max_pull_m beyond the parked pose (deeper in the bay), and a forward straight then pulls the
 //   rover to it (one cusp).
+//   For a perpendicular bay where no forward-only path keeps min_clearance_m, one reverse arc
+//   from the start comes first (either way, up to max_reverse_deg), then the forward pieces above
+//   from where it ends (one cusp; still nose in). Where a forward-only path keeps the margin it
+//   is taken as before.
 // Of all these candidates the one whose swept outline keeps the largest distance from the edge
 // of the region "own lane + bay" wins (ties: the shorter one). A candidate whose outline comes
 // closer than min_clearance_m to that edge, or leaves it, is not taken; when none is left the
@@ -93,6 +97,12 @@ struct BayPathParams
   double max_pull_m{0.30};         ///< parallel bay: longest forward pull after the reverse part
   double pull_step_m{0.01};
   double min_clearance_m{0.01};    ///< closest the outline may come to the edge of lane + bay
+  /// Perpendicular bay, only when no forward-only path keeps min_clearance_m: the reverse arc
+  /// before the forward pieces, 1 deg up to this angle. A quarter turn is far more than the lane
+  /// allows (from the hand-over pose base_link ends 0.45 m across); the outline check, not this
+  /// range, is what limits the arc.
+  double max_reverse_deg{90.0};
+  double reverse_step_deg{1.0};
   double spacing_m{0.02};          ///< distance between path poses
   Outline outline;
 };
@@ -110,9 +120,9 @@ struct BayPathResult
   bool ok{false};
   std::string error;               ///< why there is no path
   std::vector<PathPose2> poses;    ///< first pose = start, last = the bay's parked pose
-  /// With a cusp (parallel bay, forward pull): poses[0..cusp_index] are driven in reverse and
-  /// poses[cusp_index..] forward; the cusp pose belongs to both parts. Without one cusp_index is
-  /// the last index.
+  /// With a cusp (parallel bay with a forward pull, or perpendicular bay with a reverse arc
+  /// first): poses[0..cusp_index] are driven in reverse and poses[cusp_index..] forward; the cusp
+  /// pose belongs to both parts. Without one cusp_index is the last index.
   bool has_cusp{false};
   std::size_t cusp_index{0};
   double clearance_m{0.0};         ///< smallest distance of the swept outline from the region's edge

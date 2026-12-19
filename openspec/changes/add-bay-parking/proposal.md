@@ -17,7 +17,7 @@ the bay was not reached.
 - **Two phases, as in Autoware and Apollo** (design, survey): the existing lane stack drives
   the route to a hand-over point on the lane (before a perpendicular bay, past a parallel
   bay) and stops; then a free-space manoeuvre is planned once and driven into the bay. Nose
-  in for perpendicular bays (forward only), reverse for parallel bays.
+  in for perpendicular bays (forward only; since 2026-12-19 one reverse arc first where that does not keep the margin, design D3), reverse for parallel bays.
 - **Reused Nav2 parts**: SmacPlannerHybrid (Dubins and Reeds-Shepp instances) plans the
   manoeuvre on the global costmap, Regulated Pure Pursuit with `allow_reversing` drives it at
   0.30 m/s with its costmap collision check, the velocity smoother and the collision monitor
