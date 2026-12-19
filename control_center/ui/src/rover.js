@@ -124,6 +124,20 @@ export function parseRoversAnswer(answer) {
   return { multi: true, rovers };
 }
 
+// Whether the page must follow `next` when it shows `current` (both outputs of
+// parseRoversAnswer): the mode, the ids, their order or a name differ. An
+// answer the page does not understand (null) is never followed: the page keeps
+// what it shows. Nothing shown yet (current null) and a valid answer: follow.
+export function roverListChanged(current, next) {
+  if (!next) return false;
+  if (!current) return true;
+  if (current.multi !== next.multi) return true;
+  const a = current.rovers || [];
+  const b = next.rovers || [];
+  if (a.length !== b.length) return true;
+  return a.some((rover, i) => rover.id !== b[i].id || rover.name !== b[i].name);
+}
+
 // ── The selected rover in the page address (?rover=<id>) ────────────
 
 // The rover the address names, or null.
