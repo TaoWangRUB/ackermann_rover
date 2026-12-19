@@ -679,10 +679,19 @@ def generate_launch_description() -> LaunchDescription:
         ],
     )
     
-    # Obstacle detection with the camera for nav2 local costmap.
+    # The depth camera's point cloud (/camera/cloud) and its floor/obstacle split run only with a
+    # simulated clock (the simulator, bag replays). The simulation's speed and race Nav2 settings
+    # mark obstacles from /camera/cloud (nav2_params_sim_speed.yaml, nav2_params_sim_race.yaml);
+    # /camera/obstacles and /camera/ground have no reader anywhere. On the rover nothing reads
+    # either node: Nav2 takes /scan and the blind-zone hold (nav2_params.yaml), RTAB-Map builds its
+    # grid from the RGB-D images it gets itself (Grid/Sensor 1, no cloud subscription). There they
+    # only took CPU from the board, whose saturation stalls the depth camera
+    # (scripts/rover_units/in_container.sh); how much was not measured on the Xavier (on the Nano,
+    # where depth is aligned at about 3/s, each stayed under 9 % of a core).
     # First, we need to convert depth image to a point cloud.
     rgbd_to_points = Node(
         package='rtabmap_util', executable='point_cloud_xyz', output='screen',
+        condition=IfCondition(use_sim_time),
         parameters=[{'decimation': 2,
                      'max_depth': 20.0,
                      'voxel_size': 0.02,
@@ -706,6 +715,7 @@ def generate_launch_description() -> LaunchDescription:
     }
     obstacle_detection = Node(
         package='rtabmap_util', executable='obstacles_detection', output='screen',
+        condition=IfCondition(use_sim_time),
         parameters=[obstacle_parameters],
         remappings=[('obstacles', '/camera/obstacles'),
                     ('ground', '/camera/ground')])
