@@ -3995,7 +3995,7 @@ GiveUpTotals afterTheJ2Turn(
   if (std::getenv("GIVEUP_MARKERS") && std::atoi(std::getenv("GIVEUP_MARKERS")) != 0) {
     const double deg = M_PI / 180.0;
     for (const auto & [mx, my, facing] : std::vector<std::array<double, 3>>{
-        {-1.00, 3.05, -59.9}, {-1.00, 1.40, 57.3}, {-2.75, 2.75, -21.3}, {-2.75, 1.40, 28.3}})
+        {-1.00, 3.05, -59.9}, {-1.00, 1.40, 57.3}, {-2.75, 2.75, -21.3}, {-2.75, 1.30, 28.3}})
     {
       plates.push_back(obstacles::box(mx, my, facing * deg, 0.02, 0.30));
     }

@@ -92,8 +92,9 @@ front of lighter backgrounds, which is why the 1-cell plates passed there.
 
 The whole plate (not only the marker's centre, which keeps 0.10 m) stays
 0.02 m off the road surface, the bays, the walls and the objects
-(`geometry._check_markers`). Closest in the hall course: marker 10, plate
-0.025 m from the road surface.
+(`geometry._check_markers`). Closest in the hall course: marker 2, plate
+0.066 m from the road surface (marker 10 was at 0.025 m until it moved out on
+2026-12-19, add-lane-borrow-pass Finding 22).
 
 ### D10. Open points for lane detection
 - The red stop line has 0.86 times the floor's luma (linear luminance 1.04

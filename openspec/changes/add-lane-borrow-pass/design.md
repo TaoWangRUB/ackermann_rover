@@ -2281,8 +2281,14 @@ stack change. Evidence `log/scenario_checks/knowngaps/` (`NOTES.md`, `res_<tag>/
     per run, the fine fallback tried in 222 plans per run and taken in none: no trajectory of the
     planner fits the window. The rover does what D12 asks (the 0.10 m band is D12's margin for a
     cell, the tracking error and the cut); the simulator's world leaves no room for it there.
-    Open, for the user: the world (marker 10 further from the road), the scenarios' box place, or
-    the band.
+    Settled 2026-12-19 in the world (lead's choice, the user's delegation; the band and the
+    scenarios unchanged): marker 10 stands 0.3 m beyond the inner edge line (y 1.30), as the
+    markers outside the edge lines. Measured with it (`artifacts/ai/d435i-stall/marker10/`, not in
+    git): `check_course_sim.sh` 9 of 9 PASS; the replica with the plates (known and camera box 2.10 m, late box
+    2.12 m, seed 1) 60 of 60 pass where 60 of 60 stopped with y 1.40; in the simulator (speed and rate mode, simulator
+    profile, story RTF 0.37 and 0.38, the doctor after without FAIL) `pass_box_on_straight` and
+    `both_lanes_blocked_then_clear` PASS once each: the wait at 0.85 m, then the pass to +0.40 m
+    (clearance 0.177 / 0.180 m, corner left 0.518 / 0.557 m against 0.59 m).
 
 ## Limits
 
