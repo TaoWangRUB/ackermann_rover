@@ -23,10 +23,11 @@ CamProbe::CamProbe(const rclcpp::NodeOptions & options)
   this->declare_parameter("probes.cam.stream_required", true);
   this->declare_parameter("probes.cam.depth_quality_sample_interval", 10);
   // imu_active turns false when no IMU message arrived for this long, counted
-  // from the check before the newest message (on_imu_check): 1 to 2 s of
-  // silence at 2000 ms. The IMU is checked once per second, so 2000 ms is two
-  // checks: one late check does not flicker the flag.
-  this->declare_parameter("probes.cam.imu_timeout_ms", 2000);
+  // from the check before the newest message (on_imu_check). 2500 ms lies
+  // between two and three of the 1 Hz checks, so the result does not depend
+  // on timer jitter: one empty check is tolerated, two are not, and a silent
+  // IMU reads false 2 to 3 s after its last message.
+  this->declare_parameter("probes.cam.imu_timeout_ms", 2500);
   this->declare_parameter("probes.cam.odom_timeout_ms", 500);
   this->declare_parameter("probes.cam.frame_stutter_threshold_ms", 99.0);
   this->declare_parameter("probes.cam.stream_fallback_timeout_ms", 500);
@@ -230,8 +231,11 @@ void CamProbe::on_imu_check()
   }
   last_imu_check_ = now;
 
-  const bool active = imu_delivered_once_ &&
-    now - last_imu_stamp_ < std::chrono::milliseconds(imu_timeout_ms_);
+  // A check that took a message is active whatever the timeout: after an
+  // executor stall it may run a timeout after the previous check, and a
+  // message in hand is never "silent".
+  const bool active = arrived || (imu_delivered_once_ &&
+    now - last_imu_stamp_ < std::chrono::milliseconds(imu_timeout_ms_));
   const bool changed = active != imu_active_;
   imu_active_ = active;
   if (changed) {

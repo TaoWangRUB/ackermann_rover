@@ -210,12 +210,13 @@ if(BUILD_TESTING)
   endforeach()
 
   # The camera probe's IMU liveness on a real ROS graph (CamProbe and
-  # Aggregator against fake drivers). The test puts itself on ROS domain 77
-  # with localhost discovery before rclcpp::init; ENV says the same for the
-  # record.
+  # Aggregator against fake drivers), with localhost discovery and no static
+  # peers. The domain is the harness's (AGENTS.md: ROS_DOMAIN_ID=75); unset
+  # or 0 (the rover's), the test takes 64, which no script uses by default
+  # (the simulator tools use 71-79, 88 and 91).
   ament_add_gtest(test_cam_probe_imu test/test_cam_probe_imu.cpp
     TIMEOUT 120
-    ENV ROS_DOMAIN_ID=77 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS=)
   if(TARGET test_cam_probe_imu)
     target_link_libraries(test_cam_probe_imu ${PROJECT_NAME}_components)
     ament_target_dependencies(test_cam_probe_imu rclcpp sensor_msgs nav_msgs)

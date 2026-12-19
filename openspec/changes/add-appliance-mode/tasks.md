@@ -108,6 +108,7 @@ Branch: `task/motion-control-tuning`. See `design.md` for the contracts.
   2026-12-17 the T265 stopped sending odometry with its IMU publisher still
   there and the row stayed quiet; the "no odometry" row (5.5) covers that
   case, from the monitor's odometry flag (data within 0.5 s), not the IMU's.
+  Corrected 2026-12-19 (fix/t265-imu-liveness): the IMU check now means messages arrived within imu_timeout_ms (2500 ms), so the row fires on a T265 that stops sending.
 - A dead dev container is not restarted by the supervisor
   (rover-container is a oneshot unit).
 - Mode node stopped while the PX4 link is down (rover-px4-bringup Requires

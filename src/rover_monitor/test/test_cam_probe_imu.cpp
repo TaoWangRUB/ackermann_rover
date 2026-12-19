@@ -7,9 +7,11 @@
 // T265's IMU as active, so the readiness strip said "lost track" instead of
 // "does not answer" and the supervisor's "no IMU data" row never fired.
 //
-// The process puts itself on an isolated ROS domain with localhost
-// discovery before rclcpp::init (main below): the dev container is on the
-// real rover's domain 0.
+// The process keeps off the real rover's ROS domain 0 (the dev container's)
+// before rclcpp::init (main below): the harness's domain when it set one
+// other than 0 (AGENTS.md: 75), else 64, which no script uses by default (the
+// simulator tools use 71-79, 88 and 91: a session there would cross-talk).
+// Localhost discovery and no static peers either way.
 
 #include <gtest/gtest.h>
 
@@ -42,7 +44,7 @@ using rover_monitor::msg::RoverHealth;
 namespace
 {
 
-constexpr char kDomain[] = "77";
+constexpr char kFallbackDomain[] = "64";
 
 double ms_since(Clock::time_point t)
 {
@@ -213,7 +215,7 @@ TEST_F(CamProbeImu, SilentPublisherTurnsImuInactiveAndBack)
   add(listener);
 
   const int64_t timeout_ms = probe->get_parameter("probes.cam.imu_timeout_ms").as_int();
-  EXPECT_EQ(timeout_ms, 2000);
+  EXPECT_EQ(timeout_ms, 2500);
 
   driver->send_imu = true;
   ASSERT_TRUE(spin_until(
@@ -374,7 +376,11 @@ TEST_F(CamProbeImu, SilentTrackingCameraDoesNotAnswer)
 int main(int argc, char ** argv)
 {
   // Off the rover's ROS domain 0 and off the network, whatever the shell has.
-  ::setenv("ROS_DOMAIN_ID", kDomain, 1);
+  const char * domain = std::getenv("ROS_DOMAIN_ID");
+  if (domain == nullptr || std::atoi(domain) <= 0) {
+    ::setenv("ROS_DOMAIN_ID", kFallbackDomain, 1);
+  }
+  std::printf("[env] ROS_DOMAIN_ID=%s\n", std::getenv("ROS_DOMAIN_ID"));
   ::setenv("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST", 1);
   ::setenv("ROS_STATIC_PEERS", "", 1);
   ::testing::InitGoogleTest(&argc, argv);
