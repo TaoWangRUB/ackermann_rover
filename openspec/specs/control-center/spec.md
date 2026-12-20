@@ -253,7 +253,15 @@ rover_monitor acknowledges every command with `ACK_RECEIVED` first and then answ
 `ACK_COMPLETED` or `ACK_FAILED`), as NOT confirmed
 on a refusal, a failure or no answer. A NOT confirmed notice SHALL stay on screen until the operator
 dismisses it. While the page receives no fleet summary (its socket is closed), no chip SHALL show a
-state from before.
+state from before. An open page SHALL follow a change of the Control Center's rover list (single-rover
+mode to multi-rover mode and back, a rover added, removed or renamed) without a reload: it SHALL ask
+`GET /api/rovers` again while it is open (every 10 s; a browser may slow this in a hidden tab), SHALL change
+only on a valid answer that differs, SHALL keep the page it shows when an answer fails, and SHALL send no
+command because of the switch other than ending a drive in progress. When the page leaves the rover it
+drives, the drive SHALL end as in Requirement: Switching rover ends drive; its last zero drive may be refused,
+because a changed list means the Control Center restarted with another configuration, and the rover then
+stops by its own command timeout. A rover added to or renamed in the list SHALL NOT end a drive of the
+selected rover. A selected rover that is no longer listed SHALL leave the page with no rover chosen.
 
 #### Scenario: Selecting a rover
 - **WHEN** the operator selects rover `b` in the bar
@@ -298,6 +306,10 @@ state from before.
 #### Scenario: Single-rover page
 - **WHEN** the Control Center runs without a `rovers` list
 - **THEN** the page SHALL have no rover bar and SHALL look and work as before
+
+#### Scenario: An open page follows a changed rover list
+- **WHEN** the Control Center restarts with another `rovers:` list while a page is open
+- **THEN** the page SHALL show the new list within about 10 s without a reload, and the switch SHALL send no command while drive is off
 
 ### Requirement: Switching rover ends drive
 When the operator switches the page from one rover to another while drive is enabled, the page SHALL stop

@@ -10,8 +10,8 @@ import { describe, test } from 'node:test';
 import {
   DRIVE_IDLE, NOWHERE, ROVER_SCOPED_PATHS, SINGLE, UNSCOPED_PATHS,
   addRover, belongsToScope, canSend, chipView, commandBody, driveCommand, driveStep, fleetChips,
-  hasNoData, parseRoversAnswer, pathOf, roverInSearch, roverScope, scopedUrl, searchSelecting,
-  selectionFromSearch,
+  hasNoData, parseRoversAnswer, pathOf, roverInSearch, roverListChanged, roverScope, scopedUrl,
+  searchSelecting, selectionFromSearch,
 } from '../src/rover.js';
 
 const A = roverScope('a', 'Arcanine');
@@ -175,6 +175,47 @@ describe('parseRoversAnswer', () => {
     ]) {
       assert.equal(parseRoversAnswer(answer), null, JSON.stringify(answer));
     }
+  });
+});
+
+describe('roverListChanged (an open page follows a changed rover list)', () => {
+  const single = parseRoversAnswer({ multi: false, rovers: [] });
+  const alfa = parseRoversAnswer({ multi: true, rovers: [{ id: 'alfa', name: 'Alfa' }] });
+  const alfaBravo = parseRoversAnswer({ multi: true, rovers: [{ id: 'alfa', name: 'Alfa' }, { id: 'bravo', name: 'Bravo' }] });
+  test('the same answer again: nothing to follow', () => {
+    assert.equal(roverListChanged(single, parseRoversAnswer({ multi: false, rovers: [] })), false);
+    assert.equal(roverListChanged(alfaBravo, parseRoversAnswer({
+      multi: true, rovers: [{ id: 'alfa', name: 'Alfa' }, { id: 'bravo', name: 'Bravo' }],
+    })), false);
+  });
+  test('single <-> multi', () => {
+    assert.equal(roverListChanged(single, alfa), true);
+    assert.equal(roverListChanged(alfa, single), true);
+  });
+  test('a rover added or removed', () => {
+    assert.equal(roverListChanged(alfa, alfaBravo), true);
+    assert.equal(roverListChanged(alfaBravo, alfa), true);
+  });
+  test('the same ids in another order', () => {
+    const bravoAlfa = parseRoversAnswer({ multi: true, rovers: [{ id: 'bravo', name: 'Bravo' }, { id: 'alfa', name: 'Alfa' }] });
+    assert.equal(roverListChanged(alfaBravo, bravoAlfa), true);
+  });
+  test('a rover renamed, or replaced by another id', () => {
+    assert.equal(roverListChanged(alfa, parseRoversAnswer({ multi: true, rovers: [{ id: 'alfa', name: 'Alpha' }] })), true);
+    assert.equal(roverListChanged(alfa, parseRoversAnswer({ multi: true, rovers: [{ id: 'charlie', name: 'Alfa' }] })), true);
+  });
+  test('the name defaults to the id on both sides: no change', () => {
+    const plain = parseRoversAnswer({ multi: true, rovers: [{ id: 'alfa' }] });
+    assert.equal(roverListChanged(plain, parseRoversAnswer({ multi: true, rovers: [{ id: 'alfa', name: 'alfa' }] })), false);
+  });
+  test('an answer the page does not understand is never followed', () => {
+    assert.equal(roverListChanged(alfa, parseRoversAnswer({ multi: true, rovers: [] })), false);
+    assert.equal(roverListChanged(alfa, null), false);
+    assert.equal(roverListChanged(null, null), false);
+  });
+  test('nothing shown yet and a valid answer: follow', () => {
+    assert.equal(roverListChanged(null, single), true);
+    assert.equal(roverListChanged(null, alfa), true);
   });
 });
 
