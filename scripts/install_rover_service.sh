@@ -169,7 +169,10 @@ ROVER_STACK_START_DELAY_S=20
 # Optional overrides for units mode (defaults in each unit):
 #ROVER_REVERSIBLE_DRIVE=true
 #ROVER_NAV2_CONTROLLER=mppi
-#ROVER_RTABMAP_DELETE_DB=true
+# The map: boot (default) = new after power-on and kept over later restarts,
+# true = new at every start, false = always kept. A map that is replaced goes to
+# .rtabmap/previous/ (the newest 10 stay).
+#ROVER_RTABMAP_DELETE_DB=boot
 # PX4 link port: empty (default) = the tty of USB id ROVER_XRCE_USB_ID
 # (default 1a86:7523, CH340), whatever its number. A path here is the port
 # instead, but rover-xrce still waits for adapter ROVER_XRCE_USB_ID and resets

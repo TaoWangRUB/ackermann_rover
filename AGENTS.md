@@ -74,6 +74,7 @@ ssh -t jetson 'cd ~/workspace/ackermann_rover_humble && ./scripts/rover_units/st
 ssh -t jetson 'sudo systemctl restart rover-stack.target'
 ```
 The Control Center's Restart card does the same from the page (units mode, disarmed), for both cameras (with mapping and navigation), mapping (with navigation) or navigation, never the container, the health monitor or a PX4 unit (design D8 of `openspec/changes/add-appliance-mode`).
+By default the map is new after power-on and kept over later restarts, until mapping fails on a kept one; the one before goes to `.rtabmap/previous/` (`scripts/rover_units/slam_map.sh`, setting `ROVER_RTABMAP_DELETE_DB`).
 
 **Start a session by hand** (T265 odom + Nav2 + telemetry, detached; options: `--help`).
 Without `--no-activate` the session arms the rover, which is an ask-the-user-first action (CLAUDE.md):

@@ -35,16 +35,16 @@ describe('the choices', () => {
       ['Cameras', 'Mapping', 'Navigation']);
   });
 
-  test('the confirm text says how long, whether the map starts again, and no arming', () => {
+  test('the confirm text says how long, that the map is kept, and no arming', () => {
     const confirm = Object.fromEntries(RESTART_CHOICES.map((c) => [c.scope, confirmText(c)]));
-    assert.match(confirm.tracking_camera, /about 8 minutes\. Starts a new map\./);
-    assert.match(confirm.slam, /about 7 minutes\. Starts a new map\./);
+    assert.match(confirm.tracking_camera, /about 8 minutes\. The map is kept/);
+    assert.match(confirm.slam, /about 7 minutes\. The map is kept/);
     assert.match(confirm.navigation, /about 5 minutes\./);
     for (const [scope, text] of Object.entries(confirm)) {
       assert.match(text, /cannot be armed until it is back/, scope);
       assert.doesNotMatch(text, /systemctl|\.service|rover-|XRCE|DDS|SLAM/, scope);
     }
-    assert.doesNotMatch(confirm.navigation, /new map/);
+    assert.doesNotMatch(confirm.navigation, /map/);
   });
 });
 

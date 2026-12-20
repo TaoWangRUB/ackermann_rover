@@ -1,7 +1,7 @@
 [Unit]
 Description=Rover: Nav2 (launches once odometry flows and RTAB-Map has published a map)
 PartOf=rover-stack.target
-# Restarts with SLAM: a new SLAM session is a new map.
+# Restarts with SLAM: its map starts again, new or as a new section of the old one.
 PartOf=rover-slam.service
 Requires=rover-container.service
 Wants=rover-slam.service

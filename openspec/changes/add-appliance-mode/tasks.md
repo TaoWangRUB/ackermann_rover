@@ -61,6 +61,8 @@ Branch: `task/motion-control-tuning`. See `design.md` for the contracts.
 - [x] 6c.3 rover_monitor: command `rover/cmd/restart` with its refusals (`restart_request.cpp`), `hold` parsed from the state file; tests.
 - [x] 6c.4 Control Center: gate, gateway type and topic, Restart card with confirm step (`restart.js`), the rover's answer as a toast, fixture with the gate's answer; mirror bridge carries `rover/cmd/restart`.
 - [x] 6c.6 Page restarts reset systemd's start rate limit (`reset-failed`) of the units they start, right before the start; the supervisor's own actions keep the limit. From the rover on 2026-12-17 15:10: a navigation restart hit rover-nav2's start limit and left Nav2 down. Tests.
+- [x] 6c.7 The map is kept over a restart and new after power-on, the old one backed up (`slam_map.sh`, design D8 "The map over a restart"); tests.
+- [ ] 6c.8 Seen on the rover: a restart of mapping keeps the map and joins it, a power-on starts a new one.
 - [ ] 6c.5 Tried on the rover, disarmed: each scope from the page (cameras, mapping, navigation), a refusal while armed, the readiness strip during the restart.
 
 ## 6d. Colour exposure and gain from the page (design D9)

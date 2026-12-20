@@ -399,8 +399,8 @@ Control Center gate: `restart` refused with stale telemetry or while armed,
 as `set_network_mode`. Page: one Restart card, a button per scope with a
 confirm step that says what restarts and for how long (upper bounds from the
 settle table: cameras up to about 8 minutes, mapping up to about 7,
-navigation up to about 5; cameras and mapping start a new map, since
-`ROVER_RTABMAP_DELETE_DB` defaults to true). Buttons are disabled with the
+navigation up to about 5; cameras and mapping keep the map, see "The map over
+a restart" below). Buttons are disabled with the
 reason when telemetry is not live, the rover is armed, or
 `Readiness.supervisor_state` is missing, `off`, `dry-run`, `paused` or
 `acting`. The rover's answer comes back as a toast. The readiness strip shows
@@ -409,6 +409,37 @@ actions.
 
 Nothing in this sends an arm, a mode change or a drive command; the units
 start exactly as at boot.
+
+**The map over a restart** (2026-12-20). Until then every start of rover-slam
+deleted the map (`rtabmap -d`), so one camera fault lost everything mapped in
+the session. Now `scripts/rover_units/slam_map.sh` chooses before the launch:
+
+- The first start after power-on begins a new map: the T265 counts from zero
+  again, the light has changed, and a map a day old was not recognised in our
+  own test (docs/architecture/rtabmap_tuning.md, "Cross-condition robustness").
+- Every later start keeps it. RTAB-Map adds a new section to the file and
+  joins it to the old one when it recognises the place; until then `/map` shows
+  only the new section, and at the join the map frame jumps to the old one.
+  Goals set before the restart are gone anyway (Nav2 restarts with SLAM).
+  RTAB-Map alone would show the old part at once, at its old pose, as if
+  odometry still counted from the same origin; after a restart of the T265 it
+  does not. So the script empties the saved placement (`opt_*` in the file's
+  `Admin` table) first. Measured with rover recordings (RTAB-Map 0.22.1, laptop):
+  restarted at a place it did not recognise, the old walls stood in the wrong
+  place without this step and were absent with it; restarted at a known place
+  with odometry from another origin, it joined at the first update, with
+  map -> odom at the offset put in.
+- A run that fails on a kept map (crash, RTAB-Map dead below the launch, no
+  `/map` in 150 s) is followed by a new map, so a damaged file cannot use up
+  the unit's four tries. A run on a new map that fails does not lose it.
+- The map that is replaced moves to `.rtabmap/previous/`; the newest 10 stay,
+  at most 2 GB.
+
+`ROVER_RTABMAP_DELETE_DB` in `/etc/default/rover-stack` is `boot` (default),
+`true` (new at every start) or `false` (always kept). The price: a restart of
+mapping no longer cures a map that went wrong. Power off and on does, or
+`slam_map.sh new` before the restart. Not covered: RTAB-Map alive but stuck on
+a kept map; the supervisor restarts it twice, then gives up and says so.
 
 ### D9. Colour exposure and gain from the page
 

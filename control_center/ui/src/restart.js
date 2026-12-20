@@ -16,10 +16,12 @@
 // a rejected command, which the page shows as a toast.
 //
 // Times are upper bounds from the supervisor's settle table
-// (scripts/rover_units/supervisor_policy.py). A restart of mapping starts a
-// new map (ROVER_RTABMAP_DELETE_DB is true by default).
+// (scripts/rover_units/supervisor_policy.py). A restart of mapping keeps the
+// map; a new one begins at power-on (scripts/rover_units/slam_map.sh). Until
+// RTAB-Map recognises the place, the page shows only what was seen since.
 
-const NEW_MAP = 'Starts a new map.';
+const KEEPS_MAP = 'The map is kept, but shows again only once the rover recognises the place. '
+  + 'For a new map, switch the rover off and on.';
 
 // Restart.scope, in the order shown.
 export const RESTART_CHOICES = [
@@ -27,13 +29,13 @@ export const RESTART_CHOICES = [
     scope: 'tracking_camera',
     label: 'Cameras',
     text: 'Both cameras, and with them mapping and navigation.',
-    takes: `Up to about 8 minutes. ${NEW_MAP}`,
+    takes: `Up to about 8 minutes. ${KEEPS_MAP}`,
   },
   {
     scope: 'slam',
     label: 'Mapping',
     text: 'Mapping and navigation.',
-    takes: `Up to about 7 minutes. ${NEW_MAP}`,
+    takes: `Up to about 7 minutes. ${KEEPS_MAP}`,
   },
   {
     scope: 'navigation',
