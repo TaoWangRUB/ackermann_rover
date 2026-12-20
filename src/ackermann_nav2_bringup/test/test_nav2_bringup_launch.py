@@ -374,7 +374,10 @@ def test_launch_gives_follow_lane_the_course_only_with_lanes(tmp_path, monkeypat
             assert any('lane_borrow:=false' in n for n in notes), notes
             assert _overlay_lane_borrow(context, parameters) is False
     else:
-        assert len(parameters) == 1
+        # nav2_params.yaml and the free-driving overlay (test_free_drive_launch.py), no FollowLane.
+        assert len(parameters) == 2
+        with pytest.raises(KeyError, match='FollowLane'):
+            _overlay_lane_borrow(context, parameters)
 
 
 def test_follow_lane_overlay_progress_checkers():

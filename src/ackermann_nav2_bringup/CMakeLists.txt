@@ -251,6 +251,13 @@ if(BUILD_TESTING)
     TIMEOUT 120
   )
 
+  # Free driving (no lanes): marks beside the rover are erased only where the body stands, the
+  # margin is a cost, the controller checks the body; who gets that overlay.
+  ament_add_pytest_test(test_free_drive_launch test/test_free_drive_launch.py
+    APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
+    TIMEOUT 120
+  )
+
   # The drive mode (drive_mode manual / speed_rate): FollowLane's angular output and the
   # monitor's chain for each, nothing else changed.
   ament_add_pytest_test(test_drive_mode_launch test/test_drive_mode_launch.py

@@ -8,6 +8,11 @@
   point (px4_bringup config/px4_bridge.yaml, reversible_esc).
   Selected with reversible_drive:=true. BackUp (0.30 m at 0.15 m/s) stays:
   it is the one recovery that frees an Ackermann rover from a tight spot.
+
+  Clearing the costmaps keeps the square of 1.0 m around base_link (reset_distance). Being stuck is
+  no evidence that an object is gone: what stands beside or behind the rover is out of the forward
+  camera's sight and would be forgotten for good, what is farther ahead is seen again on the way
+  there. 0.5 m to each side covers where BackUp can take the body (0.30 m + 0.066 m behind base_link).
 -->
 <root BTCPP_format="4" main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
@@ -20,7 +25,7 @@
             <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
             <Sequence>
               <WouldAPlannerRecoveryHelp error_code="{compute_path_error_code}"/>
-              <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
+              <ClearCostmapExceptRegion name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_except_global_costmap" reset_distance="1.0"/>
             </Sequence>
           </RecoveryNode>
         </RateController>
@@ -28,7 +33,7 @@
           <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}"/>
           <Sequence>
             <WouldAControllerRecoveryHelp error_code="{follow_path_error_code}"/>
-            <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
+            <ClearCostmapExceptRegion name="ClearLocalCostmap-Context" service_name="local_costmap/clear_except_local_costmap" reset_distance="1.0"/>
           </Sequence>
         </RecoveryNode>
       </PipelineSequence>
@@ -41,8 +46,8 @@
           <GoalUpdated/>
           <RoundRobin name="RecoveryActions">
             <Sequence name="ClearingActions">
-              <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
-              <ClearEntireCostmap name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_entirely_global_costmap"/>
+              <ClearCostmapExceptRegion name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_except_local_costmap" reset_distance="1.0"/>
+              <ClearCostmapExceptRegion name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_except_global_costmap" reset_distance="1.0"/>
             </Sequence>
             <Wait wait_duration="5.0"/>
             <BackUp backup_dist="0.30" backup_speed="0.15" error_code_id="{backup_code_id}"/>
