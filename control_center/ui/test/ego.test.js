@@ -1615,6 +1615,11 @@ describe('the card with a course map', () => {
     assert.equal(note.tone, 'idle');
     assert.ok(note.text.startsWith(`${COURSE_NOT_PLACED}:`), note.text);
     assert.match(note.text, /drawn only in the course view, without the rover/);
+    // It says what the rover needs, and sends nobody looking for markers.
+    assert.match(note.text, /start place/);
+    assert.match(note.text, /initial pose/);
+    assert.match(note.text, /switched on where it was switched off/);
+    assert.doesNotMatch(note.text, /markers/i);
     // Before the page has the map there is nothing to say about it yet.
     assert.ok(!buildEgoView({ ego: ego('course_not_placed'), link: LIVE }).notes.some((item) => item.topic));
   });

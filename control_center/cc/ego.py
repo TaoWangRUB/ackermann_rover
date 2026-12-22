@@ -138,7 +138,7 @@ def ego_to_dict(ego: Any) -> dict:
         # base_link in the semantic map's frame, and the id of the map the
         # rover holds: frame "" and id 0 while it holds none (also every rover
         # software before the semantic map). Invalid while the rover cannot
-        # place the map's frame yet (on a course: too few markers seen).
+        # place the map's frame yet (on a course: its position is unknown).
         "semanticMapPose": {
             "valid": ego.semantic_map_pose_valid,
             "frame": ego.semantic_map_frame,

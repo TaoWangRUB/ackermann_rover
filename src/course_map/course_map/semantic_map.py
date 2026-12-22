@@ -161,6 +161,8 @@ def course_outlines(course: Course, layout=None) -> List[Outline]:
     if layout is not None:
         from .geometry import lane_map
         return outlines_from_lane_map(lane_map(layout))
+    if not course.markers:
+        return []
     return outlines_from_lane_map({
         'course': course.name,
         'markers': {'dictionary': course.dictionary, 'size': course.size_m,

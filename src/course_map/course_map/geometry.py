@@ -962,6 +962,8 @@ def _plate_points(m, half, n=10):
 
 def _check_markers(lay: Layout, w, lw):
     c = lay.course
+    if not c.markers:
+        return
     half = marker_plate_m(c) / 2.0
     lane_pts = list(_lane_samples(lay))
     near = _near_barriers(lay.barriers, 1.0) if lay.barriers else (lambda x, y: [])
@@ -1140,10 +1142,12 @@ def lane_map(lay: Layout) -> dict:
         'places': [{'name': p.name, 'kind': p.kind, 'x': r4(p.pose[0]), 'y': r4(p.pose[1]), 'yaw': r6(p.pose[2]),
                     'lane': p.lane, 's_lane': None if p.s_lane is None else r4(p.s_lane), 'bay': p.bay}
                    for p in lay.places],
-        'markers': {'dictionary': c.dictionary, 'size': c.size_m, 'max_range': c.max_range_m,
-                    'list': [{'id': m.id, 'x': r4(m.x), 'y': r4(m.y), 'z': r4(m.z), 'facing': r6(wrap(m.facing))}
-                             for m in sorted(c.markers, key=lambda m: m.id)]},
     }
+    if c.markers:
+        out['markers'] = {
+            'dictionary': c.dictionary, 'size': c.size_m, 'max_range': c.max_range_m,
+            'list': [{'id': m.id, 'x': r4(m.x), 'y': r4(m.y), 'z': r4(m.z), 'facing': r6(wrap(m.facing))}
+                     for m in sorted(c.markers, key=lambda m: m.id)]}
     if c.hall is not None:
         h = c.hall
         out['hall'] = {'x_min': h.x_min, 'x_max': h.x_max, 'y_min': h.y_min, 'y_max': h.y_max,

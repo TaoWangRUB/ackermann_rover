@@ -16,6 +16,9 @@ so that a file written for a later version is not half understood.
       list:
         - {id: 1, x: 2.0, y: 0.0, z: 0.25, facing_deg: 180}
 
+markers is optional: a course without markers has no such section or an empty
+list (dictionary and size_m are then not needed).
+
 x, y, z: centre of the marker's printed face in the course frame (z = height
 above the floor). facing_deg: direction the face looks at (yaw of its outward
 normal) in the course frame; the face is vertical.
@@ -285,7 +288,7 @@ class Track:
 class Course:
     name: str
     frame_id: str
-    dictionary: str
+    dictionary: str   # '' and sizes 0 when a course without markers does not give them
     size_m: float
     max_range_m: float
     markers: List[Marker] = field(default_factory=list)
@@ -373,24 +376,29 @@ def parse_course(data, path='') -> Course:
                              _number(wp.get('y', 0.0), 'sim.world_pose.y'),
                              math.radians(_number(wp.get('yaw_deg', 0.0), 'sim.world_pose.yaw_deg')))
 
+    # No section or an empty list: a course without markers.
     m = data.get('markers')
     if m is None:
-        raise CourseError('course: markers are missing')
+        m = {'list': []}
     _only_keys(m, {'dictionary', 'size_m', 'max_range_m', 'list'}, 'markers')
-    names = dict(DICTIONARIES)
-    dictionary = m.get('dictionary')
-    if dictionary not in names:
-        raise CourseError(f'markers.dictionary: {dictionary!r} is not one of {sorted(names)}')
-    size = _number(m.get('size_m'), 'markers.size_m')
-    if size <= 0.0:
-        raise CourseError('markers.size_m must be > 0')
-    max_range = _number(m.get('max_range_m', size * DEFAULT_RANGE_PER_SIZE), 'markers.max_range_m')
-    if max_range <= 0.0:
-        raise CourseError('markers.max_range_m must be > 0')
-
     items = m.get('list')
-    if not isinstance(items, list) or not items:
-        raise CourseError('markers.list: expected a non-empty list')
+    if not isinstance(items, list):
+        raise CourseError('markers.list: expected a list')
+    names = dict(DICTIONARIES)
+    dictionary, size, max_range = '', 0.0, 0.0
+    if items or 'dictionary' in m:
+        dictionary = m.get('dictionary')
+        if dictionary not in names:
+            raise CourseError(f'markers.dictionary: {dictionary!r} is not one of {sorted(names)}')
+    if items or 'size_m' in m:
+        size = _number(m.get('size_m'), 'markers.size_m')
+        if size <= 0.0:
+            raise CourseError('markers.size_m must be > 0')
+    if items or 'max_range_m' in m:
+        max_range = _number(m.get('max_range_m', size * DEFAULT_RANGE_PER_SIZE), 'markers.max_range_m')
+        if max_range <= 0.0:
+            raise CourseError('markers.max_range_m must be > 0')
+
     markers, seen = [], set()
     for i, it in enumerate(items):
         what = f'markers.list[{i}]'

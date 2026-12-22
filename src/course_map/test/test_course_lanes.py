@@ -454,6 +454,44 @@ def test_format1_still_loads(tmp_path):
         parse_course(d)                          # format 1 knows no roads
 
 
+def markerless_hall(tmp_path, how):
+    d = hall_dict()
+    if how == 'absent':
+        del d['markers']
+    else:
+        d['markers']['list'] = []
+    path = tmp_path / 'hall.yaml'
+    path.write_text(yaml.safe_dump(d))
+    return str(path)
+
+
+@pytest.mark.parametrize('how', ['absent', 'empty'])
+def test_hall_without_markers(tmp_path, how):
+    """The hall with no markers: the same lanes, route graph and hall, no plate anywhere."""
+    pytest.importorskip('cv2')
+    out = gen.generate(markerless_hall(tmp_path, how), str(tmp_path / 'no'), SHELL)
+    ref = gen.generate(HALL, str(tmp_path / 'ref'), SHELL)
+    assert set(ref) - set(out) == {'rtabmap_params'} and not set(out) - set(ref)
+    assert not os.path.exists(tmp_path / 'no' / 'rtabmap_markers.yaml')
+    lanes, ref_lanes = json.load(open(out['lane_map'])), json.load(open(ref['lane_map']))
+    assert ref_lanes.pop('markers')['list'] and not lanes.pop('markers', {}).get('list')
+    assert lanes == ref_lanes
+    assert open(out['route_graph']).read() == open(ref['route_graph']).read()
+
+    def models(path):
+        return {m.get('name') for m in ET.parse(path).getroot().find('world').findall('model')}
+    plates = {n for n in models(ref['world']) if n.startswith('course_marker_')}
+    assert len(plates) == len(load_course(HALL).markers)
+    assert models(out['world']) == models(ref['world']) - plates
+
+    def params(path):
+        return yaml.safe_load(open(path))['/**']['ros__parameters']
+    loc, ref_loc = params(out['localizer_params']), params(ref['localizer_params'])
+    # The semantic map (what the lane node takes as hiding the floor) has no plate.
+    assert 'marker' not in loc['semantic_kinds']
+    assert loc['semantic_kinds'] == [k for k in ref_loc['semantic_kinds'] if k != 'marker']
+
+
 # ---------------------------------------------------------------------------
 # Lane map
 # ---------------------------------------------------------------------------

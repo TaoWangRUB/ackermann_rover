@@ -44,12 +44,23 @@ protected:
     fs::remove_all(dir_, ec);
   }
 
-  // The generator's files for the hall course, as robot_bringup makes them.
-  std::string generate_hall() const
+  // The generator's files for the hall course, as robot_bringup makes them;
+  // markers false: for the hall with its markers section taken out.
+  std::string generate_hall(bool markers = true) const
   {
     const std::string src = COURSE_MAP_SOURCE_DIR;
+    std::string course = src + "/config/courses/hall.yaml";
+    if (!markers) {
+      const std::string bare = (dir_ / "hall_without_markers.yaml").string();
+      const std::string strip = "python3 -c \"import yaml; d = yaml.safe_load(open('" + course +
+        "')); del d['markers']; yaml.safe_dump(d, open('" + bare + "', 'w'))\"";
+      if (std::system(strip.c_str()) != 0) {
+        return "";
+      }
+      course = bare;
+    }
     const std::string cmd = "PYTHONPATH='" + src + "':\"$PYTHONPATH\" python3 '" + src +
-      "/scripts/course_gen' '" + src + "/config/courses/hall.yaml' --out-dir '" + dir_.string() +
+      "/scripts/course_gen' '" + course + "' --out-dir '" + dir_.string() +
       "' --no-preview > '" + (dir_ / "course_gen.log").string() + "' 2>&1";
     if (std::system(cmd.c_str()) != 0) {
       return "";
@@ -189,5 +200,59 @@ TEST_F(CourseLocalizerParams, EmptyTopicPublishesNothingAndTheNodeStillStarts)
     EXPECT_EQ(localizer->get_parameter("semantic_map_topic").as_string(), "");
     // Nothing else on the test's domain publishes the default topic.
     EXPECT_EQ(localizer->count_publishers("/semantic_map/markers"), 0u);
+  }
+}
+
+TEST_F(CourseLocalizerParams, HallWithoutMarkersLoadsAndItsMapHasNoPlate)
+{
+  // The generator's file for a course without markers in the real node: it
+  // starts with use_markers false, and the map the lane node takes the plates
+  // that hide the floor from has none.
+  const std::string params_file = generate_hall(false);
+  ASSERT_FALSE(params_file.empty()) << "course_gen failed, see " << (dir_ / "course_gen.log");
+  class_loader::ClassLoader loader(COURSE_MAP_COMPONENTS_LIB);
+  std::string factory_name;
+  for (const auto & name : loader.getAvailableClasses<rclcpp_components::NodeFactory>()) {
+    if (name.find("course_map::CourseLocalizer") != std::string::npos) {
+      factory_name = name;
+    }
+  }
+  ASSERT_FALSE(factory_name.empty());
+  {
+    auto factory = loader.createInstance<rclcpp_components::NodeFactory>(factory_name);
+    const std::string topic = "/test_semantic_bare_" + std::to_string(getpid());
+    auto options = [&](const std::string & use_markers) {
+        rclcpp::NodeOptions o;
+        o.arguments({"--ros-args", "--params-file", params_file, "-p", "use_markers:=" + use_markers,
+            "-p", "semantic_map_topic:=" + topic, "-p", "labels_topic:=" + topic + "_labels",
+            "-p", "status_topic:=" + topic + "_status"});
+        return o;
+      };
+    // With markers in use there is nothing to find the position from.
+    EXPECT_ANY_THROW(factory->create_node_instance(options("true")));
+
+    auto wrapper = factory->create_node_instance(options("false"));
+    auto localizer = std::static_pointer_cast<rclcpp::Node>(wrapper.get_node_instance());
+    ASSERT_TRUE(localizer);
+    EXPECT_TRUE(localizer->get_parameter("marker_ids").as_integer_array().empty());
+    auto listener = std::make_shared<rclcpp::Node>("semantic_map_listener");
+    MarkerArray::SharedPtr got;
+    auto sub = listener->create_subscription<MarkerArray>(
+      topic, rclcpp::QoS(1).reliable().transient_local(),
+      [&got](MarkerArray::SharedPtr msg) {got = msg;});
+    rclcpp::executors::SingleThreadedExecutor exec;
+    exec.add_node(localizer);
+    exec.add_node(listener);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (!got && std::chrono::steady_clock::now() < deadline) {
+      exec.spin_some(std::chrono::milliseconds(100));
+    }
+    ASSERT_TRUE(got) << "no semantic map on " << topic;
+    std::set<std::string> ns;
+    for (const auto & m : got->markers) {
+      ns.insert(m.ns);
+    }
+    EXPECT_EQ(ns, (std::set<std::string>{"floor", "obstacle", "bay", "line", "stop_line",
+        "lane_centre", "junction_path", "place"}));
   }
 }

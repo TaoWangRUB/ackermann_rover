@@ -125,6 +125,59 @@ def test_bad_markers(marker, message):
         parse_course(d)
 
 
+def without_markers(how, d=None):
+    """A course document without markers: no section at all, an empty list, or an empty list alone."""
+    d = d or minimal()
+    if how == 'absent':
+        del d['markers']
+    elif how == 'empty':
+        d['markers']['list'] = []
+    else:
+        d['markers'] = {'list': []}
+    return d
+
+
+@pytest.mark.parametrize('how', ['absent', 'empty', 'list_only'])
+def test_course_without_markers_loads(how):
+    assert parse_course(without_markers(how)).markers == []
+
+
+@pytest.mark.parametrize('markers, message', [
+    ({'dictionary': 'DICT_APRILTAG_36h11', 'size_m': 0.2}, 'list'),                  # the list forgotten
+    ({'dictionary': 'DICT_APRILTAG_36h11', 'size_m': 0.2, 'list': {}}, 'list'),
+    ({'dictionary': 'DICT_APRILTAG_36h11', 'size_m': 0.2, 'lst': []}, 'unknown keys'),
+    ({'dictionary': 'DICT_FOO', 'size_m': 0.2, 'list': []}, 'dictionary'),           # what is given is checked
+    ({'dictionary': 'DICT_APRILTAG_36h11', 'size_m': -0.2, 'list': []}, 'size_m'),
+    ({'list': [{'id': 1, 'x': 1.0, 'y': 0.0, 'z': 0.3, 'facing_deg': 180.0}]}, 'dictionary'),
+    ([], 'mapping'),
+])
+def test_half_written_marker_section_is_refused(markers, message):
+    with pytest.raises(CourseError, match=message):
+        parse_course(minimal(markers=markers))
+
+
+@pytest.mark.parametrize('how', ['absent', 'empty', 'list_only'])
+def test_course_without_markers_gives_no_marker_files(tmp_path, how):
+    path = tmp_path / 'c.yaml'
+    path.write_text(yaml.safe_dump(without_markers(how)))
+    out = gen.generate(str(path), str(tmp_path / 'out'))
+    assert 'rtabmap_params' not in out
+    assert not os.path.exists(tmp_path / 'out' / 'rtabmap_markers.yaml')
+    loc = yaml.safe_load(open(out['localizer_params']))['/**']['ros__parameters']
+    # An empty list in a parameter file has no type, so the node gets none (its own default is empty).
+    assert not [k for k in loc if k.startswith('marker_')]
+    assert loc['course_frame'] == 'course'
+
+
+def test_format1_world_without_markers(tmp_path):
+    path = tmp_path / 'c.yaml'
+    path.write_text(yaml.safe_dump(without_markers('absent')))
+    base = tmp_path / 'base.sdf'
+    base.write_text(BASE)
+    out = gen.generate(str(path), str(tmp_path / 'out'), str(base))
+    assert 'course_marker_' not in open(out['world']).read()
+
+
 def test_bad_dictionary():
     d = minimal()
     d['markers']['dictionary'] = 'DICT_FOO'

@@ -28,13 +28,15 @@ Hardware — D435i + cuVSLAM:
       use_gazebo:=false use_sim_time:=false \\
       depth_camera:=d435i use_cuvslam_odom:=true rtabmap:=true
 
-Position on a course map from markers, in the course's hall (simulation;
-the rover starts at the course's start place):
+Position on a course map, in the course's hall (simulation; the rover starts
+at the course's start place):
   ros2 launch robot_bringup robot_bringup.launch.py \\
       depth_camera:=d435i rtabmap:=true course:=hall
 
-  With a course that has painted lines, the lines the camera sees correct
-  that position (lane_marking_localizer; lane_markings:=false = markers only).
+  The position starts at that place and is confirmed and corrected by the
+  painted lines the camera sees (lane_marking_localizer). On the rover there is
+  no start position unless course_start gives one. course_markers:=true takes
+  the position from fiducial markers.
 """
 
 import math
@@ -361,7 +363,7 @@ ARGUMENTS = [
         'course',
         default_value='',
         description='Course file (path or name in course_map/config/courses) for the '
-                    'position on the course map from markers. Empty = off. Needs rtabmap:=true. '
+                    'position on the course map. Empty = off. Needs rtabmap:=true. '
                     'In simulation: a course with a hall (sim.hall) starts its generated hall in place '
                     'of the world in gazebo_args (whose physics, plugins and light it keeps); otherwise '
                     'the markers are added to the world in gazebo_args.',
@@ -377,14 +379,15 @@ ARGUMENTS = [
         'lane_markings',
         default_value='true',
         choices=['true', 'false'],
-        description='With a course that has painted lines: correct the course position with the '
-                    'lines the colour camera sees (lane_marking_localizer; course_localizer fuses its '
-                    'poses with the marker fit). false = the marker fit alone, as before.',
+        description='With a course that has painted lines: confirm and correct the course position '
+                    'with the lines the colour camera sees (lane_marking_localizer; course_localizer fuses '
+                    'its poses). false = without them: then only course_markers:=true can confirm it.',
     ),
     DeclareLaunchArgument(
         'course_marker_survey_error',
         default_value='',
-        description='TEST SETTING, empty = off. "<sigma_m>[,<seed>]": course_localizer gets every known '
+        description='TEST SETTING, empty = off, needs course_markers:=true. '
+                    '"<sigma_m>[,<seed>]": course_localizer gets every known '
                     'marker position shifted by its own normal error (sigma_m per axis, fixed by seed, '
                     'default 1) while the simulated world keeps the true markers, as with markers '
                     'measured with a tape on a real floor.',
@@ -401,25 +404,30 @@ ARGUMENTS = [
         'course_markers_first_only',
         default_value='false',
         choices=['true', 'false'],
-        description='TEST SETTING, needs lane_markings: only the first valid marker fit counts (it '
+        description='TEST SETTING, needs course_markers:=true and lane_markings: only the first valid '
+                    'marker fit counts (it '
                     'starts course_localizer\'s filter); after it odometry and painted lines alone carry '
                     'the course position (course_localizer test_ignore_marker_fits_after_first).',
     ),
     # Start without markers (course_map change add-marker-free-course-start).
     DeclareLaunchArgument(
         'course_start',
-        default_value='markers',
-        description='With a course: where the first course position comes from. markers = the marker '
-                    'fit (as before); place:<name> = a place of the course; pose:<x>,<y>,<yaw_deg> in the '
-                    'course frame; remembered = course_pose_file; auto = remembered if valid, else markers '
-                    'if in use. Such a position is unconfirmed until the painted lines back it.',
+        default_value='',
+        description='With a course: where the first course position comes from. Empty = with '
+                    'course_markers:=true the marker fit; else in simulation the place the rover is '
+                    'spawned at, and on the rover none: the position is unknown until a place or a pose is '
+                    'given. markers = the marker fit (needs course_markers:=true); place:<name> = a place of '
+                    'the course; pose:<x>,<y>,<yaw_deg> in the course frame; remembered = course_pose_file; '
+                    'auto = remembered if valid, else markers if in use. A position not from markers is '
+                    'unconfirmed until the painted lines back it.',
     ),
     DeclareLaunchArgument(
         'course_markers',
-        default_value='true',
+        default_value='false',
         choices=['true', 'false'],
         description='With a course: false = no marker detection (RTAB-Map gets no marker parameters, so '
-                    'no tag landmarks) and course_localizer ignores landmarks (use_markers false).',
+                    'no tag landmarks) and course_localizer ignores landmarks (use_markers false). true = '
+                    'both in use (a course with markers).',
     ),
     DeclareLaunchArgument(
         'course_pose_file',
@@ -568,16 +576,38 @@ def _start_pose(course_path, files, start_arg):
     return name, wx + c * p['x'] - s * p['y'], wy + s * p['x'] + c * p['y'], yaw
 
 
-def _course_start(context, course_path, files):
-    """course_start, course_markers, course_pose_file, course_start_sigma and
-    course_start_error as course_localizer parameters ({} = as before)."""
+def _check_marker_options(context, course_path):
+    """Refuse the options that only work with markers while markers are off, and
+    markers on a course that has none: neither would do anything but wait."""
     from course_map.course import load_course
 
-    start = LaunchConfiguration('course_start').perform(context).strip() or 'markers'
+    if LaunchConfiguration('course_markers').perform(context) == 'true':
+        if not load_course(course_path).markers:
+            raise RuntimeError(f'course_markers:=true, but the course {course_path} has no markers')
+        return
+    for name, on in (('course_start', lambda v: v == 'markers'), ('course_markers_first_only', lambda v: v == 'true'),
+                     ('course_marker_survey_error', bool)):
+        value = LaunchConfiguration(name).perform(context).strip()
+        if on(value):
+            raise RuntimeError(f'{name}:={value} needs the markers, but course_markers:=false (the default): '
+                               'add course_markers:=true')
+
+
+def _course_start(context, course_path, files, spawn_place):
+    """course_start, course_markers, course_pose_file, course_start_sigma and
+    course_start_error as course_localizer parameters. spawn_place: the place the
+    simulated rover is spawned at, None without one and on the rover. No
+    start_mode among them = no start position."""
+    from course_map.course import load_course
+
+    use_markers = LaunchConfiguration('course_markers').perform(context) == 'true'
+    start = LaunchConfiguration('course_start').perform(context).strip()
+    if not start:
+        # On the rover nothing says where it stands: a pose file is of the place
+        # it was switched off at, and it may have been carried since.
+        start = 'markers' if use_markers else f'place:{spawn_place}' if spawn_place else ''
     pose_file = LaunchConfiguration('course_pose_file').perform(context).strip()
-    p = {}
-    if LaunchConfiguration('course_markers').perform(context) != 'true':
-        p['use_markers'] = False
+    p = {'use_markers': use_markers}
     mode, _, arg = start.partition(':')
 
     def numbers(text, n, what):
@@ -603,7 +633,9 @@ def _course_start(context, course_path, files):
         p['start_mode'] = mode
         pose_file = pose_file or os.path.join(
             os.path.expanduser('~'), '.ros', 'course_map', f'{load_course(course_path).name}.pose.yaml')
-    elif mode != 'markers' or arg:
+    elif start == 'markers':
+        p['start_mode'] = mode
+    elif start:
         raise RuntimeError(f'course_start:={start}: markers, place:<name>, pose:<x>,<y>,<yaw_deg>, '
                            'remembered or auto')
     if pose_file:
@@ -639,6 +671,7 @@ def _course_setup(context):
     from course_map.generate import generate, replace_world_arg, split_world_arg
 
     course_path = _resolve_course(course_arg)
+    _check_marker_options(context, course_path)
     use_gazebo = LaunchConfiguration('use_gazebo').perform(context) == 'true'
     base_world = None
     if use_gazebo:
@@ -646,7 +679,7 @@ def _course_setup(context):
         tokens, i = split_world_arg(gz_args)
         base_world = tokens[i] if i is not None else DEFAULT_WORLD
         if not os.path.isfile(base_world):
-            raise RuntimeError(f'course: the markers need a world file, {base_world!r} is none')
+            raise RuntimeError(f'course: the course needs a world file, {base_world!r} is none')
     out_dir = _course_dir()
     actions.append(RegisterEventHandler(OnShutdown(on_shutdown=[OpaqueFunction(
         function=lambda _ctx: shutil.rmtree(out_dir, ignore_errors=True))])))
@@ -657,19 +690,21 @@ def _course_setup(context):
             raise RuntimeError(f'course_race_line:=true, but there is no race line file {race_line}')
         actions.append(LogInfo(msg=f'course: the route runs along the race line {race_line}'))
     files = generate(course_path, out_dir, base_world, preview=False, race_line=race_line)
+    spawn_place = None
     if use_gazebo:
         actions.append(SetLaunchConfiguration('gazebo_args', replace_world_arg(gz_args, files['world'])))
         start = _start_pose(course_path, files, LaunchConfiguration('start').perform(context).strip())
         if start is not None:
-            name, sx, sy, syaw = start
+            spawn_place, sx, sy, syaw = start
             actions += [SetLaunchConfiguration('x', f'{sx:.4f}'), SetLaunchConfiguration('y', f'{sy:.4f}'),
                         SetLaunchConfiguration('yaw', f'{syaw:.6f}'),
-                        LogInfo(msg=f'course: the rover starts at place {name}: Gazebo world '
+                        LogInfo(msg=f'course: the rover starts at place {spawn_place}: Gazebo world '
                                     f'x {sx:.3f} y {sy:.3f} yaw {math.degrees(syaw):.1f} deg')]
-    start_params = _course_start(context, course_path, files)
-    marker_free = start_params.get('start_mode', 'markers') != 'markers' or 'use_markers' in start_params
-    actions.append(SetLaunchConfiguration('course_marker_params_file', EMPTY_RTABMAP_PARAMS
-                                          if 'use_markers' in start_params else files['rtabmap_params']))
+    start_params = _course_start(context, course_path, files, spawn_place)
+    use_markers = start_params['use_markers']
+    marker_free = start_params.get('start_mode') != 'markers'
+    actions.append(SetLaunchConfiguration('course_marker_params_file', files['rtabmap_params']
+                                          if use_markers else EMPTY_RTABMAP_PARAMS))
     if 'route_graph' in files:
         # Nav2 then runs the route server and drives goals along the lanes
         # (nav2_bringup.launch.py route_graph; the user's nav2_bt_xml still wins).
@@ -678,11 +713,18 @@ def _course_setup(context):
     actions.append(LogInfo(msg=f'course: {course_path} -> {out_dir} '
                                f'(sim odometry starts at {"zero" if latch else "the world pose"})'))
     if LaunchConfiguration('rtabmap').perform(context) != 'true':
-        actions.append(LogInfo(msg='course: rtabmap:=false, so no landmarks: the position stays unknown'))
+        actions.append(LogInfo(msg='course: rtabmap:=false, so no map -> odom and no landmarks: '
+                                   'course -> map is not sent'))
     use_sim_time = LaunchConfiguration('use_sim_time').perform(context) == 'true'
     localizer_overrides = {'use_sim_time': use_sim_time, **start_params}
     if marker_free:
         actions.append(LogInfo(msg=f'course: start without markers: {start_params}'))
+    if 'start_mode' not in start_params:
+        why = ('the rover is not spawned at a place of the course' if use_gazebo else
+               'on the rover none is assumed, and a remembered one only with course_start:=auto or remembered')
+        actions.append(LogInfo(msg=f'course: no start position ({why}): the position is unknown until one is '
+                                   'given: course_start:=place:<name> or pose:<x>,<y>,<yaw_deg> at the start, '
+                                   'or a pose on /course_localizer/initial_pose'))
 
     # Test setting: known marker positions as measured with a tape.
     from course_map.generate import localizer_params, parse_survey_error, survey_error
@@ -737,7 +779,7 @@ def _course_setup(context):
             actions.append(LogInfo(msg='course: TEST SETTING course_markers_first_only: after the first '
                                        'marker fit only odometry and lines'))
         actions.append(LogInfo(msg=f'course: {lines} painted lines; the lines seen on {image_topic} '
-                                   'correct the course position (lane_markings:=false = markers only)'))
+                                   'correct the course position (lane_markings:=false = without them)'))
         # The fit rate only when the launch names one (the race profile); else the node's own.
         rate = LaunchConfiguration('lane_fit_rate_hz').perform(context).strip()
         lane_rate = {'max_rate_hz': float(rate)} if rate else {}
@@ -765,10 +807,12 @@ def _course_setup(context):
         actions.append(LogInfo(msg='course: lane_markings:=false, the course position from the markers alone'))
     if marker_free and not lane_on:
         why = 'lane_markings:=false' if lines > 0 else 'the course has no painted lines'
-        if 'use_markers' in start_params:
+        if not use_markers:
+            until = ('it stays unconfirmed from the start prior and becomes unknown once its uncertainty passes '
+                     'the search window' if 'start_mode' in start_params else
+                     'it is unknown, and one given later stays unconfirmed')
             actions.append(LogInfo(msg=f'course: start without markers and without lane poses ({why}): the '
-                                       'position can never be confirmed (it stays unconfirmed from the start '
-                                       'prior and becomes unknown once its uncertainty passes the search window)'))
+                                       f'position can never be confirmed ({until})'))
         else:
             actions.append(LogInfo(msg=f'course: no lane poses ({why}): only a marker fit can confirm the '
                                        'position'))
