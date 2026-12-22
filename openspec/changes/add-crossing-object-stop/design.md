@@ -153,13 +153,57 @@ and the braking phase: 0 of 6 (contact or about 0 m). No line in 3 laps, `follow
   being followed), or on the inside of a curve toward the field's edge; on the D435, a walker
   whose lane-side neighbour ray has no depth (open background) would always be dropped. Not
   tested. The costmap stop and the collision monitor remain.
+  - Measured 2026-12-22 in the watch's tests (standalone build, camera model; not the simulator):
+    a 0.05 m pole 0.20 m from the lane centre, 0.8 / 0.6 / 0.4 m before the spec's walker at
+    2.0 m/s: the line comes 0.90 / 1.10 / 1.20 s after the start, 1.38 / 0.99 / 0.76 m ahead,
+    against 0.60 s and 1.99 m without the pole. Late, not missing: the walker is outside the band
+    each time. With the rule off on the same scans: 1.58 to 2.08 m ahead, with the approach speed
+    off (0.13 to 0.25 m/s for 0.15). Test `DISABLED_WalkerBehindAPoleNearerTheLaneGetsALineInTime`
+    (bound 1.5 m, that of the parked-van test); the rule and its constants are unchanged.
+  - Inside of the r 2.2 m curve at 2.0 m/s: the rule does not hide the walker, line 1.54 m ahead
+    or more (test `WalkerInsideTheCurveGetsALineInTime`, margin 0.04 m). In the r 1.8 m curve at
+    1.34 m/s the line comes 0.89 m ahead, with the rule on or off: the camera's field, not the
+    rule. Whether 0.89 m is too late rests on the Budget's arithmetic, not on a measured stop
+    (test `DISABLED_WalkerInsideTheTighterCurveGetsALineInTime`).
+  - Rays without a return given as NaN instead of infinity: the spec's walker gets no line at
+    all, 1.99 m ahead with the rule off (scratch run only, `f5_curve_and_other_scratch.txt`; no
+    test). This is the open-background case above; the simulated hall's walls give a return.
 - **Scan rate and latency:** the watch needs 6 scans within 0.35 s (about 17 Hz or more) and drops
   a track whose newest place is older than 0.35 s; the session's `/scan` runs at 17-23 per
   simulated second. Neither is checked or logged.
 - **During a pass** the watched strip follows the lane centre, not the trajectory being driven.
 - **Scans retried after a TF failure** go back to the front of the queue, so a track's places can
   be out of time order: a line can be missed or late (review, read from code; not seen in a run).
+  - Fixed 2026-12-22 in the watch (`addScan` inserts a place at its time's position). Measured
+    with the plugin's queue modelled in the watch's tests (standalone build): of 333 outages 33
+    deliver scans out of order and 2 set the line one cycle late before the fix (0.70 s, 1.80 m
+    instead of 0.60 s, 1.99 m), none after. Needs the transform to arrive while a cycle's loop
+    runs; how often that happens in a session is not measured. The package's tests with the fix: 277 tests,
+    0 failures in a RoboStack Jazzy environment (not the container).
 - A line with lane borrowing on is not tested (no crossing ran with borrowing).
+  - Tested 2026-12-22 in the closed loop of `test_run_out.cpp` (the simulator's parameters, an
+    11.5 m straight, borrowing as the launch sets it for the hall; RoboStack environment, not the
+    container; the collision monitor is not modelled). The requirement holds: while a line is set
+    no pass starts and no sample of the outline touches it (`BorrowingOnNoPassStartsWhileTheLineIsSet`;
+    with a line only as wide as the own band 12 of its 16 runs fail, and the other four cases do
+    not notice that). With scans 0.2 s late, with the walker from the oncoming side, and with the
+    default sight the rover waits and drives on after the walker (4 tests, nearest 0.136 m).
+  - **FINDING, open (task 4.7).** With no oncoming traffic assumed (`borrow_oncoming_speed_mps` 0)
+    and scans without latency the rover touches the spec's walker from the right in 22 of 72 runs
+    (starts 4.00 / 3.71 / 3.40 m before it: 12 / 8 / 2 of 12 each; nearer: none) and in 5 of 16
+    with a box ahead. One run (period 0.05 s, start 3.71 m): line set 0.85 s after the walker
+    starts, 2.05 m ahead; the walker enters the band at 1.56 s; line gone at 2.35 s; in that cycle
+    the own lane counts as blocked for 1.50 s and a pass starts, base_link 0.85 m before the
+    walker; contact at 3.96 s at 0.50 m/s; the walker is across at 4.05 s. Read from the code: the
+    stop lines and the costmap hits are one collision test (`frenet_pursuit_controller.cpp:1111-1117`),
+    so the time blocked by the line counts toward `confirm_s` (`frenet_pursuit.cpp:648-657`); the
+    watch ignores hits inside the band (`run_out_watch.cpp:213`), so the track stops qualifying
+    when the walker enters it and the line goes `run_out_hold_s` (0.6 s) later, while the walker
+    needs about 2.5 s to cross; then only the walker's cells block, the block is already
+    confirmed, and the pass starts at once (`frenet_pursuit.cpp:810-815`). Nothing there knows
+    where the walker is heading. Why 0.1 to 0.2 s of scan latency avoids it was not traced. The
+    simulator's lines were set 1.75-2.11 m ahead (As built), the failing runs' 2.05-2.12 m: a
+    session with `--no-oncoming-traffic` could show it (hypothesis). Nothing was changed for it.
 - **False stops.** A standing object whose nearest hit changes as the view changes (a round or
   slanted object) looks like motion. The tests cover a box seen from a moving camera on the
   straight and in a curve; the simulator runs must show laps and the lane-borrow scenarios
