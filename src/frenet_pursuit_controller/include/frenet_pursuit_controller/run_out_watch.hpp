@@ -37,7 +37,9 @@
 //   side; a face parallel to the lane, whose nearest hit falls anywhere along it with the depth
 //   noise, stays in view.
 // - Groups are matched from scan to scan to the track whose last place is nearest (within
-//   match_m). A track keeps its places (costmap frame) of the last window_s.
+//   match_m). A track keeps its places (costmap frame) of the last window_s, in the order of the
+//   scans' times also when a scan is given after a newer one (the plugin tries a scan whose
+//   transform was not there yet again in the next cycle).
 // - At each cycle every kept place is projected with the cycle's reference (D3), so a correction
 //   of the transform moves all of them together and gives no motion. The approach speed is minus
 //   the least-squares slope of the gap (distance from the lane centre less the band). A track is

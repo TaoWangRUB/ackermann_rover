@@ -63,6 +63,10 @@ std::vector<hall::Piece> crossingRoute()
   };
 }
 
+/// An 11.5 m straight along the top straight's lane centre, the start 6.5 m before the walker: room
+/// for a pass through the oncoming lane (left, its centre at y 1.80), with no junction near.
+std::vector<hall::Piece> straightRoute() {return {hall::straight(6.0, kLaneY, M_PI, 11.5)};}
+
 struct Crossing
 {
   std::string name;
@@ -71,6 +75,10 @@ struct Crossing
   double walker_y{0.0};
   std::vector<obstacles::Rect> standing;
   bool walks{true};
+  double side{1.0};                 ///< the walker's side: 1 right (y above the lane), -1 left
+  bool straight{false};             ///< on straightRoute() instead of crossingRoute()
+  bool borrow{false};               ///< lane borrowing on
+  double oncoming_mps{0.0};         ///< borrow_oncoming_speed_mps (0: no oncoming traffic assumed)
 };
 
 Crossing nearside()
@@ -111,6 +119,21 @@ struct Out
   int lines_set{0};
   double max_approach_standing{-1e9};   ///< the largest approach before the walker starts
   double min_standing_body{1e9};        ///< the outline to the standing boxes
+  // Lane borrowing. Times after t0 (t_borrow: the first borrow's start; before t0 negative).
+  double t_crossed{-1.0};       ///< the walker's far face leaves the band on the other side
+  double t_past{-1.0};          ///< the outline's front reaches the walker's near side
+  double t_line_last{-1.0};     ///< the last control cycle with a stop line set
+  int line_touched{0};          ///< samples whose outline touches a stop line that is set
+  double min_line_body{1e9};    ///< the smallest distance of the outline to one
+  int footprint_hits{0};        ///< samples with the costmap's footprint in the walker or a box
+  int borrows{0};
+  int backs{0};
+  int given_up{0};
+  int borrows_with_line{0};     ///< borrows started while a stop line was set
+  double t_borrow{-99.0};
+  double left_with_line{-1e9};  ///< the outline's left-most corner from the lane centre, line set
+  double left_most{-1e9};
+  double right_most{-1e9};
   LapResult lap;
 };
 
@@ -146,8 +169,18 @@ Out runCrossing(
   double costmap_latency_s = 0.0)
 {
   Out out;
-  const auto route = crossingRoute();
-  const SimConfig cfg = chainConfig(period, seed);
+  const auto route = sc.straight ? straightRoute() : crossingRoute();
+  SimConfig cfg = chainConfig(period, seed);
+  LaneBorrowParams & lb = cfg.controller.borrow;
+  if (sc.borrow) {
+    // As the launch file sets it for the hall, no oncoming traffic assumed (test_lane_borrow's
+    // withBorrow) unless the case sets oncoming_mps: a pass needs no sight beyond the box, so
+    // nothing but the line keeps the rover from going round.
+    lb.enabled = true;
+    lb.lane_width_m = 0.40;
+    lb.line_width_m = 0.02;
+    lb.oncoming_speed_mps = sc.oncoming_mps;
+  }
   ReferenceLine ref;
   ref.build(hall::routePath(route), cfg.controller.reference);
   camera::CameraParams cp;
@@ -163,7 +196,9 @@ Out runCrossing(
   const auto walkerAt = [&sc, &out](double t) {
       double y = sc.walker_y;
       if (sc.walks && out.started) {
-        y = std::max(1.40, sc.walker_y - 0.15 * (t - out.t0));
+        const double walked = 0.15 * (t - out.t0);
+        y = sc.side > 0.0 ? std::max(1.40, sc.walker_y - walked) :
+          std::min(2.0 * kLaneY - 1.40, sc.walker_y + walked);
       }
       return obstacles::box(sc.walker_x, y, 0.0, 0.10, 0.10);
     };
@@ -199,8 +234,23 @@ Out runCrossing(
       return costmapOf().footprintHits(x, y, yaw) ||
              (watch_on && watch->touches(camera::footprintPolygon(x, y, yaw)));
     };
+  double cycle_t = 0.0;
+  if (sc.borrow) {
+    // The plugin's band and view checks (test_lane_borrow's drive()).
+    const obstacles::Footprint band = obstacles::footprint(lb.pass_clearance_m);
+    hooks.in_band = [&, band](double x, double y, double yaw) {
+        const auto v = obstacles::footprintVertices(x, y, yaw, band);
+        return costmapOf().footprintHits(x, y, yaw, band) ||
+               (watch_on && watch->touches(std::vector<Point2>(v.begin(), v.end())));
+      };
+    hooks.in_view = [&](double x, double y, double yaw) {return cam->inView(x, y, cycle_t, yaw);};
+    hooks.in_view_recent = [&](double x, double y, double yaw) {
+        return cam->inView(x, y, cycle_t, yaw, lb.oncoming_view_recent_s);
+      };
+  }
   hooks.on_cycle = [&](double t, const Pose2 & truth, const Pose2 & meas, double v_meas) {
       (void)truth;
+      cycle_t = t;
       if (cycles++ % 2 == 0) {
         cam->updateCostmap();
         late->updateCostmap();
@@ -217,6 +267,12 @@ Out runCrossing(
       c.front = fp.front;
       c.rear = fp.rear;
       c.half_width = fp.half_width;
+      if (sc.borrow) {
+        c.road_half_width = std::max(1.5 * lb.lane_width_m + lb.line_width_m,
+            fp.half_width + watch->params().width_m);
+        c.oncoming = true;
+        c.oncoming_left = lb.oncoming_left;
+      }
       watch->beginCycle(c);
       for (const auto & q : cam->queued()) {
         watch->addScan(q.t, q.sensor.x, q.sensor.y, q.sensor.yaw, q.rays);
@@ -225,6 +281,9 @@ Out runCrossing(
       const RunOutEvents ev = watch->evaluate(t);
       if (!out.started) {
         out.max_approach_standing = std::max(out.max_approach_standing, ev.max_approach_mps);
+      }
+      if (out.started && !watch->lines().empty()) {
+        out.t_line_last = t - out.t0;
       }
       for (const auto & l : ev.set) {
         ++out.lines_set;
@@ -239,6 +298,15 @@ Out runCrossing(
   Pose2 last_true{0.0, 0.0, 0.0};
   double v_cmd_top = 0.0;
   hooks.on_result = [&](double t, const StepResult & r) {
+      if (r.borrow_started) {
+        ++out.borrows;
+        out.borrows_with_line += watch->lines().empty() ? 0 : 1;
+        if (out.t_borrow < -90.0) {
+          out.t_borrow = out.started ? t - out.t0 : -1.0;
+        }
+      }
+      out.backs += r.back_in_lane ? 1 : 0;
+      out.given_up += r.pass_given_up ? 1 : 0;
       if (!out.started) {
         return;
       }
@@ -280,11 +348,38 @@ Out runCrossing(
       for (const auto & b : sc.standing) {
         out.min_standing_body = std::min(out.min_standing_body, obstacles::distance(body, b));
       }
+      const obstacles::Rect padded = obstacles::footprintRect(p);
+      bool in_box = sc.walks && obstacles::overlap(padded, w);
+      for (const auto & b : sc.standing) {
+        in_box = in_box || obstacles::overlap(padded, b);
+      }
+      out.footprint_hits += in_box ? 1 : 0;
+      for (const auto & c : body.corners()) {
+        out.left_most = std::max(out.left_most, kLaneY - c.y);
+        out.right_most = std::max(out.right_most, c.y - kLaneY);
+        if (!watch->lines().empty()) {
+          out.left_with_line = std::max(out.left_with_line, kLaneY - c.y);
+        }
+      }
+      for (const auto & l : watch->lines()) {
+        const obstacles::Rect line{0.5 * (l.a.x + l.b.x), 0.5 * (l.a.y + l.b.y),
+          std::atan2(l.b.y - l.a.y, l.b.x - l.a.x), 0.5 * std::hypot(l.b.x - l.a.x, l.b.y - l.a.y),
+          0.0};
+        const double gap = obstacles::distance(body, line);
+        out.line_touched += gap <= 0.0 ? 1 : 0;
+        out.min_line_body = std::min(out.min_line_body, gap);
+      }
       if (!out.started) {
         return;
       }
       const double rel = t - out.t0;
-      const double face = w.cy - w.hw - kLaneY;
+      const double face = sc.side * (w.cy - kLaneY) - w.hw;
+      if (out.t_crossed < 0.0 && face + 2.0 * w.hw <= -fp.half_width) {
+        out.t_crossed = rel;
+      }
+      if (out.t_past < 0.0 && p.x - obstacles::kFront < w.cx + w.hl) {
+        out.t_past = rel;
+      }
       if (out.t_band < 0.0 && face <= fp.half_width) {
         out.t_band = rel;
         out.band_dist = p.x - w.cx;
@@ -307,7 +402,7 @@ Out runCrossing(
       }
       if (out.t_stand >= 0.0 && out.t_drive_on < 0.0 && v > 0.1) {
         out.t_drive_on = rel;
-        out.walker_face_drive_on = w.cy + w.hw - kLaneY;
+        out.walker_face_drive_on = sc.side * (w.cy - kLaneY) + w.hw;
       }
     };
   out.lap = runLap({route}, cfg, simChain(period), 60.0, LapStart(), hooks);
@@ -382,6 +477,217 @@ TEST_F(RunOutClosedLoop, CrossingWalkerIsStoppedFor)
         }
       }
     }
+  }
+}
+
+// ------------------------------------------------------------------------------------------------
+// The crossing with lane borrowing on (task 4.5; proposal: "Lane borrowing does not go round a stop
+// line"), on a straight with room for a pass, the scenarios' walker.
+namespace
+{
+
+/// The walker as nearside's: 0.42 m from the lane centre (0.233 m outside the band) on its side,
+/// until base_link is ahead_m before it. box_after_m > 0: a 0.20 m box stands in the own lane, its
+/// centre that far beyond the walker's.
+Crossing borrowCrossing(double side, double ahead_m, double box_after_m = 0.0)
+{
+  Crossing sc{"borrowing on", 6.5 - ahead_m, -0.50, kLaneY + side * 0.42, {}, true, side, true,
+    true};
+  if (box_after_m > 0.0) {
+    sc.standing.push_back(obstacles::box(-0.50 - box_after_m, kLaneY, 0.0, 0.20, 0.20));
+  }
+  return sc;
+}
+
+void printBorrow(const std::string & label, const Out & o)
+{
+  print(label, o);
+  std::printf("[run-out %s] %s after %.2f m | last line t0+%s s, samples on a line %d, outline to "
+    "a line %.3f m | walker across t0+%s s, rover's front at its station t0+%s s | borrows %d back "
+    "%d given up %d, first t0%+.2f s, with a line set %d | left-most corner %.3f m (with a line "
+    "set %.3f), right-most %.3f | outline to the boxes %.3f m, footprint in the walker or a box %d "
+    "samples\n", label.c_str(), o.finished ? "goal" : "NO GOAL", o.lap.driven_m,
+    num(o.t_line_last).c_str(), o.line_touched, o.min_line_body, num(o.t_crossed).c_str(),
+    num(o.t_past).c_str(), o.borrows, o.backs, o.given_up, o.t_borrow, o.borrows_with_line,
+    o.left_most, o.left_with_line, o.right_most, o.min_standing_body, o.footprint_hits);
+}
+
+/// The safe outcome, written down before the first run (2026-12-22), 2.0 m/s, the watch on:
+/// - a stop line is set before the walker's near face is in the band;
+/// - no contact: the outline at least 0.05 m from the walker (the scenarios' min_clearance_m, as in
+///   CrossingWalkerIsStoppedFor), and the costmap's footprint (the polygon the collision monitor
+///   approaches with; the monitor itself is not modelled) at no sample in the walker or a box;
+/// - the line is not gone round: the outline touches it at no sample while it is set. It spans both
+///   lanes, so the rover does not pass the walker's station through either;
+/// - the rover drives on after the walker has crossed: its front reaches the walker's station only
+///   once the walker's far face has left the band on the other side and the last line is gone;
+/// - the goal is reached, the outline never beyond the road's edge lines (0.59 m left, 0.19 m
+///   right).
+void expectSafeBorrowCrossing(const Out & o)
+{
+  ASSERT_GE(o.t_line, 0.0);
+  EXPECT_LT(o.t_line, o.t_band);
+  EXPECT_GE(o.min_body, 0.05);
+  EXPECT_EQ(o.footprint_hits, 0);
+  EXPECT_EQ(o.line_touched, 0);
+  ASSERT_GE(o.t_crossed, 0.0);
+  EXPECT_GT(o.t_past, o.t_crossed);
+  EXPECT_GT(o.t_past, o.t_line_last);
+  EXPECT_TRUE(o.finished);
+  EXPECT_LE(o.left_most, 0.59);
+  EXPECT_LE(o.right_most, 0.19);
+}
+
+}  // namespace
+
+namespace
+{
+
+/// One run per case, checked against the safe outcome.
+void borrowRun(const std::string & what, const Crossing & sc, double latency, double period,
+  unsigned seed)
+{
+  char label[160];
+  std::snprintf(label, sizeof(label), "borrowing on, %s, trigger %.2f m, scan latency %.1f s, "
+    "period %.3f s, seed %u", what.c_str(), sc.trigger_m, latency, period, seed);
+  const Out o = runCrossing(sc, true, period, seed, latency);
+  printBorrow(label, o);
+  SCOPED_TRACE(label);
+  expectSafeBorrowCrossing(o);
+}
+
+}  // namespace
+
+// The walker from the right with nothing else on the road. The scans 0.2 s late, as in
+// CrossingWalkerIsStoppedFor (with that delay the model brakes as the simulator did); with the
+// scans at once the same crossing fails:
+// DISABLED_BorrowingOnGoesRoundTheWalkerOnceTheLineIsGone.
+TEST_F(RunOutClosedLoop, BorrowingOnWalkerFromTheRightIsWaitedFor)
+{
+  for (const double ahead : {3.71, 2.7}) {
+    for (const double period : kPeriods) {
+      for (const unsigned seed : {1u, 2u}) {
+        borrowRun("walker from the right", borrowCrossing(1.0, ahead), 0.2, period, seed);
+      }
+    }
+  }
+}
+
+// The same with a box in the own lane 0.8 m beyond the walker. The box alone starts a pass through
+// the oncoming lane (checked first), so borrowing has a reason to go round.
+TEST_F(RunOutClosedLoop, BorrowingOnWalkerBeforeABoxIsWaitedFor)
+{
+  for (const double period : kPeriods) {
+    Crossing box_alone = borrowCrossing(1.0, 3.71, 0.8);
+    box_alone.walks = false;
+    box_alone.walker_x = 50.0;   // out of the way
+    const Out alone = runCrossing(box_alone, true, period, 1);
+    printBorrow("borrowing on, the box alone", alone);
+    EXPECT_TRUE(alone.finished);
+    EXPECT_EQ(alone.borrows, 1);
+    EXPECT_EQ(alone.backs, 1);
+    EXPECT_EQ(alone.lines_set, 0);
+    EXPECT_EQ(alone.footprint_hits, 0);
+    for (const double ahead : {3.71, 2.7}) {
+      for (const unsigned seed : {1u, 2u}) {
+        borrowRun("walker from the right, box behind it", borrowCrossing(1.0, ahead, 0.8), 0.2,
+          period, seed);
+      }
+    }
+  }
+}
+
+// The walker from the oncoming lane's side, without and with the box, the scans at once and 0.2 s
+// late.
+TEST_F(RunOutClosedLoop, BorrowingOnWalkerFromTheOncomingSideIsWaitedFor)
+{
+  for (const double box : {0.0, 0.8}) {
+    for (const double latency : {0.0, 0.2}) {
+      for (const double ahead : {3.71, 2.7}) {
+        for (const double period : kPeriods) {
+          borrowRun(box > 0.0 ? "walker from the left, box behind it" : "walker from the left",
+            borrowCrossing(-1.0, ahead, box), latency, period, 1);
+        }
+      }
+    }
+  }
+}
+
+// FINDING (2026-12-22, task 4.5; kept as the measure, nothing changed for it): the walker from the
+// right, the scans at once, lane borrowing on and no oncoming traffic assumed
+// (borrow_oncoming_speed_mps 0). The line itself is not gone round (no sample on it), but the
+// rover starts a pass in the cycle the line is gone, to the left, where the walker is going, and
+// touches it. One run (period 0.05 s, trigger 3.71 m, seed 1): line set t0 + 0.85 s, 2.05 m ahead;
+// last qualified as the walker comes to the band (t0 + 1.56 s), gone t0 + 2.35 s with the walker's
+// centre 0.07 m right of the lane centre; in that cycle the own lane counts as blocked for 1.50 s
+// (the line's time included; confirm_s 1.0) and the borrow starts, base_link 0.85 m before the
+// walker, room enough for a move out; contact t0 + 3.96 s at 0.50 m/s, base_link 0.15 m before
+// the walker's centre and 0.26 m left. The walker is across at t0 + 4.05 s.
+// Contact in 22 of 72 runs without the box (triggers 4.00 / 3.71 / 3.40 m: 12 / 8 / 2 of 12 each;
+// 3.0 to 2.4 m: none; periods 0.025 / 0.037 / 0.05 / 0.1 s: 8 / 6 / 5 / 3 of 18 each) and in 5 of
+// 16 with it. None in the same runs with the scans 0.1 or 0.2 s late (why was not traced), with
+// lane borrowing off, with the walker from the left, or with the plugin's default
+// borrow_oncoming_speed_mps (0.5: no sight, no pass). The collision monitor is not modelled.
+// (artifacts/ai/run-out-followups/ros_f4_*, not in git.)
+TEST_F(RunOutClosedLoop, DISABLED_BorrowingOnGoesRoundTheWalkerOnceTheLineIsGone)
+{
+  for (const double box : {0.0, 0.8}) {
+    for (const double ahead : {4.0, 3.71}) {
+      for (const double period : kPeriods) {
+        borrowRun(box > 0.0 ? "walker from the right, box behind it" : "walker from the right",
+          borrowCrossing(1.0, ahead, box), 0.0, period, 1);
+      }
+    }
+  }
+}
+
+// The part of the spec that holds in the finding's runs: "SHALL NOT pass a stop line through the
+// oncoming lane". While a line is set no pass starts and the outline does not touch it, though the
+// block is confirmed and there is room for a move out (the pass starts once the line is gone).
+// Not the whole safe outcome: see the finding above. Fails with a line as wide as the own band
+// only, which the other cases here do not notice (2026-12-22).
+TEST_F(RunOutClosedLoop, BorrowingOnNoPassStartsWhileTheLineIsSet)
+{
+  for (const double box : {0.0, 0.8}) {
+    for (const double ahead : {4.0, 3.71}) {
+      for (const double period : kPeriods) {
+        const Out o = runCrossing(borrowCrossing(1.0, ahead, box), true, period, 1);
+        char label[128];
+        std::snprintf(label, sizeof(label), "borrowing on, while the line is set, box %.1f m, "
+          "start %.2f m ahead, period %.3f s", box, ahead, period);
+        printBorrow(label, o);
+        SCOPED_TRACE(label);
+        EXPECT_GE(o.lines_set, 1);
+        EXPECT_EQ(o.borrows_with_line, 0);
+        EXPECT_EQ(o.line_touched, 0);
+      }
+    }
+  }
+}
+
+// The crossing of the finding with the plugin's default borrow_oncoming_speed_mps: the pass needs a
+// sight the camera does not have, so the rover waits for the walker and drives on in its lane.
+TEST_F(RunOutClosedLoop, BorrowingOnWithTheDefaultSightWaitsForTheWalker)
+{
+  for (const double period : kPeriods) {
+    for (const unsigned seed : {1u, 2u}) {
+      Crossing sc = borrowCrossing(1.0, 3.71);
+      sc.oncoming_mps = LaneBorrowParams{}.oncoming_speed_mps;
+      borrowRun("default sight, walker from the right", sc, 0.0, period, seed);
+    }
+  }
+}
+
+// FINDING (2026-12-22, not diagnosed): the same with the walker started 4.00 m ahead, period 0.1 s:
+// in 2 of 3 seeds a borrow starts as the line goes and the outline then leaves the road (0.66 m
+// left and 0.22 m right of the lane centre; 0.50 and 0.63 m, no goal), the walker 0.18 m away.
+// None in the other 70 of the 72 runs at that latency.
+TEST_F(RunOutClosedLoop, DISABLED_BorrowingOnWithTheDefaultSightStaysOnTheRoad)
+{
+  for (const unsigned seed : {1u, 2u, 3u}) {
+    Crossing sc = borrowCrossing(1.0, 4.0);
+    sc.oncoming_mps = LaneBorrowParams{}.oncoming_speed_mps;
+    borrowRun("default sight, walker from the right", sc, 0.0, 0.1, seed);
   }
 }
 

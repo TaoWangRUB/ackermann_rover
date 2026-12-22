@@ -255,8 +255,15 @@ void RunOutWatch::addScan(double t, double sx, double sy, double syaw, const Sca
       }
     }
     if (best >= 0) {
-      tracks_[static_cast<std::size_t>(best)].places.push_back(
-        {t, g.place.x, g.place.y, g.front.x, g.front.y});
+      // In time order: the plugin gives a scan whose transform was not there yet in a later
+      // cycle, after newer ones. The first and the last place are then still the oldest and the
+      // newest (the span, the window, the next match and the track's age are taken from them).
+      auto & places = tracks_[static_cast<std::size_t>(best)].places;
+      auto at = places.end();
+      while (at != places.begin() && (at - 1)->t > t) {
+        --at;
+      }
+      places.insert(at, Place{t, g.place.x, g.place.y, g.front.x, g.front.y});
       used[static_cast<std::size_t>(best)] = true;
     } else {
       tracks_.push_back(Track{next_id_++, {{t, g.place.x, g.place.y, g.front.x, g.front.y}}});

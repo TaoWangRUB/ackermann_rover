@@ -1,4 +1,5 @@
-// The run-out watch alone (run_out_watch.hpp; openspec change add-crossing-object-stop, task 2.2):
+// The run-out watch alone (run_out_watch.hpp; openspec change add-crossing-object-stop, tasks 2.2
+// and 4.5):
 // the rover moves along the lane centre at a fixed speed, the camera model (camera_model.hpp)
 // casts its rays against the boxes present every 1/30 s, and every control period the watch gets
 // the cycle's reference, the scans since the last cycle and is asked for its lines. The costmap's
@@ -8,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <random>
@@ -46,6 +48,16 @@ struct Case
   double range_noise_m{0.0};
   /// D20: the cycle names the oncoming lane's side (left), lane geometry of the hall.
   bool oncoming{false};
+  /// The plugin's scan queue (markQueuedScans in frenet_pursuit_controller.cpp): a queued scan
+  /// reaches the watch only when the transform at its stamp is there. tf_reach gives the newest
+  /// stamp the TF buffer serves when the cycle at time t looks up the k-th scan of its queue
+  /// (k from 0); a scan with a later stamp fails its lookup, is put back at the queue's front
+  /// (before the scans that arrive meanwhile) and tried again in the next cycle, three tries in
+  /// all, then dropped. The buffer only grows, so tf_reach must not fall from one lookup to the
+  /// next (run() checks it). None: every lookup succeeds (the scans in the order they were taken).
+  std::function<double(double t, std::size_t k)> tf_reach;
+  /// The watch's parameters (the defaults unless a case measures against others).
+  frenet_pursuit_controller::RunOutParams params;
 };
 
 struct Out
@@ -72,6 +84,11 @@ struct Out
   double strip_ahead{0.0};
   int strip_touches_own{-1};
   int strip_touches_oncoming{-1};
+  // With Case::tf_reach: scans given to the watch after one with a later stamp, lookups that
+  // failed, and scans dropped after their third failed lookup.
+  int scans_out_of_order{0};
+  int lookups_failed{0};
+  int scans_dropped{0};
 };
 
 const obstacles::Footprint kFp = obstacles::footprint();
@@ -80,7 +97,7 @@ Out run(const Case & c)
 {
   ReferenceLine ref;
   EXPECT_TRUE(ref.build(hall::routePath(c.route), ReferenceLineParams{}).empty());
-  RunOutWatch watch;
+  RunOutWatch watch(c.params);
   camera::CameraModel cam;
   Out out;
   double s = c.s_start;
@@ -92,8 +109,11 @@ Out run(const Case & c)
     double t;
     Pose2 sensor;
     frenet_pursuit_controller::ScanRays rays;
+    int tries{0};
   };
   std::vector<Scan> queued;
+  double reach_before = -std::numeric_limits<double>::infinity();
+  double newest_given = -std::numeric_limits<double>::infinity();
   std::mt19937 rng(7);
   std::normal_distribution<double> noise(0.0, 1.0);
   const double dt = 0.001;
@@ -105,7 +125,7 @@ Out run(const Case & c)
     const Pose2 base{q.x, q.y, q.theta};
     if (cam.due(t)) {
       cam.scan(t, base, c.boxes(t));
-      queued.push_back({t, cam.sensor(), cam.rays()});
+      queued.push_back({t, cam.sensor(), cam.rays(), 0});
       if (c.range_noise_m > 0.0) {
         for (auto & r : queued.back().rays.ranges) {
           if (std::isfinite(r)) {
@@ -135,14 +155,36 @@ Out run(const Case & c)
         cy.road_half_width = 1.5 * 0.40 + 0.02;
       }
       watch.beginCycle(cy);
-      for (const auto & sc : queued) {
+      std::vector<Scan> retry;
+      for (std::size_t k = 0; k < queued.size(); ++k) {
+        Scan & sc = queued[k];
+        if (c.tf_reach) {
+          const double reach = c.tf_reach(t, k);
+          EXPECT_GE(reach, reach_before - 1e-9) << "tf_reach falls at t " << t << ", lookup " << k;
+          reach_before = std::max(reach_before, reach);
+          if (sc.t > reach + 1e-9) {
+            // As the plugin: tried again in the next cycles, then dropped.
+            ++out.lookups_failed;
+            if (++sc.tries < 3) {
+              retry.push_back(sc);
+            } else {
+              ++out.scans_dropped;
+            }
+            continue;
+          }
+        }
+        if (sc.t < newest_given) {
+          ++out.scans_out_of_order;
+        }
+        newest_given = std::max(newest_given, sc.t);
         watch.addScan(sc.t, sc.sensor.x, sc.sensor.y, sc.sensor.yaw, sc.rays);
         out.max_projected = std::max(out.max_projected, watch.lastProjected());
         if (out.t_first_track < 0.0 && watch.trackCount() > 0) {
           out.t_first_track = sc.t;
         }
       }
-      queued.clear();
+      // The scans to try again stay at the queue's front, before the scans that come next.
+      queued = retry;
       const RunOutEvents ev = watch.evaluate(t);
       const double us = std::chrono::duration<double, std::micro>(
         std::chrono::steady_clock::now() - t0).count();
@@ -236,6 +278,93 @@ TEST(RunOutWatch, WalkerSetsALineWithinItsWindow)
     EXPECT_GE(o.ahead_at_line, 1.9);
     EXPECT_NEAR(o.approach_at_line, 0.15, 0.03);
     EXPECT_EQ(o.lines_set, 1);
+  }
+}
+
+// Scans retried after a transform failure (the review, task 4.5). The plugin gives the watch a
+// queued scan only when the transform at its stamp is there; a scan whose lookup fails is put
+// back at the queue's front and tried in the next cycle. The TF listener fills the buffer on its
+// own thread (tf2_ros::TransformListener's default, which nav2_costmap_2d takes), so a transform
+// can arrive while a cycle's loop over the queue runs: the lookups before it fail, the ones after
+// it succeed, and the watch gets the older scans one cycle later, after newer ones (read from the
+// plugin's code, markQueuedScans, and from the two packages' sources; not seen in a run). The
+// walker of WalkerSetsALineWithinItsWindow with such an outage: the buffer's newest transform
+// stays at the time of the cycle before t_from, and in the cycle at t_back it is filled up to the
+// present after `after` lookups (after 0: before the loop, nothing arrives out of order). Every
+// outage here ends early enough for all its scans to be with the watch when the cycle that sets
+// the line with the scans in order asks for the lines, so the watch knows the same places then
+// and only their order of arrival differs: the line must come within the same bounds.
+// (RUN_OUT_PRINT_RETRIES in the environment prints every outage's result.)
+//
+// Measured 2026-12-22 (standalone build, g++ 13.3 -O2; not in the container) with the places
+// kept in the order of arrival (main 72dbfa3): of the 333 outages here 33 give the watch scans
+// out of order and 2 fail, both with the 0.1 s period: TF out for the cycle at 0.3 s and back in
+// the cycle at 0.4 s after 4 or 5 lookups (the walker's scans of 0.300 and 0.333 s arrive after
+// those of 0.367 and 0.400 s, or those of 0.300 to 0.367 s after that of 0.400 s). The line then
+// comes at 0.70 s, 1.80 m ahead, instead of 0.60 s, 1.99 m: the track's span is taken from its
+// first and last place (read from the code). With the places in the order of their times all
+// 333 pass, the two with the line of the scans in order.
+TEST(RunOutWatch, WalkerSetsALineWithScansRetriedAfterATransformFailure)
+{
+  const auto outage = [](double t_from, double t_back, std::size_t after, double t_newest) {
+      return [t_from, t_back, after, t_newest](double t, std::size_t k) {
+               const bool out = t > t_from - 1e-9 && (t < t_back - 1e-9 ||
+                 (t < t_back + 1e-9 && k < after));
+               return out ? t_newest : t;
+             };
+    };
+  for (const double period : {0.025, 0.05, 0.1}) {
+    Case c;
+    c.route = straightLane();
+    c.s_start = 1.8;
+    c.period = period;
+    c.boxes = walker(5.0, 0.233, 0.15);
+    c.t_end = 1.4;
+    const Out in_order = run(c);
+    ASSERT_GE(in_order.t_first_track, 0.0);
+    ASSERT_GE(in_order.t_first_line, 0.0);
+    int cases = 0;
+    int with_late_scans = 0;
+    // The cycle times are multiples of the period (run() counts them up from 0).
+    const int n_line = static_cast<int>(std::lround(in_order.t_first_line / period));
+    const int n_track = static_cast<int>(std::ceil(in_order.t_first_track / period - 1e-9));
+    for (int stalled = 0; stalled <= 1; ++stalled) {
+      // The cycle whose loop the transform arrives in; the retried scans come one cycle later.
+      for (int n_back = n_track + stalled; n_back + 1 <= n_line; ++n_back) {
+        for (std::size_t after = 0; after <= 8; ++after) {
+          const double t_back = n_back * period;
+          const double t_from = (n_back - stalled) * period;
+          c.tf_reach = outage(t_from, t_back, after, t_from - period);
+          const Out o = run(c);
+          ++cases;
+          with_late_scans += o.scans_out_of_order > 0 ? 1 : 0;
+          char label[160];
+          std::snprintf(label, sizeof(label), "walker, period %.3f s, TF out from %.3f s, back "
+            "at %.3f s after %zu lookups: %d lookups failed, %d scans out of order, %d dropped",
+            period, t_from, t_back, after, o.lookups_failed, o.scans_out_of_order,
+            o.scans_dropped);
+          if (std::getenv("RUN_OUT_PRINT_RETRIES") != nullptr) {
+            print(label, o);
+          }
+          SCOPED_TRACE(label);
+          EXPECT_EQ(o.scans_dropped, 0);
+          ASSERT_GE(o.t_first_line, 0.0);
+          // The bounds of WalkerSetsALineWithinItsWindow, from the first scan that counted the
+          // walker when the scans come in order (the walker and the camera are the same).
+          EXPECT_LE(o.t_first_line - in_order.t_first_track, 0.35 + 1e-9);
+          EXPECT_GT(o.gap_at_line, 0.0);
+          EXPECT_GT(0.233 - 0.15 * o.t_first_line, 0.0);
+          EXPECT_GE(o.ahead_at_line, 1.9);
+          EXPECT_NEAR(o.approach_at_line, 0.15, 0.03);
+          EXPECT_EQ(o.lines_set, 1);
+        }
+      }
+    }
+    std::printf("[run-out watch] walker, period %.3f s, scans retried: %d outages, %d of them "
+      "gave the watch scans out of order; in order: first track %.2f s, first line %.2f s\n",
+      period, cases, with_late_scans, in_order.t_first_track, in_order.t_first_line);
+    // The sweep must hold what it is for: outages that deliver scans out of order.
+    EXPECT_GT(with_late_scans, 0);
   }
 }
 
@@ -426,6 +555,358 @@ TEST(RunOutWatch, WalkerThatStopsLosesItsLineAfterTheHold)
   const RunOutWatch w;
   EXPECT_GE(o.t_last_line, t_stop);
   EXPECT_LE(o.t_last_line, t_stop + w.params().window_s + w.params().hold_s + 0.1 + 1e-9);
+}
+
+namespace
+{
+
+/// The watch driven by hand, for the cases that ask for the lines at chosen times: the rover
+/// stands at station s of the straight lane. give(t) starts a cycle and gives the watch the
+/// camera's scans due up to t (one every 1/30 s from time 0, none after scans_until; the boxes
+/// where they are at each scan's time); ask(t) asks for the lines at t.
+struct ByHand
+{
+  ByHand(
+    double s, std::function<std::vector<obstacles::Rect>(double)> boxes_at,
+    const frenet_pursuit_controller::RunOutParams & params =
+    frenet_pursuit_controller::RunOutParams())
+  : watch(params), s(s), boxes(std::move(boxes_at))
+  {
+    EXPECT_TRUE(ref.build(hall::routePath(straightLane()), ReferenceLineParams{}).empty());
+  }
+
+  void give(double t)
+  {
+    RunOutCycle cy;
+    cy.reference = frenet_pursuit_controller::runOutReference(ref, s, s + 3.0, 0.05, 0.0, 0.0,
+        0.0);
+    cy.s_base = s;
+    cy.v = 0.0;
+    cy.front = kFp.front;
+    cy.rear = kFp.rear;
+    cy.half_width = kFp.half_width;
+    watch.beginCycle(cy);
+    const auto q = ref.at(s);
+    for (double ts = next_scan / 30.0; ts <= t + 1e-9 && ts <= scans_until + 1e-9;
+      ts = ++next_scan / 30.0)
+    {
+      cam.scan(ts, Pose2{q.x, q.y, q.theta}, boxes(ts));
+      watch.addScan(ts, cam.sensor().x, cam.sensor().y, cam.sensor().yaw, cam.rays());
+      t_newest_scan = ts;
+    }
+  }
+  RunOutEvents ask(double t) {return watch.evaluate(t);}
+  RunOutEvents cycle(double t)
+  {
+    give(t);
+    return ask(t);
+  }
+
+  RunOutWatch watch;
+  double scans_until{1e9};
+  double t_newest_scan{-1.0};
+
+private:
+  double s;
+  std::function<std::vector<obstacles::Rect>(double)> boxes;
+  ReferenceLine ref;
+  camera::CameraModel cam;
+  int next_scan{0};
+};
+
+}  // namespace
+
+// The hold from below (the review, task 4.5). WalkerThatStopsLosesItsLineAfterTheHold bounds the
+// line's life from above only: it still passes with the hold taken out of evaluate() (measured
+// 2026-12-22 on a changed copy of the watch, standalone build). The same walker and standing
+// rover, cycles every 0.05 s: once a cycle no longer refreshes the line (its track last qualified
+// in the cycle before), the line must still be there hold_s less 1 us after that cycle and be
+// gone hold_s plus 1 us after it, for three values of run_out_hold_s.
+TEST(RunOutWatch, LineStaysForTheHoldAfterItsTrackLastQualified)
+{
+  const double t_stop = (0.233 - 0.05) / 0.15;
+  const double period = 0.05;
+  const double eps = 1e-6;
+  for (const double hold : {0.3, 0.6, 1.2}) {
+    SCOPED_TRACE(hold);
+    frenet_pursuit_controller::RunOutParams params;
+    params.hold_s = hold;
+    ByHand h(3.0, walker(5.0, 0.233, 0.15, 0.0, t_stop), params);
+    double t_set = -1.0;
+    double t_qualified = -1.0;   // final once a cycle did not refresh the line
+    bool final = false;
+    bool probed_before = false;
+    bool probed_after = false;
+    double t_gone = -1.0;
+    for (int n = 0; n * period <= t_stop + 0.35 + hold + 0.5; ++n) {
+      const double t = n * period;
+      if (final && !probed_before && t > t_qualified + hold - eps) {
+        // Just inside the hold: still there, not reported gone.
+        const RunOutEvents ev = h.cycle(t_qualified + hold - eps);
+        EXPECT_EQ(h.watch.lines().size(), 1u);
+        EXPECT_TRUE(ev.gone.empty());
+        probed_before = true;
+      }
+      if (final && !probed_after && t > t_qualified + hold + eps) {
+        // Just past it: gone, reported once with the time it last qualified.
+        const RunOutEvents ev = h.cycle(t_qualified + hold + eps);
+        EXPECT_TRUE(h.watch.lines().empty());
+        ASSERT_EQ(ev.gone.size(), 1u);
+        EXPECT_DOUBLE_EQ(ev.gone.front().t_qualified, t_qualified);
+        t_gone = t_qualified + hold + eps;
+        probed_after = true;
+      }
+      const RunOutEvents ev = h.cycle(t);
+      if (!ev.set.empty()) {
+        EXPECT_LT(t_set, 0.0);   // set once
+        t_set = t;
+      }
+      if (!final && !h.watch.lines().empty()) {
+        const double tq = h.watch.lines().front().t_qualified;
+        if (tq < t - 1e-9) {
+          t_qualified = tq;
+          final = true;
+        }
+      } else if (final && !h.watch.lines().empty()) {
+        // The walker stands: its track does not qualify again.
+        EXPECT_DOUBLE_EQ(h.watch.lines().front().t_qualified, t_qualified);
+      }
+      if (final && t < t_qualified + hold - eps) {
+        EXPECT_EQ(h.watch.lines().size(), 1u) << "at " << t;
+      }
+      if (probed_after) {
+        EXPECT_TRUE(h.watch.lines().empty()) << "at " << t;
+        EXPECT_TRUE(ev.gone.empty()) << "at " << t;
+      }
+    }
+    std::printf("[run-out watch] hold %.1f s: line set at %.2f s, its track last qualified at "
+      "%.2f s (the walker stopped at %.2f s), there at +%.6f s, gone at +%.6f s\n", hold, t_set,
+      t_qualified, t_stop, hold - eps, t_gone - t_qualified);
+    ASSERT_GE(t_set, 0.0);
+    EXPECT_LT(t_set, t_stop);
+    ASSERT_TRUE(final);
+    EXPECT_GE(t_qualified, t_stop - period - 1e-9);
+    EXPECT_TRUE(probed_before);
+    EXPECT_TRUE(probed_after);
+  }
+}
+
+// A stale track (the review, task 4.5): a track whose newest place is older than
+// window_s (0.35 s; evaluate() takes the window as the limit, read from the code) sets no line
+// and goes; the same places a moment younger set one. The walker comes in for 0.5 s with the
+// rover standing 2 m before it and all its scans reach the watch in one cycle (as after a stall
+// of the scans or of their transforms): 16 scans, of which the window keeps the last 11 (0.33 s,
+// enough for a line). That cycle asks for the lines 1 ms before and 1 ms after the newest scan
+// is window_s old.
+TEST(RunOutWatch, StaleTrackSetsNoLineAndGoes)
+{
+  const double window = RunOutWatch().params().window_s;
+  for (const double past : {-0.001, 0.001}) {
+    SCOPED_TRACE(past);
+    ByHand h(3.0, walker(5.0, 0.233, 0.15));
+    h.scans_until = 0.5;
+    const double t_ask = 0.5 + window + past;
+    h.give(t_ask);
+    ASSERT_NEAR(h.t_newest_scan, 0.5, 1e-9);
+    ASSERT_EQ(h.watch.trackCount(), 1u);
+    const RunOutEvents ev = h.ask(t_ask);
+    std::printf("[run-out watch] newest place %.3f s old (window %.2f s): %zu line(s) set, %zu "
+      "track(s) kept, largest approach %+.3f m/s\n", t_ask - h.t_newest_scan, window,
+      ev.set.size(), h.watch.trackCount(), ev.max_approach_mps);
+    if (past < 0.0) {
+      ASSERT_EQ(ev.set.size(), 1u);
+      EXPECT_NEAR(ev.set.front().approach_mps, 0.15, 0.03);
+      EXPECT_EQ(h.watch.lines().size(), 1u);
+      EXPECT_EQ(h.watch.trackCount(), 1u);
+    } else {
+      EXPECT_TRUE(ev.set.empty());
+      EXPECT_TRUE(h.watch.lines().empty());
+      EXPECT_EQ(h.watch.trackCount(), 0u);
+      // Not weighed at all: no approach speed is reported for it.
+      EXPECT_FALSE(std::isfinite(ev.max_approach_mps));
+    }
+  }
+}
+
+// ------------------------------------------------------------------------------------------------
+// The scan-edge rule's suspected missed cases (the review, task 4.5; design.md, Risks):
+// a walker whose lane-side end is next to a nearer return, and a walker on the inside of a curve
+// towards the edge of the camera's field. Each case states the safe outcome: a line for the walker
+// before it is in the band, with base_link still far enough before it to stop.
+
+namespace
+{
+
+/// What base_link needs before an object to stop for it from v: the run-on of the drive's lag,
+/// the braking, the footprint's front and the stop margin (design.md, Budget: 0.17 s, 3.0 m/s^2,
+/// 0.287 m, obstacle_stop_margin_m 0.15 m; the lead's arithmetic there, not measured). 1.44 m at
+/// 2.0 m/s, where the cases below ask for the 1.5 m of WalkerBesideAParkedVanWithDepthNoise.
+double stopNeeds(double v) {return 0.17 * v + v * v / (2.0 * 3.0) + kFp.front + 0.15;}
+
+/// The watch without the scan-edge rule, for the measures the disabled cases print: no zone at
+/// the range limit (edge_m 0), and with the tolerance far below any difference no end of a group
+/// counts as the group's nearest point (an occluder beside it or the field's edge drops nothing).
+frenet_pursuit_controller::RunOutParams withoutTheScanEdgeRule()
+{
+  frenet_pursuit_controller::RunOutParams p;
+  p.edge_m = 0.0;
+  p.edge_tolerance_m = -1e9;
+  return p;
+}
+
+/// A walker (a 0.10 m box) inside a curve of radius r round (cx, cy), at the angle th from the
+/// centre, its outer face gap0 from the band, walking out to the lane at u.
+std::function<std::vector<obstacles::Rect>(double)> walkerInside(
+  double cx, double cy, double r, double th, double gap0, double u)
+{
+  const double r0 = r - (kFp.half_width + gap0 + 0.05);
+  return [cx, cy, r0, th, u](double t) {
+           const double rr = r0 + u * t;
+           return std::vector<obstacles::Rect>{
+             obstacles::box(cx + rr * std::cos(th), cy + rr * std::sin(th), th, 0.10, 0.10)};
+         };
+}
+
+}  // namespace
+
+// A pole nearer the lane than the walker (DISABLED: the rule hides the walker; kept as the
+// measure, see below). The spec's walker (WalkerSetsALineWithinItsWindow) with a 0.05 m pole on
+// the centre line (0.20 m from the lane centre), 0.8, 0.6 and 0.4 m before it. As the rover comes
+// nearer the pole's shadow passes outwards over the walker: while it covers the walker's
+// lane-side corner, the part still seen ends on its lane side next to the pole's nearer return,
+// and the rule drops the group (read from the code: hides() in addScan). The safe outcome asked
+// for: a line at the walker before it is in the band, at least 1.5 m ahead.
+//
+// Measured 2026-12-22 (standalone build, g++ 13.3 -O2; not in the container), 2.0 m/s, control
+// period 0.1 s; without the pole the line comes at 0.60 s, 1.99 m ahead:
+//   pole 0.8 m before: line at 0.90 s, 1.38 m ahead; without the rule 0.60 s, 1.99 m
+//   pole 0.6 m before: line at 1.10 s, 0.99 m ahead; without the rule 0.80 s, 1.58 m
+//   pole 0.4 m before: line at 1.20 s, 0.76 m ahead; without the rule 0.60 s, 1.95 m
+// (periods 0.05 and 0.025 s: 1.38-1.40, 1.05, 0.76 m; "without the rule": edge_m 0 and the
+// tolerance far negative, printed by this case; its fit is off while the pole cuts the walker,
+// 0.13-0.25 m/s for the walker's 0.15 m/s). The same scans with the pole's own returns taken out
+// (the walker's returns as the pole leaves them) give the default watch the line of "without the
+// rule" (a scratch run of this workspace, artifacts/ai/run-out-followups/f5_pole_ab.txt, not in
+// git): the step in range to the pole is what holds the line back, not the part of the walker
+// it hides. The rule and its constants are not changed here: they were set from simulator runs
+// of false stops (run_out_watch.hpp), which this workspace cannot repeat.
+TEST(RunOutWatch, DISABLED_WalkerBehindAPoleNearerTheLaneGetsALineInTime)
+{
+  for (const double before : {0.8, 0.6, 0.4}) {
+    for (const double period : {0.025, 0.05, 0.1}) {
+      Case c;
+      c.route = straightLane();
+      c.s_start = 1.8;
+      c.period = period;
+      const auto w = walker(5.0, 0.233, 0.15);
+      const obstacles::Rect pole = obstacles::box(5.0 - before, 0.20, 0.0, 0.05, 0.05);
+      c.boxes = [w, pole](double t) {
+          auto b = w(t);
+          b.push_back(pole);
+          return b;
+        };
+      c.t_end = 1.4;
+      const Out o = run(c);
+      char label[96];
+      std::snprintf(label, sizeof(label), "pole %.1f m before, %.3f s", before, period);
+      print(label, o);
+      c.params = withoutTheScanEdgeRule();
+      print("  the same without the rule", run(c));
+      std::snprintf(label, sizeof(label), "pole %.1f m before the walker, period %.3f s", before,
+        period);
+      SCOPED_TRACE(label);
+      ASSERT_GE(o.t_first_line, 0.0);
+      EXPECT_GT(o.gap_at_line, 0.0);
+      EXPECT_GT(0.233 - 0.15 * o.t_first_line, 0.0);
+      EXPECT_GE(o.ahead_at_line, 1.5);
+      for (const double ls : o.line_s) {
+        EXPECT_GE(ls, 4.90);   // the walker: x 4.95 .. 5.05; none for the pole
+        EXPECT_LE(ls, 5.10);
+      }
+    }
+  }
+}
+
+// A walker on the inside of the forward loop's half circle (r 2.2 m round (2.5, 0), after 2.4 m
+// of straight), walking out to the lane at 0.15 m/s from 0.233 m beside the band, the rover at
+// 2.0 m/s from base_link 3.2 m before it (the spec's walker, on the curve; the simulator's
+// profile drives this curve at 1.48 m/s at most, max_lateral_accel_mps2 1.0): at the curve's
+// entry (seen from the straight) and in it. A line before it is in the band, at least 1.5 m ahead.
+//
+// Measured 2026-12-22 (standalone build): in the curve the camera's field (+-40 deg) shows the
+// walker only from 0.50 s (0.27 s on the straight) and the line comes at 0.78-0.80 s, 1.54-1.59 m
+// ahead; at the entry at 0.40-0.50 s, 2.14-2.34 m ahead. Without the scan-edge rule the line
+// comes at the same cycle in the curve and one cycle earlier at the entry: the rule does not
+// hide this walker, the field's width costs the 0.4 m.
+TEST(RunOutWatch, WalkerInsideTheCurveGetsALineInTime)
+{
+  const auto arc = hall::route({"loop/F1", "loop/F2"});
+  for (const double deg : {-60.0, -40.0, -25.0, 0.0, 45.0}) {
+    for (const double period : {0.025, 0.05, 0.1}) {
+      const double th = deg * M_PI / 180.0;
+      Case c;
+      c.route = arc;
+      // The walker's station: the straight, then the arc from -90 deg.
+      c.s_start = 2.4 + 2.2 * (th + M_PI / 2.0) - 3.2;
+      c.period = period;
+      c.boxes = walkerInside(2.5, 0.0, 2.2, th, 0.233, 0.15);
+      c.t_end = 1.4;
+      const Out o = run(c);
+      char label[96];
+      std::snprintf(label, sizeof(label), "inside the curve at %+.0f deg, %.3f s", deg, period);
+      print(label, o);
+      SCOPED_TRACE(label);
+      ASSERT_GE(o.t_first_line, 0.0);
+      EXPECT_GT(o.gap_at_line, 0.0);
+      EXPECT_GT(0.233 - 0.15 * o.t_first_line, 0.0);
+      EXPECT_GE(o.ahead_at_line, 1.5);
+      EXPECT_EQ(o.lines_set, 1);
+    }
+  }
+}
+
+// The same on the backward loop's half circle (r 1.8 m, a right curve; DISABLED: the line comes
+// too late, kept as the measure). The rover at the speed the simulator's profile allows there
+// (1.34 m/s: max_lateral_accel_mps2 1.0), as long before the walker in time as the spec's walker
+// has it (1.6 s: 2.14 m). The safe outcome asked for: a line before the walker is in the band,
+// with base_link at least stopNeeds() before it (0.96 m at 1.34 m/s).
+//
+// Measured 2026-12-22 (standalone build): the camera's field shows the walker only from 0.57 s,
+// base_link 1.38 m before it; the line comes at 0.90 s, 0.89 m ahead, with the control periods
+// 0.05 and 0.1 s (0.025 s: 0.88 s, 1.02 m, enough). Without the scan-edge rule it comes at
+// 0.85-0.90 s, 0.89-1.07 m ahead: not the rule's doing, the field's width (+-40 deg) on the
+// tighter curve. The shortfall is 0.08 m against a bound that is arithmetic, not a measure
+// (stopNeeds()). At 2.0 m/s from 3.2 m (a scratch run): 1.05 m ahead, 1.44 m needed.
+TEST(RunOutWatch, DISABLED_WalkerInsideTheTighterCurveGetsALineInTime)
+{
+  const auto arc = hall::route({"loop/B2"});
+  const double v = std::sqrt(1.0 * 1.8);
+  const double before = 1.6 * v;
+  for (const double s_walker : {2.6, 3.4, 4.2}) {
+    for (const double period : {0.025, 0.05, 0.1}) {
+      Case c;
+      c.route = arc;
+      c.v = v;
+      c.s_start = s_walker - before;
+      c.period = period;
+      // 0.6 m of straight, then the arc from +90 deg round (2.5, 0), clockwise.
+      const double th = M_PI / 2.0 - (s_walker - 0.6) / 1.8;
+      c.boxes = walkerInside(2.5, 0.0, 1.8, th, 0.233, 0.15);
+      c.t_end = 1.4;
+      const Out o = run(c);
+      char label[96];
+      std::snprintf(label, sizeof(label), "inside the r 1.8 m curve at s %.1f, %.3f s", s_walker,
+        period);
+      print(label, o);
+      c.params = withoutTheScanEdgeRule();
+      print("  the same without the rule", run(c));
+      SCOPED_TRACE(label);
+      ASSERT_GE(o.t_first_line, 0.0);
+      EXPECT_GT(o.gap_at_line, 0.0);
+      EXPECT_GT(0.233 - 0.15 * o.t_first_line, 0.0);
+      EXPECT_GE(o.ahead_at_line, stopNeeds(v));
+    }
+  }
 }
 
 // The cost per control cycle (10 Hz, three scans of 640 rays each): the walker, and a wall along
