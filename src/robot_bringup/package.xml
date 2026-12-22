@@ -19,7 +19,7 @@
   <exec_depend>rtabmap_bringup</exec_depend>
   <exec_depend>vins_fusion_bringup</exec_depend>
   <exec_depend>cuvslam_bringup</exec_depend>
-  <!-- course:=... (position on a course map from markers) -->
+  <!-- course:=... (position on a course map) -->
   <exec_depend>course_map</exec_depend>
 
   <test_depend>ament_cmake_pytest</test_depend>

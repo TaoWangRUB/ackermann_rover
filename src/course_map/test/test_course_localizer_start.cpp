@@ -88,12 +88,15 @@ protected:
     factory_ = loader_->createInstance<rclcpp_components::NodeFactory>(factory_name);
     rclcpp::NodeOptions options;
     std::vector<std::string> args = {"--ros-args",
-      "-p", "marker_ids:=[1, 2, 3]", "-p", "marker_x:=[0.0, 1.0, 0.0]", "-p", "marker_y:=[0.0, 0.0, 1.0]",
       "-p", "course_frame:=" + course_, "-p", "map_frame:=" + map_,
       "-p", "base_frame:=" + base_, "-p", "odom_frame:=" + odom_,
       "-p", "labels_topic:=" + topic_ + "_labels", "-p", "status_topic:=" + topic_ + "_status",
       "-p", "initial_pose_topic:=" + topic_ + "_initial", "-p", "pose_topic:=" + topic_ + "_cpose",
       "-p", "semantic_map_topic:=''", "-p", "tf_rate_hz:=20.0", "-p", "status_period_s:=0.5"};
+    if (known_markers_) {
+      args.insert(args.end(), {"-p", "marker_ids:=[1, 2, 3]", "-p", "marker_x:=[0.0, 1.0, 0.0]",
+          "-p", "marker_y:=[0.0, 0.0, 1.0]"});
+    }
     if (lane) {
       args.insert(args.end(), {"-p", "lane_pose_topic:=" + topic_ + "_pose",
           "-p", "lane_status_topic:=" + topic_ + "_lane_status"});
@@ -301,6 +304,7 @@ protected:
   geometry_msgs::msg::PoseWithCovarianceStamped cpose_;
   int cpose_count_{0};
   int published_{0};   // lane poses sent since start()
+  bool known_markers_{true};   // false: start() gives no marker lists (a course without markers)
 };
 
 const std::vector<std::string> kPlaceStart = {"-p", "start_mode:=place", "-p", "start_place:=start",
@@ -769,6 +773,152 @@ TEST_F(LocalizerStart, PoseFileAtStandstillThenRememberedStart)
   start(true, {"-p", "start_mode:=auto", "-p", "pose_file:=" + (dir_ / "none.yaml").string()});
   ASSERT_TRUE(wait_value("position", "unknown", 5.0)) << status_;
   EXPECT_NE(status_.find("waiting for markers"), std::string::npos) << status_;
+}
+
+TEST_F(LocalizerStart, UnknownWithoutMarkersSaysHowToGiveAPosition)
+{
+  auto detail = [this]() {return status_.substr(std::min(status_.rfind(";detail="), status_.size()));};
+  auto says_how = [&]() {
+      std::string d = detail();
+      // The parameter that is off may be named as the reason; nothing else about markers.
+      const std::string reason = "use_markers is false";
+      if (const auto i = d.find(reason); i != std::string::npos) {
+        d.erase(i, reason.size());
+      }
+      EXPECT_NE(d.find("place or pose at the start"), std::string::npos) << d;
+      EXPECT_NE(d.find(topic_ + "_initial"), std::string::npos) << d;
+      EXPECT_EQ(d.find("marker"), std::string::npos) << d;
+      EXPECT_EQ(value("source"), "") << status_;
+    };
+  // auto or remembered without a pose file: why there is none, and the ways.
+  for (const std::string mode : {"auto", "remembered"}) {
+    start(true, {"-p", "start_mode:=" + mode, "-p", "use_markers:=false",
+        "-p", "pose_file:=" + (dir_ / "none.yaml").string()});
+    ASSERT_TRUE(wait_value("position", "unknown", 5.0)) << status_;
+    EXPECT_EQ(detail().rfind(";detail=no remembered pose: ", 0), 0u) << status_;
+    says_how();
+    stop();
+  }
+  // No start mode, place or pose at all.
+  start(true, {"-p", "use_markers:=false"});
+  ASSERT_TRUE(wait_value("position", "unknown", 5.0)) << status_;
+  EXPECT_EQ(detail().rfind(";detail=no position source", 0), 0u) << status_;
+  says_how();
+  // The way it names works.
+  geometry_msgs::msg::PoseWithCovarianceStamped m;
+  m.header.frame_id = course_;
+  m.pose.pose.position.x = kRover.x;
+  m.pose.pose.position.y = kRover.y;
+  m.pose.pose.orientation.w = 1.0;
+  initial_pub_->publish(m);
+  EXPECT_TRUE(wait_value("position", "unconfirmed", 5.0)) << status_;
+  EXPECT_EQ(value("source"), "initial_pose") << status_;
+  stop();
+  // With that topic off only the start is left to name.
+  start(true, {"-p", "use_markers:=false", "-p", "initial_pose_topic:=''"});
+  ASSERT_TRUE(wait_value("position", "unknown", 5.0)) << status_;
+  EXPECT_NE(detail().find("place or pose at the start"), std::string::npos) << status_;
+  EXPECT_EQ(detail().find(" on "), std::string::npos) << status_;
+}
+
+TEST_F(LocalizerStart, WithMarkersInUseTheUnknownDetailOnlyWaitsForThem)
+{
+  auto detail = [this]() {return status_.substr(std::min(status_.rfind(";detail="), status_.size()));};
+  const std::string landmarks = "waiting for RTAB-Map landmarks on " + topic_ + "_labels";
+  // Markers alone: the status gives the marker fit's own detail, and nothing
+  // listens for an initial pose, so it must not be named.
+  start(false, {"-p", "start_mode:=markers", "-p", "use_markers:=true"});
+  spin_for(5.0, [this]() {return !status_.empty();});
+  EXPECT_EQ(detail(), ";detail=" + landmarks);
+  EXPECT_EQ(value("position"), "<none>") << status_;
+  EXPECT_EQ(node_->count_subscribers(topic_ + "_initial"), 0u);
+  stop();
+  // With lane poses.
+  start(true, {"-p", "start_mode:=markers", "-p", "use_markers:=true"});
+  ASSERT_TRUE(wait_value("position", "unknown", 5.0)) << status_;
+  EXPECT_EQ(detail(), ";detail=waiting for markers; markers: " + landmarks);
+  stop();
+  // auto without a file.
+  start(true, {"-p", "start_mode:=auto", "-p", "use_markers:=true", "-p", "pose_file:=''"});
+  ASSERT_TRUE(wait_value("position", "unknown", 5.0)) << status_;
+  EXPECT_EQ(detail(), ";detail=no remembered pose (pose_file is empty): waiting for markers; markers: " + landmarks);
+  stop();
+  // remembered without a file: as before too.
+  start(true, {"-p", "start_mode:=remembered", "-p", "use_markers:=true", "-p", "pose_file:=''"});
+  ASSERT_TRUE(wait_value("position", "unknown", 5.0)) << status_;
+  EXPECT_EQ(detail(), ";detail=no remembered pose: pose_file is empty; markers: " + landmarks);
+}
+
+TEST_F(LocalizerStart, WithoutAStartModeAValidPoseFileIsNotRead)
+{
+  // The rover's plain start: a valid file is there and named, but nothing
+  // asked for it.
+  const std::string file = (dir_ / "pose.yaml").string();
+  course_map::RememberedPose rp;
+  rp.course = "testcourse";
+  rp.map_hash = course_map::lane_map_hash({}, {}, {}, {}, {}, {});
+  rp.x = kRover.x;
+  rp.y = kRover.y;
+  rp.sigma_along_m = rp.sigma_across_m = 0.05;
+  rp.sigma_yaw_deg = 3.0;
+  rp.wall_time = "2026-12-22T00:00:00Z";
+  std::string error;
+  ASSERT_TRUE(course_map::write_pose_file(file, rp, &error)) << error;
+  const std::vector<std::string> args{"-p", "use_markers:=false", "-p", "pose_file:=" + file,
+    "-p", "course_name:=testcourse"};
+  start(true, args);
+  ASSERT_TRUE(wait_value("position", "unknown", 5.0)) << status_;
+  spin_for(1.5);
+  EXPECT_EQ(value("position"), "unknown") << status_;
+  EXPECT_NE(status_.find(";detail=no position source"), std::string::npos) << status_;
+  EXPECT_EQ(tf_count_, 0);
+  stop();
+  // The file is good: asked for, it is used.
+  start(true, args + std::vector<std::string>{"-p", "start_mode:=auto"});
+  ASSERT_TRUE(wait_value("position", "unconfirmed", 5.0)) << status_;
+  EXPECT_EQ(value("source"), "remembered") << status_;
+}
+
+TEST_F(LocalizerStart, CourseWithoutMarkersStartsFromAPlaceAndTheLinesConfirmIt)
+{
+  known_markers_ = false;
+  start(true, kPlaceStart + std::vector<std::string>{"-p", "use_markers:=false"});
+  ASSERT_TRUE(wait_value("position", "unconfirmed", 5.0)) << status_;
+  EXPECT_EQ(value("source"), "place") << status_;
+  spin_for(5.0, [this]() {return tf_count_ > 3;});
+  EXPECT_NEAR(estimate().x, kRover.x, 1e-3);
+  EXPECT_NEAR(estimate().y, kRover.y, 1e-3);
+  int frames = 0;
+  send_lane_status(frames, "", 100);   // the baseline
+  spin_for(0.2);
+  for (int i = 0; i < 6; ++i) {
+    send_lane_pose(kRover);
+    spin_for(0.1);
+    send_lane_status(++frames, "ok", 100);
+    spin_for(0.1);
+  }
+  EXPECT_TRUE(wait_value("position", "confirmed", 3.0)) << status_;
+}
+
+TEST_F(LocalizerStart, EmptyMarkerListsAreRefusedWithMarkersInUse)
+{
+  known_markers_ = false;
+  try {
+    start(true, kPlaceStart + std::vector<std::string>{"-p", "use_markers:=true"});
+    FAIL() << "started with empty marker lists and use_markers true";
+  } catch (const std::exception & e) {
+    const std::string what = e.what();
+    for (const char * name : {"marker_ids", "marker_x", "marker_y", "use_markers"}) {
+      EXPECT_NE(what.find(name), std::string::npos) << what;
+    }
+  }
+}
+
+TEST_F(LocalizerStart, MarkerListsOfUnequalLengthAreRefusedAlsoWithoutMarkersInUse)
+{
+  known_markers_ = false;
+  EXPECT_ANY_THROW(start(true, kPlaceStart + std::vector<std::string>{"-p", "use_markers:=false",
+      "-p", "marker_ids:=[1, 2]", "-p", "marker_x:=[0.0]", "-p", "marker_y:=[0.0]"}));
 }
 
 TEST_F(LocalizerStart, ASilentLaneNodeTakesTheConfirmationBack)

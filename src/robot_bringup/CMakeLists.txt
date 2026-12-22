@@ -35,6 +35,12 @@ if(BUILD_TESTING)
     APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
     TIMEOUT 120
   )
+  # Where the first course position comes from: the defaults and what is refused. Generates the
+  # hall's files (OpenCV); no node is started.
+  ament_add_pytest_test(test_course_start test/test_course_start.py
+    APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
+    TIMEOUT 300
+  )
   # The optional lidar's frame in the robot description (lidar:=none|rplidar). Runs xacro.
   ament_add_pytest_test(test_lidar_description test/test_lidar_description.py
     APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}

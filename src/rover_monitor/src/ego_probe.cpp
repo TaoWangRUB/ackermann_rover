@@ -622,7 +622,7 @@ void EgoProbe::on_timer()
     }
   }
   // Frame and id while a map is held, also when its frame cannot be placed
-  // yet (on a course: until enough markers were seen).
+  // yet (on a course: while its position is unknown).
   state.semantic_map_frame = semantic_map_.frame_id;
   state.semantic_map_id = semantic_map_.id;
   if (semantic_map_.id != 0) {
