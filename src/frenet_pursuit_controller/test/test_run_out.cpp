@@ -486,7 +486,7 @@ TEST_F(RunOutClosedLoop, CrossingWalkerIsStoppedFor)
 namespace
 {
 
-/// The walker as nearside's: 0.42 m from the lane centre (0.233 m outside the band) on its side,
+/// The walker as nearside's: 0.42 m from the lane centre (0.212 m outside the band) on its side,
 /// until base_link is ahead_m before it. box_after_m > 0: a 0.20 m box stands in the own lane, its
 /// centre that far beyond the walker's.
 Crossing borrowCrossing(double side, double ahead_m, double box_after_m = 0.0)
