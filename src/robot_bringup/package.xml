@@ -23,6 +23,17 @@
   <exec_depend>course_map</exec_depend>
 
   <test_depend>ament_cmake_pytest</test_depend>
+  <!-- test_bringup_launch.py and the scripts/lib/session_wait.py it runs -->
+  <test_depend>launch_testing_ament_cmake</test_depend>
+  <test_depend>launch_testing</test_depend>
+  <test_depend>ament_index_python</test_depend>
+  <test_depend>python3-yaml</test_depend>
+  <test_depend>lifecycle_msgs</test_depend>
+  <test_depend>rosidl_runtime_py</test_depend>
+  <test_depend>std_msgs</test_depend>
+  <test_depend>tf2_ros_py</test_depend>
+  <!-- its nav2_params.yaml (the costmaps' scan topic) and nav2_params_sim_speed.yaml -->
+  <test_depend>ackermann_nav2_bringup</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>
