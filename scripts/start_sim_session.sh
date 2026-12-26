@@ -7,7 +7,7 @@
 #   ./scripts/start_sim_session.sh --start goal_bays     # another place of the course
 #   ./scripts/start_sim_session.sh --course none         # plain warehouse world
 #   ./scripts/start_sim_session.sh --course src/course_map/config/courses/hall.yaml
-#   ./scripts/start_sim_session.sh --lane-markings false # course position from markers only
+#   ./scripts/start_sim_session.sh --course-markers on --lane-markings false # course position from markers only
 #   ./scripts/start_sim_session.sh --gui                 # with the Gazebo window
 #   ./scripts/start_sim_session.sh --rover-speed         # the real rover's speeds
 #   ./scripts/start_sim_session.sh --course race_original --race-speed 5   # race profile, 5 m/s
@@ -40,14 +40,16 @@
 #                       with a course that has painted lines: correct the
 #                       course position with the lines the camera sees
 #                       (robot_bringup lane_markings, default true); false =
-#                       from the markers alone. Ignored with --course none.
+#                       without them: with --course-markers on from the markers
+#                       alone, else the position is never confirmed. Ignored
+#                       with --course none.
 #   --marker-survey-error SIGMA[,SEED]
-#                       TEST SETTING: the localiser gets every known marker
+#                       TEST SETTING (needs --course-markers on): the localiser gets every known marker
 #                       position shifted by a normal error of SIGMA m per axis
 #                       (fixed by SEED) while the world keeps the true markers
 #                       (robot_bringup course_marker_survey_error). Default off.
 #   --markers-first-only
-#                       TEST SETTING (with lane markings): only the first
+#                       TEST SETTING (needs --course-markers on, and lane markings): only the first
 #                       marker fit counts; after it odometry and painted lines
 #                       alone carry the course position (robot_bringup
 #                       course_markers_first_only). Default off.
@@ -103,12 +105,17 @@
 #                       In session.env as CONTROLLER_LOG_LEVEL.
 #   --course-start markers|place:NAME|pose:X,Y,YAW_DEG|remembered|auto
 #                       where the first course position comes from
-#                       (robot_bringup course_start, default markers): a
-#                       place or pose is unconfirmed until the painted lines
-#                       back it; remembered = the pose file of the last run.
+#                       (robot_bringup course_start). Default: the place the
+#                       rover starts at (--start), or with --course-markers on
+#                       the markers. A place or pose is unconfirmed until the
+#                       painted lines back it; remembered = the pose file of the
+#                       last run; markers needs --course-markers on.
 #   --course-markers on|off
-#                       off: no marker detection at all, the lines alone
-#                       (robot_bringup course_markers:=false). Default on.
+#                       off: no marker detection at all, the lines alone; on:
+#                       the course's fiducial markers too (robot_bringup
+#                       course_markers). Default off; on with --race-speed,
+#                       whose laps correct the position along the lane with
+#                       marker pairs.
 #   --course-pose-file PATH
 #                       remembered position, a path in the container
 #                       (robot_bringup course_pose_file; default with
@@ -285,7 +292,7 @@ DRIVE_MODE="speed_rate"
 PUBLISHER_CONFIG="/workspace/src/rover_monitor/config/publisher.localhost.yaml"
 MARKERS_FIRST_ONLY="false"
 COURSE_START=""
-COURSE_MARKERS="on"
+COURSE_MARKERS=""   # --course-markers on|off; empty = off, with --race-speed on (set below)
 COURSE_POSE_FILE=""
 START_POSE_ERROR=""
 LANE_FRAME_DUMP=""
@@ -375,8 +382,20 @@ done
 NUM='-?[0-9]*\.?[0-9]+'
 [[ -z "${COURSE_START}" || "${COURSE_START}" =~ ^(markers|remembered|auto|place:[A-Za-z0-9_]+|pose:${NUM},${NUM},${NUM})$ ]] \
     || { echo "ERROR: --course-start must be markers, place:NAME, pose:X,Y,YAW_DEG, remembered or auto" >&2; exit 2; }
+if [[ -z "${COURSE_MARKERS}" ]]; then
+    COURSE_MARKERS="off"
+    [[ -z "${RACE_SPEED}" ]] || COURSE_MARKERS="on"
+fi
 [[ "${COURSE_MARKERS}" == "on" || "${COURSE_MARKERS}" == "off" ]] \
     || { echo "ERROR: --course-markers must be on or off" >&2; exit 2; }
+if [[ "${COURSE_MARKERS}" == "off" ]]; then
+    [[ "${COURSE_START}" != "markers" ]] \
+        || { echo "ERROR: --course-start markers needs --course-markers on" >&2; exit 2; }
+    [[ "${MARKERS_FIRST_ONLY}" != "true" ]] \
+        || { echo "ERROR: --markers-first-only needs --course-markers on" >&2; exit 2; }
+    [[ -z "${SURVEY_ERROR}" ]] \
+        || { echo "ERROR: --marker-survey-error needs --course-markers on" >&2; exit 2; }
+fi
 [[ "${DRIVE_MODE}" == "speed_rate" || "${DRIVE_MODE}" == "manual" ]] \
     || { echo "ERROR: --drive-mode must be speed_rate or manual" >&2; exit 2; }
 if [[ "${LANE_BORROW}" == "true" ]]; then
@@ -711,10 +730,12 @@ if [[ "${COURSE}" != "none" && -n "${COURSE}" ]]; then
         COURSE_ARGS+=" course_start:=${COURSE_START}"
         COURSE_LABEL+=", course start ${COURSE_START}"
     fi
-    if [[ "${COURSE_MARKERS}" == "off" ]]; then
+    if [[ "${COURSE_MARKERS}" == "on" ]]; then
+        COURSE_ARGS+=" course_markers:=true"
+    else
         COURSE_ARGS+=" course_markers:=false"
-        COURSE_LABEL+=", markers off"
     fi
+    COURSE_LABEL+=", markers ${COURSE_MARKERS}"
     if [[ -n "${COURSE_POSE_FILE}" ]]; then
         COURSE_ARGS+=" course_pose_file:=${COURSE_POSE_FILE}"
         COURSE_LABEL+=", pose file ${COURSE_POSE_FILE}"
@@ -806,13 +827,14 @@ echo "${STARTED_BY}" > "${STATE_DIR}/owner"
 # A wrong course or place would only show as a launch error in the sim pane
 # and a stage timeout: check both first (same lookup as robot_bringup). The
 # check also prints what session.env and stage 7 need: the course's name (its
-# file name), file and start place, and its roads and painted lines (they
-# decide which course nodes run).
+# file name), file and start place, its roads and painted lines (they decide
+# which course nodes run) and its markers.
 COURSE_NAME=""
 COURSE_FILE=""
 COURSE_SIM_START=""
 COURSE_ROADS=0
 COURSE_LINES=0
+COURSE_MARKER_COUNT=0
 if [[ -n "${COURSE_ARGS}" ]]; then
     check=$(in_ct "python3 - '${COURSE_ARG}' '${START_PLACE}' <<'EOF'
 import os, sys
@@ -838,14 +860,20 @@ print('COURSE_FILE=' + os.path.realpath(path))
 print('COURSE_SIM_START=' + (course.sim_start or ''))
 print('COURSE_ROADS=%d' % len(course.roads))
 print('COURSE_LINES=%d' % lines)
+print('COURSE_MARKER_COUNT=%d' % len(course.markers))
 EOF
 ") || { echo "ERROR: ${check:-course check failed}" >&2; exit 2; }
     while IFS='=' read -r key value; do
         case "${key}" in
-            COURSE_NAME|COURSE_FILE|COURSE_SIM_START|COURSE_ROADS|COURSE_LINES)
+            COURSE_NAME|COURSE_FILE|COURSE_SIM_START|COURSE_ROADS|COURSE_LINES|COURSE_MARKER_COUNT)
                 printf -v "${key}" '%s' "${value}" ;;
         esac
     done <<< "${check}"
+fi
+# Markers asked for on a course that has none: the launch refuses it, in its pane.
+if [[ -n "${COURSE_ARGS}" && "${COURSE_MARKERS}" == "on" ]] && (( COURSE_MARKER_COUNT == 0 )); then
+    echo "ERROR: --course-markers on (also implied by --race-speed): ${COURSE} has no markers; give --course-markers off" >&2
+    exit 2
 fi
 if [[ "${BAY_PARKING}" == "true" ]] && (( COURSE_ROADS == 0 )); then
     echo "ERROR: --bay-parking needs a course with lanes; ${COURSE} has no roads" >&2
@@ -1133,12 +1161,14 @@ fi
 stage_done "7 drive nodes in the ROS graph"
 
 if [[ "${COURSE}" != "none" && -n "${COURSE}" ]]; then
-    # With a start position other than the markers the localizer's status
-    # says what is true (course -> map is published from the start, before
-    # the lane lines back it); with markers only, course -> map means two
-    # markers were seen.
+    # Unless the start is from the markers the localizer's status says what
+    # is true (course -> map is published from the start, before the lane
+    # lines back it); with markers only, course -> map means two markers were
+    # seen.
     COURSE_POS=""
+    MARKER_START="true"
     if [[ "${COURSE_MARKERS}" == "off" || ( -n "${COURSE_START}" && "${COURSE_START}" != "markers" ) ]]; then
+        MARKER_START="false"
         if ros_wait 15 'text:/course_localizer/status:position=[a-z]*;source=[a-z_]*' "" ""; then
             COURSE_POS="${ROS_WAIT_MATCH[0]:-}"
         fi
@@ -1155,6 +1185,8 @@ if [[ "${COURSE}" != "none" && -n "${COURSE}" ]]; then
             unconfirmed) log "course position from the start (${src:-none}), not yet confirmed by the lane lines" ;;
             *)           log "WARNING: course position unknown (start: ${src:-none}): see /course_localizer/status" ;;
         esac
+    elif [[ "${MARKER_START}" == "false" ]]; then
+        log "WARNING: no course position status from /course_localizer/status"
     elif ros_wait 15 'tf:course>map' "" ""; then
         log "course -> map is known (two markers seen)"
     else
@@ -1187,8 +1219,19 @@ if [[ -n "${LAUNCH_PID}" ]] && (( COURSE_ROADS > 0 )); then
     LANE_MAP="$(in_ct "ls -d /tmp/course_map-\$(id -u)/${LAUNCH_PID}-*/lane_map.json 2>/dev/null | head -1")" \
         || LANE_MAP=""
 fi
+# Where the course position starts, as the launch resolves it (robot_bringup course_start): the
+# markers when on, else the place the rover starts at; empty = no start position.
 EFFECTIVE_COURSE_START=""
-[[ -z "${COURSE_ARGS}" ]] || EFFECTIVE_COURSE_START="${COURSE_START:-markers}"
+if [[ -n "${COURSE_ARGS}" ]]; then
+    spawn_place="${START_PLACE:-${COURSE_SIM_START}}"
+    if [[ -n "${COURSE_START}" ]]; then
+        EFFECTIVE_COURSE_START="${COURSE_START}"
+    elif [[ "${COURSE_MARKERS}" == "on" ]]; then
+        EFFECTIVE_COURSE_START="markers"
+    elif [[ -n "${spawn_place}" && "${spawn_place}" != "none" ]]; then
+        EFFECTIVE_COURSE_START="place:${spawn_place}"
+    fi
+fi
 SESSION_ENV_TEXT="$(
     echo "# Options of the simulator session ${NAME}, written by start_sim_session.sh once"
     echo "# the session was ready. Values are shell-quoted. Read by run_scenario.sh and the"

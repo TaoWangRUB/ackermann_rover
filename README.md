@@ -353,6 +353,14 @@ Usage above):
 ./scripts/stop_sim_session.sh
 ```
 
+A plain session needs no markers: the course position starts at the place the rover is put and the
+painted lines confirm it (`--course-markers on` takes it from the course's fiducial markers). On the
+rover a course has no start position unless `course_start` gives one (`robot_bringup`, for example
+`course_start:=place:<name>`): the position is unknown and lane goals are refused. A running stack
+takes a position as a `geometry_msgs/PoseWithCovarianceStamped` on `/course_localizer/initial_pose`:
+the rover's base in the course frame (`header.frame_id: course`, metres; other frames are ignored;
+an all-zero covariance means 0.10 m and 10 deg).
+
 Each run writes `result.json` (every verdict with its measured value and limit, the stack's
 parameters, the git commit) and `samples.csv` (the true pose at 20 Hz of sim time) to
 `${XDG_RUNTIME_DIR:-/tmp}/sim_session_78/scenarios/<name>_<date>_<time>/`. A run ends as PASS

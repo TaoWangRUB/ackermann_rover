@@ -207,7 +207,7 @@ def on_course() -> pb.EgoState:
 
 
 def course_not_placed() -> pb.EgoState:
-    """The rover holds the course map but has not seen enough markers to place it."""
+    """The rover holds the course map but does not know its position on it."""
     ego = on_course()
     ego.semantic_map_pose_valid = False
     ego.semantic_map_x = ego.semantic_map_y = ego.semantic_map_yaw = 0.0

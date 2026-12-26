@@ -1,0 +1,223 @@
+## Context
+
+Marks: **measured** (where), **code** (read at 72dbfa3), **general** (common knowledge about the
+tool, not checked here), **hypothesis** (to be measured). "The start design" is the archived change
+`2026-12-15-add-marker-free-course-start`.
+
+### What a global source has to deliver
+
+- *Accuracy.* The lane node searches +-2.5 sigma, at most 0.5 m and 25 deg
+  (`src/course_map/src/lane_acquire.cpp:534-536`). A prior whose sigma is above 0.25 m or 12.5 deg
+  makes the position unknown at once (`course_localizer.cpp:519-520`,
+  `course_position_tracker.cpp:365-367`). So sigma has to be at most 0.20 m and 10 deg for the window
+  to hold 2.5 sigma, and the true error has to be inside 0.5 m and 25 deg.
+- *The right place.* The lines cannot check that. On the hall's parallel straights a wrong place 4.0 m
+  off is confirmed while standing (start design, R4), and a heading 180 deg off cannot be told from
+  the lines of a two-lane road (start design, Non-goals). A false global position on a look-alike is
+  worse than none.
+- *At a standstill.* Lane goals are refused while the position is not confirmed
+  (`openspec/specs/navigation/spec.md:75-80`), so the rover cannot drive itself to a better view.
+
+Smaller windows are better: in the synthetic study a search with sigmas of 0.30 m, 0.25 m and 20 deg
+gave 71.1 % correct, 21.5 % without a result and 0.30 % false, against 82.1 %, 7.7 % and 0.06 % for
+0.20 m, 0.15 m and 10 deg (start design, D7.3, phase A). The later fix G1 brought the false shares
+to 0.08 % and 0.06 % with the same correct shares (start design, phase G, "Synthetic study").
+
+### RTAB-Map today, from the code
+
+- It maps live. `localization` defaults to false in both launch files
+  (`robot_bringup.launch.py:102-107`, `rtabmap_slam.launch.py:31-36`), and the simulator session and
+  the rover's unit both say `localization:=false` (`start_sim_session.sh:954`,
+  `rover-slam.service.in:30`).
+- Localization mode is wired: a node with `Mem/IncrementalMemory` False and `Mem/InitWMWithAllNodes`
+  True, which also gets the marker parameters (`rtabmap_slam.launch.py:635-645`), and a
+  `--localization` option in the start scripts (`start_ros2_nodes.sh:218`,
+  `start_jetson_session.sh:104`).
+- The database path is fixed, `/workspace/.rtabmap/rover.db` (`rtabmap_slam.launch.py:23`, `:304`).
+  Mapping through the start script wipes it unless told not to (`start_ros2_nodes.sh:287-298`), and
+  so does the unit (`rover-slam.service.in:21`). A simulator session has a new throwaway database
+  each time (`start_sim_session.sh:887`). So **no saved map is kept anywhere by default**.
+- `course_localizer` sends `course -> map` only once it has seen a `map -> odom`
+  (`course_localizer.cpp:965-1010`, `:1219`).
+
+### Measured already
+
+- *Localization across two recordings* of the real rover, one day apart
+  (`docs/architecture/rtabmap_tuning.md:734-741`): 0 localizations with the default
+  `RGBD/OptimizeMaxError` 3.0, 8 with 5.0; p95 141 and 248 ms per update. How far off the 8 were is not
+  recorded there.
+- *Bend of the map* in the simulated hall (`add-course-lane-world/design.md:123-137`): over a lap the
+  marker-based course position was at most 16.4 cm off, mean 4.8 cm, with exact odometry; 23 of 51
+  visual loop closures were more than 5 cm off, at most 20.1 cm. Task 5.4 of that change is open for it.
+  Such errors fit in the window. Loops closed between *different* places would not; none that large
+  was seen.
+- *Load on the Jetson*: p95 per update about 250 ms by default and 150 ms with the Jetson profile, 126
+  against 34 closures (`src/rtabmap_bringup/config/jetson_profile.yaml:9-11`), in mapping mode.
+
+## Options
+
+| | RTAB-Map, saved map | AMCL on the RPLidar | cuVSLAM, saved map | Lines alone, whole course |
+|---|---|---|---|---|
+| **Sensor** | D435i, in use | RPLidar, optional: off unless `ROVER_LIDAR=rplidar`, scan used by nothing (`rover-lidar.service.in:2`, `robot_bringup.launch.py:281-287`); Nav2 was moved off it (`docs/jetson_integration_report.md:449-456`) | T265 fisheyes or D435i, GPU | colour camera, in use |
+| **Map to build and keep** | the database of a mapping drive | a 2D grid at lidar height | its own map | none: the course file |
+| **Compute** | replaces the mapping RTAB-Map runs now; localization on the Xavier not measured | not measured here; light (general) | GPU; not measured here; on the Xavier the source build was an open risk (`archive/2026-04-12-add-cuvslam-vio/design.md:109`) | a search with the middle and the widest window took 0.7 and 1.2 ms median (start design, D7.3); whole course not measured |
+| **Accuracy against 0.5 m / 25 deg** | hypothesis: inside, from the map's bend above | hypothesis: inside once converged | unknown | millimetres to centimetres where the solution is unique |
+| **Look-alike places** | sees walls and objects, not only the road; hypothesis: tells the straights apart in the textured simulated hall; a bare real hall is harder | the hall is a rectangle with three pillars and four crates (`src/course_map/config/courses/hall.yaml:25-40`); half a turn about the hall's centre maps the walls onto themselves and only pillars and crates differ | as RTAB-Map (hypothesis) | **fails**: parallel straights, bays and dashes repeat |
+| **180 deg heading error** | an opposite view shows other walls: no match rather than a wrong one (hypothesis). The map then needs both directions | see the half turn above; the lidar sees all round | unknown | **cannot tell** |
+| **Standing cold start** | open: needs a match from one view; the notes say several matches must agree before `map -> odom` is sent (`rtabmap_tuning.md:563-566`) | global start spreads particles and normally needs motion to converge (general) | unknown | needs motion past a junction |
+| **Work here** | alignment, gate node, database path and its protection | lidar on the rover, static map and its server, AMCL configuration, one owner for `map -> odom`, alignment, gate node | map save and load in the wrapper, all of the above | a search over the course, several hypotheses carried while driving |
+| **Wired already** | localization mode, start script option | driver unit, robot frame, simulated scan (`gazebo_bringup.launch.py:129`); no AMCL configuration found, `nav2_map_server` is a dependency, `nav2_amcl` is not (`ackermann_nav2_bringup/package.xml`) | odometry only: the design says so (`archive/2026-04-12-add-cuvslam-vio/design.md:15`), and the wrapper uses `cuvslam::Odometry` (`cuvslam_odom_node.cpp:414`, `:488`) | search, matcher, tracker for a small window |
+
+**What could not be read for cuVSLAM.** `src/cuVSLAM` is empty here (submodule not checked out; pinned
+to v15.0.0, `src/cuVSLAM.VENDOR.md`), and its public header could not be fetched from this environment.
+Whether that version can save a map and localize in it, with what guess, and at what cost, is not
+stated here. Reading it is task 1.1.
+
+**Reading of the table (draft).** RTAB-Map needs no new sensor and the fewest new parts, so it is
+probed first. The only evidence from the real rover speaks against it as it is configured: no
+localization at all across two recordings a day apart with the default gate, 8 with the gate loosened
+to 5.0, out of a number of updates the notes do not give (`rtabmap_tuning.md:734-741`). Probe 2.10
+repeats that offline before the decision (added in the lead's review). AMCL is the fallback if RTAB-Map gives wrong places or needs motion, and the user is
+ready to fit the lidar. The lines alone cannot do a cold start here, but they can refute a wrong place
+once the rover drives, as they do today. cuVSLAM only if 1.1 finds the function.
+
+### Cross-check with public documentation (lead, 2026-12-22; read, not run here)
+
+- *cuVSLAM.* The library's C++ reference has a `cuvslam::Slam` class with `SaveMap(folder, callback)`
+  and `LocalizeInMap(folder, guess_pose, images, settings, callback)`. The settings are a horizontal
+  and a vertical search radius, their steps and an angular step; no defaults are given
+  (https://nvidia-isaac.github.io/cuVSLAM/cpp/a00087.html). So the function exists, but as documented
+  it searches around a guess: it refines a prior, and is a cold start only if the radius can cover
+  the hall, at a cost the page does not state. The page names no library version. Whether the pinned
+  v15.0.0 has this signature, and whether it has the relocalization without a guess that the
+  project's README lists today, is still task 1.1. The table's cuVSLAM column stays "unknown" until then.
+- *RTAB-Map before the first match.* Answers on answers.ros.org describe what D3 calls a trap: at a
+  start in localization mode RTAB-Map applies the last localization saved in the database (log line
+  "Update map correction based on last localization saved in database"); if the robot was moved
+  while off, that first pose is wrong until a visual match replaces it; with
+  `RGBD/SavedLocalizationIgnored` true it is not applied and no map appears until the robot localizes
+  (https://answers.ros.org/question/351526/, https://answers.ros.org/answers/290356/revisions).
+  This agrees with the repo's notes and names the parameter. It was written for older versions, so
+  probe 2.5 still measures it here.
+- *AMCL.* Nav2's configuration guide: AMCL starts from the last known pose unless
+  `always_reset_initial_pose` is set (https://docs.nav2.org/configuration/packages/configuring-amcl.html).
+  Its package page adds that particles may not converge when the true pose lies outside the first
+  cloud (https://index.ros.org/p/nav2_amcl/). So AMCL as usually run has the same carried-rover
+  weakness; only its global start, which needs motion, does not.
+
+## Goals / Non-Goals
+
+Goals: a cold start and a carried rover end at the right place, confirmed by the lines, or stay
+honestly not confirmed; nothing changes when the option is off.
+
+Non-goals: a global position accurate enough to drive by; changing the confirm rules or the search
+window; mapping while driving a course in the same run as localizing in the saved map.
+
+## Design (what holds for any source)
+
+### D1. A prior, through the door that exists
+
+The global position goes to `course_localizer` like an initial pose: unconfirmed, then the lines.
+`on_initial_pose` queues every message as a new prior and `set_prior` replaces the state whatever it
+was, also a confirmed one (`course_localizer.cpp:708-724`, `course_position_tracker.cpp:58-82`). A source
+that published there at its own rate would take a good position back each time. So a gate stands in
+front, a small node in `course_map`:
+
+| Position in use | Global position | Gate |
+|---|---|---|
+| unknown | N in a row agree with each other | send one prior |
+| unconfirmed or confirmed | agrees with it | nothing |
+| unconfirmed or confirmed | N in a row agree with each other and not with it | send one prior: the position becomes unconfirmed at the new place, the reason is logged |
+
+"Agrees" is a distance in units of both uncertainties, with a floor. N and the floor come from
+the probes. A running lane goal stops when the confirmation goes (navigation spec, "Position lost while
+driving"). A false global position therefore costs a stop, and on a look-alike perhaps a wrong place:
+that is why the number of false ones decides about the whole change.
+
+The status would show `source=initial_pose`, as for an operator's pose. A name of its own changes the
+requirement "Course position states"; that delta is written with the build (task 4.2).
+
+### D2. The alignment, without markers
+
+Needed once per saved map: `course -> map`. While mapping, the rover starts from a named place and the
+lines confirm it, so at each graph node both poses are known: in the course from the localizer, in the
+map from RTAB-Map. A rigid 2D fit over the nodes gives the alignment; its residuals show the
+bend of the map. Only nodes with a confirmed position count, and the *final* optimised graph is used,
+because a loop closure moves the older nodes.
+
+Stored beside the database: course name, the lane map hash the pose file already uses
+(`course_localizer.cpp:438`), an identity of the database, the transform, residual RMS and
+maximum, number of nodes. If name, hash or identity do not match, there is no global position.
+
+Two other ways: the marker fit as an opt-in survey tool, as a check; or one place measured by
+hand, where a heading error of 1 deg is 9 cm at 5 m. The mapping drive relies on the start place being
+right: a wrong one gives a consistent alignment of the wrong place. So the drive has to pass a junction
+and stay confirmed all the way.
+
+### D3. What changes when RTAB-Map localizes instead of mapping
+
+| Uses the map today | With a saved map |
+|---|---|
+| Global costmap: static layer on `/map` (`nav2_params.yaml:263`, `:290-292`) | The whole hall from the start, but as it was when mapped: a box moved since stays in it. The obstacle layer still marks what `/scan` sees (`:264-277`) |
+| Local costmap: frame `odom`, no static layer in use (`nav2_params.yaml:190`, `:208`) | Unchanged |
+| `map -> odom` | Jumps at a relocalization instead of drifting. The course position does not move: the filter holds `course -> odom` (`openspec/specs/course-localization/spec.md`, scenario "RTAB-Map corrects map -> odom"). Goals and plans held in `map` do move; lane goals are held in the route's frame (`navigate_to_pose_on_lanes_reversible.xml:84`) |
+| `map -> odom` before the first relocalization | **Open.** The notes say it comes only after matches agree (`rtabmap_tuning.md:563-566`) and that the last localization is stored for the next start (`:544-545`, `:577`). Either is a trap: none means no `course -> map`, also for a place start the lines have confirmed; one from the last session looks like a position and is not. The gate may only use an actual match, never TF |
+| Marker landmarks on `/labels` | Hypothesis: those stored in the database are reported without being seen, so with markers in use the localizer could take a fit from them. With `course_markers:=false` it has no subscription |
+| The rover's units | wait for `/map` after the start (`rover-slam.service.in:31`) and wipe the database (`:21`): both to be looked at |
+| New places | Not mapped. A second mapping drive extends the database |
+
+The slam spec says that localization mode works "without creating new loop closures"
+(`openspec/specs/slam/spec.md:14-16`); the notes describe matches against the saved nodes as the same
+closures (`rtabmap_tuning.md:555-557`). The wording needs a correction if this mode is used.
+
+**Alternative: a second RTAB-Map** in localization mode beside the mapping one, with no TF, feeding only
+the gate. Nothing that uses the map changes, and the traps above go away. It costs a second process on a
+Jetson with 8 GB and 6 cores (`openspec/project.md:51`). Probe 2.7 measures both; O2 decides.
+
+### D4. Off by default
+
+One launch argument. Whether `auto` later includes it is O4.
+
+## What the probes must answer, and what waits for them
+
+| Unknown | Probe | Waits for it |
+|---|---|---|
+| How far off a relocalization is, and its spread | 2.3 | the prior's sigmas, "agrees" |
+| How often it is a wrong place: parallel straights, bays, opposite heading | 2.3, 2.4 | N, and whether to build at all |
+| Whether a standing rover is found, and how fast | 2.3 | the operator's procedure |
+| What RTAB-Map sends before the first match | 2.5 | D3, the slam delta |
+| How bent the map is, the alignment's residual | 2.2 | D2's limits |
+| Cost of localization, of a second RTAB-Map | 2.7 | O2 |
+
+**A trap in the simulator.** The generator puts the marker plates into the world also with markers off
+(`src/course_map/course_map/generate.py:291`). RTAB-Map would recognise their patterns as texture. The
+probes run in a hall without plates (task 1.2). The simulated walls carry random coloured shapes
+(`src/course_map/course_map/hall.py:165-216`), which are easy to recognise; a real hall may
+be bare. A good result in the simulator is needed, but it does not show that the real hall works.
+
+**How sure "no false one" is.** With 0 false in n independent trials the rate is below about 3/n at 95 %
+(general statistics). 60 trials give 5 %, 300 give 1 %.
+
+## Risks / Trade-offs
+
+- *A false place on a look-alike* is confirmed by the lines while standing. Nothing in this design
+  catches it before the rover drives.
+- *The saved map ages*: light, moved objects. The notes measured what one day did to the match
+  (above). Their advice is one camera setting for both runs and several mapping drives.
+- *Depth limit*: features beyond 4.0 m are not used to verify a match (`rtabmap_slam.launch.py:126-133`).
+  The hall is 11.8 m by 7.45 m (`hall.yaml:25-28`), so the wall ahead is often beyond it.
+- *Losing the map*: today's defaults wipe the database. A saved map needs its own path that no default
+  wipes.
+
+## Open decisions (for the user)
+
+- **O1. Source.** RTAB-Map first (draft); AMCL, which means fitting and running the lidar; or both probed
+  side by side.
+- **O2. RTAB-Map's role on a course.** (a) Localization replaces mapping. (b) A second instance beside
+  the mapping one. (c) Mapping stays and only a start phase localizes, then switches.
+- **O3. The bar.** How many trials, how many false places (draft: 0 of 60 before anything is built), and
+  how long a cold start may take.
+- **O4. In `auto` or only when asked.** And if a valid pose file and the global position disagree: which
+  one wins.
+- **O5. Carried while confirmed.** Take the confirmation back and stop (draft), or only warn.
+- **O6. If a standing rover is not found.** Let it be driven by hand until it is, or name a place.

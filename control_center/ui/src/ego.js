@@ -1436,7 +1436,8 @@ export function buildEgoView({ ego, link, costmap = null, course = null }) {
     notes.push({
       tone: 'idle',
       topic: 'course',
-      text: `${COURSE_NOT_PLACED}: the rover finds it once it has seen enough of the course's markers. `
+      text: `${COURSE_NOT_PLACED}: the rover needs a start place or an initial pose, or, with course_start auto, `
+        + 'has to be switched on where it was switched off. '
         + `Until then the course map is drawn only in the ${courseView.frame} view, without the rover.`,
     });
   }

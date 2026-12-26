@@ -828,7 +828,7 @@ def session_start(out, ctx):
     course, frames, places = ctx['course'], ctx['frames'], ctx['places']
     start = places[course.sim_start]
     res = {}
-    with Sim(out, 'start', ctx['shell'], [f'course:={ctx["course_path"]}']) as sim:
+    with Sim(out, 'start', ctx['shell'], [f'course:={ctx["course_path"]}', 'course_markers:=true']) as sim:
         probe = Probe(labels=True, odom=True, camera=True)
         try:
             t0 = wait_first_update(probe, frames=frames, hall=course.hall)
@@ -986,7 +986,8 @@ def stop_series(probe, cam, ctx):
 def session_blind(out, ctx):
     frames, places = ctx['frames'], ctx['places']
     res = {}
-    with Sim(out, 'blind', ctx['shell'], [f'course:={ctx["course_path"]}', f'start:={PLACE_BLIND}']):
+    with Sim(out, 'blind', ctx['shell'], [f'course:={ctx["course_path"]}', 'course_markers:=true',
+                                          f'start:={PLACE_BLIND}']):
         probe = Probe(labels=True)
         try:
             t0 = wait_first_update(probe, frames=frames, hall=ctx['course'].hall)
@@ -1080,7 +1081,7 @@ def session_lap(out, ctx):
     frames = ctx['frames']
     chain, total, poses = lap_poses(ctx['lane_map'], ctx['course'].sim_start)
     res = {}
-    with Sim(out, 'lap', ctx['shell'], [f'course:={ctx["course_path"]}']) as sim:
+    with Sim(out, 'lap', ctx['shell'], [f'course:={ctx["course_path"]}', 'course_markers:=true']) as sim:
         probe = Probe(labels=True)
         try:
             wait_first_update(probe, frames=frames, hall=ctx['course'].hall)
@@ -1253,7 +1254,7 @@ def session_pairs(out, ctx):
     frames, places = ctx['frames'], ctx['places']
     views = [n for n in places if n.startswith('view_')]
     rows = []
-    with Sim(out, 'pairs', ctx['shell'], [f'course:={ctx["course_path"]}']):
+    with Sim(out, 'pairs', ctx['shell'], [f'course:={ctx["course_path"]}', 'course_markers:=true']):
         probe = Probe(labels=True)
         try:
             wait_first_update(probe, frames=frames, hall=ctx['course'].hall)

@@ -135,8 +135,8 @@
       # sent as rover/health/ego_semantic_map: when it arrives or changes,
       # then every semantic_map_period_s for a Control Center that connected
       # later. Each rover/health/ego message carries the rover's pose in the
-      # map's frame; while that frame cannot be placed (on a course: until
-      # the rover has seen enough markers) the pose is invalid and the map is
+      # map's frame; while that frame cannot be placed (on a course: while
+      # the rover's position is unknown) the pose is invalid and the map is
       # still sent. The hall course (163 outlines, 716 points) is 9,818 bytes
       # per message (measured), so about 1 KB per second at the 10 s period.
       # Empty topic: off.

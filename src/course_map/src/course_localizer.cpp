@@ -106,14 +106,16 @@
  * today), `place` and `pose` (start_pose = [x, y, yaw_deg] of the base in
  * course_frame; the launch file resolves a place name, start_place names it),
  * `remembered` (pose_file), `auto` (remembered if the file is valid, else
- * markers if in use, else unknown). A prior has the sigmas start_sigma_xy_m /
+ * markers if in use, else unknown). Without a prior and with use_markers false
+ * the status detail says why and names the ways to give one. A prior has the sigmas start_sigma_xy_m /
  * start_sigma_yaw_deg (remembered: the file's, at least
  * remembered_min_sigma_*); TEST SETTING test_start_error [along_m, across_m,
  * yaw_deg] is added to the start prior. It enters the filter at the next
  * odometry tick that has odom -> base_frame in TF. A
  * PoseWithCovarianceStamped in course_frame on initial_pose_topic sets a new
  * prior at any time (all-zero covariance: the default sigmas). use_markers
- * false: no labels subscription, no labels timeout. With markers in use only
+ * false: no labels subscription, no labels timeout, and marker_ids, marker_x
+ * and marker_y may be empty (a course without markers). With markers in use only
  * a marker-sourced position is reset by an invalid fit or the labels
  * timeout. course -> map is sent while the position is not unknown;
  * `state=initialised` only while confirmed. pose_topic (10 Hz while not
@@ -317,10 +319,11 @@ public:
     lane_pose_prior_sigma_xy_m_ = declare_parameter<double>("lane_pose_prior_sigma_xy_m", 0.0);
     declare_start_parameters(fo);
 
-    if (ids.empty() || ids.size() != xs.size() || ids.size() != ys.size()) {
+    // Empty lists: a course without markers. Then the position cannot come from them.
+    if ((ids.empty() && use_markers_) || ids.size() != xs.size() || ids.size() != ys.size()) {
       throw std::invalid_argument(
-        "course_localizer: marker_ids, marker_x and marker_y must be non-empty and of equal length "
-        "(generate them from the course file with course_map's course_gen)");
+        "course_localizer: marker_ids, marker_x and marker_y must be of equal length, and not empty while "
+        "use_markers is true (generate them from the course file with course_map's course_gen)");
     }
     for (std::size_t i = 0; i < ids.size(); ++i) {
       if (ids[i] <= 0) {
@@ -377,9 +380,13 @@ public:
     detail_ = use_markers_ ? "waiting for RTAB-Map landmarks on " + labels_topic :
       std::string("markers not in use (use_markers false)");
     publish_status(true);
-    RCLCPP_INFO(get_logger(), "course '%s': %zu known markers, %s -> %s once %zu agree",
-      course_name_.c_str(), known_.size(), course_frame_.c_str(), map_frame_.c_str(),
-      options_.min_markers);
+    if (use_markers_) {
+      RCLCPP_INFO(get_logger(), "course '%s': %zu known markers, %s -> %s once %zu agree",
+        course_name_.c_str(), known_.size(), course_frame_.c_str(), map_frame_.c_str(),
+        options_.min_markers);
+    } else {
+      RCLCPP_INFO(get_logger(), "course '%s': %zu known markers, not in use", course_name_.c_str(), known_.size());
+    }
 
     publish_semantic_map();
   }
@@ -532,6 +539,13 @@ private:
     }
     tracker_ = CoursePositionTracker(to);
 
+    // Without markers and without a prior the position stays unknown: what the
+    // operator can do. Not with markers in use: without lane poses nothing
+    // listens on initial_pose_topic then.
+    const std::string ways = use_markers_ ? std::string() :
+      ". Give a place or pose at the start (course_start)" + (initial_pose_topic_.empty() ? std::string() :
+      ", or publish a pose in frame " + course_frame_ + " on " + initial_pose_topic_);
+
     // The start prior.
     auto with_test_error = [this](Transform2 b) {
         const double c = std::cos(b.yaw), s = std::sin(b.yaw);
@@ -559,10 +573,11 @@ private:
       } else if (start_mode_ == "auto" && use_markers_) {
         tracker_.reset("no remembered pose (" + error + "): waiting for markers");
       } else {
-        tracker_.reset("no remembered pose: " + error);
+        tracker_.reset("no remembered pose: " + error + ways);
       }
     } else {
-      tracker_.reset(use_markers_ ? "waiting for markers" : "no position source: use_markers is false");
+      tracker_.reset((use_markers_ ? "waiting for markers" :
+        "no position source: use_markers is false and no place or pose was given") + ways);
     }
   }
 
