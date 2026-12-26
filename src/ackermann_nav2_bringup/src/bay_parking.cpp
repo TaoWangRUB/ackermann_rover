@@ -716,6 +716,48 @@ BayPathResult planBayPath(const Pose2 & start, const Bay & bay, const BayPathPar
   return res;
 }
 
+BayPathResult planBayExit(
+  const Pose2 & start, const Pose2 & exit, const Bay & bay, const BayPathParams & params)
+{
+  // The way in from the exit pose that ends where the rover stands, then turned round in time.
+  // planBayPath has at most one cusp (a parallel bay's pull or a perpendicular bay's reverse arc
+  // first), so the way out has too.
+  Bay here = bay;
+  here.parked = start;
+  const BayPathResult in = planBayPath(exit, here, params);
+  BayPathResult out;
+  const std::string where = "no path out of bay " + bay.id + " to the exit pose (" + fmt(exit.x) +
+    ", " + fmt(exit.y) + ", " + fmt(exit.yaw * 180.0 / M_PI, 1) + " deg)";
+  if (!in.ok) {
+    out.error = where + ": " + in.error;
+    out.clearance_m = in.clearance_m;
+    return out;
+  }
+  const std::size_t n = in.poses.size();
+  out.poses.reserve(n);
+  for (std::size_t i = n; i-- > 0;) {
+    PathPose2 p = in.poses[i];
+    p.direction = -p.direction;   // a part driven forward on the way in is driven in reverse out
+    out.poses.push_back(p);
+  }
+  // in: poses[0..c] first part, [c..n-1] second; out: the second part first, ending at n-1-c.
+  out.has_cusp = in.has_cusp;
+  out.cusp_index = in.has_cusp ? n - 1 - in.cusp_index : n - 1;
+  if (out.has_cusp) {
+    // The cusp pose belongs to both parts and carries the first part's direction.
+    out.poses[out.cusp_index].direction = out.poses.front().direction;
+  }
+  out.poses.front() = {start.x, start.y, wrapAngle(start.yaw), out.poses.front().direction};
+  out.poses.back() = {exit.x, exit.y, wrapAngle(exit.yaw), out.poses.back().direction};
+  out.ok = true;
+  out.clearance_m = in.clearance_m;
+  out.length_m = in.length_m;
+  out.description = "out of bay " + bay.id + " to (" + fmt(exit.x) + ", " + fmt(exit.y) + ", " +
+    fmt(exit.yaw * 180.0 / M_PI, 1) + " deg), the way in from there driven backwards: " +
+    in.description;
+  return out;
+}
+
 ParkError parkError(const Pose2 & pose, const Bay & bay)
 {
   const double dx = pose.x - bay.parked.x, dy = pose.y - bay.parked.y;

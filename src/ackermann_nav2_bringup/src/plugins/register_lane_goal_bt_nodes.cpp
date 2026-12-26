@@ -1,6 +1,6 @@
 // The lane goal behaviour tree nodes, one plugin library for bt_navigator's plugin_lib_names
 // (ackermann_lane_goal_bt_nodes): CoursePositionConfirmed, HoldGoalInFrame and EndPathAtGoal;
-// BayGoal, BayParkingPath and ParkedInBay of the bay parking tree.
+// BayGoal, BayParkingPath, ParkedInBay, BayExit and BayPathBlocked of the bay parking tree.
 #include "behaviortree_cpp/bt_factory.h"
 
 #include "ackermann_nav2_bringup/plugins/bay_parking_nodes.hpp"
@@ -16,4 +16,6 @@ BT_REGISTER_NODES(factory)
   factory.registerNodeType<ackermann_nav2_bringup::BayGoal>("BayGoal");
   factory.registerNodeType<ackermann_nav2_bringup::BayParkingPath>("BayParkingPath");
   factory.registerNodeType<ackermann_nav2_bringup::ParkedInBay>("ParkedInBay");
+  factory.registerNodeType<ackermann_nav2_bringup::BayExit>("BayExit");
+  factory.registerNodeType<ackermann_nav2_bringup::BayPathBlocked>("BayPathBlocked");
 }

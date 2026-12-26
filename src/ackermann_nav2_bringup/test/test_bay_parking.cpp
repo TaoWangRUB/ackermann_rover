@@ -353,6 +353,217 @@ TEST(BayParking, RefusedWhenItCannotFit)
   std::cout << "  refused: " << r.error << std::endl;
 }
 
+// ── leaving a bay (design D8) ────────────────────────────────────────────────────────────────
+
+/// The exit pose (design D8 as built, BayExit's default): the bay's hand-over pose, where the way
+/// in starts (1.00 m before a perpendicular bay's parked pose, 0.90 m past a parallel one's).
+Pose2 exitOf(const Bay & b)
+{
+  Pose2 p;
+  std::string error;
+  if (!ackermann_nav2_bringup::handoverPose(b, 1.00, 0.90, p, error)) {
+    throw std::runtime_error(error);
+  }
+  return p;
+}
+
+/// Where the rover may stand when it leaves: the parked pose and what the parking runs left
+/// (log/scenario_checks/parking/NOTES.md and tasks.md 6.6, PX4 speed and rate mode: nose in along
+/// -0.018..+0.021 m, across <= 0.009 m, heading +12.7..+14.6 deg; parallel along -0.075..+0.020 m,
+/// across <= 0.010 m, heading +6.5..+11.2 deg), rounded outward.
+struct Parked
+{
+  const char * name;
+  double along, across, yaw_deg;   // from the parked pose, along and left of its heading
+};
+// Nose in, the poses with a way out that keeps 0.01 m ...
+const Parked kParkedNoseIn[] = {
+  {"parked", 0.0, 0.0, 0.0}, {"short_2cm_15deg", -0.02, 0.0, 15.0}, {"left_1cm_15deg", 0.0, 0.01, 15.0},
+};
+// ... and those without one (agent C's probe of 2026-12-26 with this generator and exit pose,
+// artifacts/ai/close-open-tasks/bay/geom/exit_probe2_output.txt "exit 1.00 m rev": best clearance
+// -0.038, -0.036, -0.153, -0.133 m): refused with error 94 by BayExit.
+const Parked kParkedNoseInNoWayOut[] = {
+  {"deep_2cm_15deg", 0.02, 0.0, 15.0}, {"right_1cm_15deg", 0.0, -0.01, 15.0},
+  {"short_2cm_minus15deg", -0.02, 0.0, -15.0}, {"left_1cm_minus15deg", 0.0, 0.01, -15.0},
+};
+const Parked kParkedParallel[] = {
+  {"parked", 0.0, 0.0, 0.0}, {"short_8cm_12deg", -0.08, 0.0, 12.0}, {"deep_2cm_12deg", 0.02, 0.0, 12.0},
+  {"left_1cm_12deg", 0.0, 0.01, 12.0}, {"right_1cm_12deg", 0.0, -0.01, 12.0},
+};
+
+Pose2 parkedOffset(const Bay & b, const Parked & s)
+{
+  const double c = std::cos(b.parked.yaw), n = std::sin(b.parked.yaw);
+  return {b.parked.x + s.along * c - s.across * n, b.parked.y + s.along * n + s.across * c,
+    b.parked.yaw + s.yaw_deg * kDeg};
+}
+
+TEST(BayParking, ExitPoses)
+{
+  const Pose2 a2 = exitOf(bay("A2"));
+  EXPECT_NEAR(a2.x, -0.82, 1e-9);   // A2's hand-over pose: 1.00 m before its parked pose (x -1.82)
+  EXPECT_NEAR(a2.y, 2.20, 1e-9);
+  EXPECT_NEAR(std::fabs(ackermann_nav2_bringup::wrapAngle(a2.yaw)), M_PI, 1e-9);
+  const Pose2 p1 = exitOf(bay("P1"));
+  EXPECT_NEAR(p1.x, -1.0895, 1e-9);   // P1's hand-over pose
+  EXPECT_NEAR(p1.y, 2.20, 1e-9);
+}
+
+/// The checks every way out shares: from the rover's pose to the exit pose exactly, radius >= 0.45
+/// m, at most one cusp, each part in one direction and moving that way, the parts opposite, the
+/// outline inside lane + bay by 0.01 m. first_dir / last_dir: the direction of the part that
+/// leaves the rover's pose / ends at the exit pose (0: either).
+void expectWayOut(const BayPathResult & r, const Bay & b, const Pose2 & start, const Pose2 & exit,
+  int first_dir, int last_dir)
+{
+  ASSERT_TRUE(r.ok) << r.error;
+  ASSERT_GE(r.poses.size(), 3u);
+  EXPECT_NEAR(r.poses.front().x, start.x, 1e-9);
+  EXPECT_NEAR(r.poses.front().y, start.y, 1e-9);
+  EXPECT_NEAR(ackermann_nav2_bringup::wrapAngle(r.poses.front().yaw - start.yaw), 0.0, 1e-9);
+  EXPECT_NEAR(r.poses.back().x, exit.x, 1e-9);
+  EXPECT_NEAR(r.poses.back().y, exit.y, 1e-9);
+  EXPECT_NEAR(ackermann_nav2_bringup::wrapAngle(r.poses.back().yaw - exit.yaw), 0.0, 1e-9);
+  EXPECT_LE(maxCurvature(r), 1.0 / 0.45 * (1.0 + 1e-3));
+  const int d0 = r.poses.front().direction;
+  const int d1 = r.has_cusp ? -d0 : d0;
+  if (first_dir != 0) {
+    EXPECT_EQ(d0, first_dir);
+  }
+  if (last_dir != 0) {
+    EXPECT_EQ(d1, last_dir);
+  }
+  if (r.has_cusp) {
+    ASSERT_GT(r.cusp_index, 0u);
+    ASSERT_LT(r.cusp_index, r.poses.size() - 1);
+  } else {
+    EXPECT_EQ(r.cusp_index, r.poses.size() - 1);
+  }
+  for (std::size_t i = 0; i < r.poses.size(); ++i) {
+    EXPECT_EQ(r.poses[i].direction, i <= r.cusp_index ? d0 : d1) << "pose " << i;
+  }
+  double lo, hi;
+  alongHeading(r, 0, r.cusp_index, lo, hi);
+  EXPECT_TRUE(d0 > 0 ? lo > 0.0 : hi < 0.0) << "first part: " << lo << " .. " << hi;
+  if (r.has_cusp) {
+    alongHeading(r, r.cusp_index, r.poses.size() - 1, lo, hi);
+    EXPECT_TRUE(d1 > 0 ? lo > 0.0 : hi < 0.0) << "last part: " << lo << " .. " << hi;
+  }
+  std::string where;
+  EXPECT_EQ(outlineExcess(r, b, where), 0.0) << "outline leaves lane + bay at " << where;
+  EXPECT_GE(r.clearance_m, 0.01);
+}
+
+class ExitNoseIn : public ::testing::TestWithParam<Parked> {};
+
+// Out of A2 (parked nose in): first backing out of the bay (design D8: a blind reverse, D7), then,
+// when the way in had a reverse arc first, a forward arc to the hand-over pose.
+TEST_P(ExitNoseIn, OutOfA2BackingOutOntoTheLane)
+{
+  const Bay & b = bay("A2");
+  const Pose2 start = parkedOffset(b, GetParam());
+  const Pose2 exit = exitOf(b);
+  const BayPathResult r = ackermann_nav2_bringup::planBayExit(start, exit, b, BayPathParams{});
+  std::cout << "  A2 " << GetParam().name << ": " << r.description << r.error << std::endl;
+  expectWayOut(r, b, start, exit, -1, 0);
+}
+
+class ExitNoseInNoWayOut : public ::testing::TestWithParam<Parked> {};
+
+// Parked deeper or more askew: no way out keeps 0.01 m inside lane + bay with at most one cusp.
+// Refused with the reason (the rule is not bent), not driven.
+TEST_P(ExitNoseInNoWayOut, RefusedWithTheReason)
+{
+  const Bay & b = bay("A2");
+  const BayPathResult r = ackermann_nav2_bringup::planBayExit(
+    parkedOffset(b, GetParam()), exitOf(b), b, BayPathParams{});
+  std::cout << "  A2 " << GetParam().name << ": " << r.error << std::endl;
+  EXPECT_FALSE(r.ok);
+  EXPECT_TRUE(r.poses.empty());
+  EXPECT_EQ(r.error.rfind("no path out of bay A2 to the exit pose (-0.820, 2.200, ", 0), 0u) << r.error;
+  EXPECT_NE(r.error.find("keeps the rover's outline inside the lane and the bay"), std::string::npos)
+    << r.error;
+}
+
+class ExitParallel : public ::testing::TestWithParam<Parked> {};
+
+// Out of P1: forward out to the hand-over pose, ahead of the bay (design D8), before it at most a
+// short reverse part deeper into the bay (the way in's pull).
+TEST_P(ExitParallel, OutOfP1ForwardOntoTheLane)
+{
+  const Bay & b = bay("P1");
+  const Pose2 start = parkedOffset(b, GetParam());
+  const Pose2 exit = exitOf(b);
+  const BayPathResult r = ackermann_nav2_bringup::planBayExit(start, exit, b, BayPathParams{});
+  std::cout << "  P1 " << GetParam().name << ": " << r.description << r.error << std::endl;
+  expectWayOut(r, b, start, exit, 0, 1);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+  FromWhereItParked, ExitNoseIn, ::testing::ValuesIn(kParkedNoseIn),
+  [](const ::testing::TestParamInfo<Parked> & i) {return std::string(i.param.name);});
+INSTANTIATE_TEST_SUITE_P(
+  FromWhereItParked, ExitNoseInNoWayOut, ::testing::ValuesIn(kParkedNoseInNoWayOut),
+  [](const ::testing::TestParamInfo<Parked> & i) {return std::string(i.param.name);});
+INSTANTIATE_TEST_SUITE_P(
+  FromWhereItParked, ExitParallel, ::testing::ValuesIn(kParkedParallel),
+  [](const ::testing::TestParamInfo<Parked> & i) {return std::string(i.param.name);});
+
+TEST(BayParking, OpenFindingTheRunsParkedPosesHaveNoWayOut)
+{
+  // A RECORD OF AN OPEN FINDING, NOT WANTED BEHAVIOUR. The six park_nose_in runs that passed
+  // (2026-12-12 x5: log/scenario_checks/parking/NOTES.md; 2026-12-19 x1:
+  // artifacts/ai/d435i-stall/sim_20261219b/park_nose_in/park_nose_in_20261219_193502/result.json;
+  // Gazebo truth, PX4 speed and rate mode, stop_error along / across left of heading / yaw) all
+  // end 12.7 to 14.6 deg askew in A2, and from none of them does a way out keep 0.01 m inside
+  // lane + bay: planBayExit refuses, with the best clearance below (agent C's harness,
+  // artifacts/ai/close-open-tasks/bay/yaw/exit_grid_output.txt). So park_and_leave stops with 94
+  // after its first act until the parking ends straighter (notes.md "Why nose-in ends 14 deg
+  // off"). When parking or the exit changes so that these poses get a way out, this test fails:
+  // then move them to kParkedNoseIn.
+  struct Run
+  {
+    Parked pose;
+    double clearance_m;   // the best clearance planBayExit reports (harness, 3 decimals)
+  };
+  const Bay & b = bay("A2");
+  for (const Run & s : {Run{{"sim_20261212_173606", 0.020, 0.001, 14.3}, -0.014},
+      Run{{"sim_20261212_174129", -0.018, -0.009, 14.2}, -0.014},
+      Run{{"sim_20261212_174451", -0.013, -0.009, 12.7}, -0.013},
+      Run{{"sim_20261212_180451", 0.010, -0.001, 14.4}, -0.013},
+      Run{{"sim_20261212_182726", 0.001, -0.004, 13.9}, -0.014},
+      Run{{"sim_20261219_193502", 0.0211, 0.0004, 14.584}, -0.013}})
+  {
+    const BayPathResult r =
+      ackermann_nav2_bringup::planBayExit(parkedOffset(b, s.pose), exitOf(b), b, BayPathParams{});
+    std::cout << "  A2 " << s.pose.name << ": " << (r.ok ? "WAY OUT " + r.description : r.error)
+              << std::endl;
+    EXPECT_FALSE(r.ok) << s.pose.name;
+    EXPECT_TRUE(r.poses.empty()) << s.pose.name;
+    EXPECT_EQ(r.error.rfind("no path out of bay A2 to the exit pose (-0.820, 2.200, ", 0), 0u) << r.error;
+    EXPECT_NE(r.error.find("keeps the rover's outline inside the lane and the bay"), std::string::npos)
+      << r.error;
+    EXPECT_NEAR(r.clearance_m, s.clearance_m, 0.001) << s.pose.name;   // printed to 3 decimals
+  }
+}
+
+TEST(BayParking, ExitRefusedWhenItCannotFit)
+{
+  // A2 only 0.22 m wide (the rover 0.216 m), the rover parked in its middle: no way out keeps
+  // 0.01 m from the bay's lines. Refused with the bay, "out of", and the clearance.
+  Bay narrow = bay("A2");
+  narrow.polygon = {{-1.71, 2.40}, {-1.93, 2.40}, {-1.93, 2.95}, {-1.71, 2.95}};
+  const BayPathResult r = ackermann_nav2_bringup::planBayExit(
+    narrow.parked, exitOf(bay("A2")), narrow, BayPathParams{});
+  EXPECT_FALSE(r.ok);
+  EXPECT_TRUE(r.poses.empty());
+  EXPECT_EQ(r.error.rfind("no path out of bay A2 to the exit pose (-0.820, 2.200, ", 0), 0u) << r.error;
+  EXPECT_NE(r.error.find("keeps the rover's outline inside the lane and the bay"), std::string::npos)
+    << r.error;
+  std::cout << "  refused: " << r.error << std::endl;
+}
+
 TEST(BayParking, ParkedCheck)
 {
   using ackermann_nav2_bringup::ParkLimits;
