@@ -46,6 +46,16 @@ if(BUILD_TESTING)
     APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
     TIMEOUT 120
   )
+  # The whole launch file with Gazebo, RTAB-Map and Nav2, without PX4. Opt-in at run time
+  # (ROVER_BRINGUP_LAUNCH_TEST=1, scripts/run_bringup_test.sh): without it nothing is started and
+  # the test shows as skipped. Its own ROS domain and Gazebo partition (set in the test).
+  # TIMEOUT: the sum of the test's wait timeouts and the shutdown, with room.
+  find_package(launch_testing_ament_cmake REQUIRED)
+  add_launch_test(test/test_bringup_launch.py
+    TARGET test_bringup_launch
+    APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
+    TIMEOUT 900
+  )
 endif()
 
 ament_package()
