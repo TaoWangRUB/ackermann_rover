@@ -28,10 +28,11 @@ namespace obstacles
 using frenet_pursuit_controller::Point2;
 using frenet_pursuit_controller::Pose2;
 
-/// Rover outline from base_link (course_map/geometry.py, from the URDF).
+/// Rover outline from base_link (course_map/geometry.py; half width the tyres' outer faces,
+/// measured 2026-12-17, 0.087 until then).
 constexpr double kFront = 0.237;
 constexpr double kRear = 0.066;
-constexpr double kHalfWidth = 0.087;
+constexpr double kHalfWidth = 0.108;
 /// The costmaps' footprint radius before the outline (nav2_params.yaml robot_radius until
 /// 2026-12-11); kept for the comparisons with the circle.
 constexpr double kRobotRadius = 0.22;

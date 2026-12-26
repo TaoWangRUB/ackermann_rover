@@ -73,6 +73,8 @@ unit `rover-stack` that runs `scripts/start_jetson_session.sh`. Neither arms the
 ssh -t jetson 'cd ~/workspace/ackermann_rover_humble && ./scripts/rover_units/status.sh'
 ssh -t jetson 'sudo systemctl restart rover-stack.target'
 ```
+The Control Center's Restart card does the same from the page (units mode, disarmed), for both cameras (with mapping and navigation), mapping (with navigation) or navigation, never the container, the health monitor or a PX4 unit (design D8 of `openspec/changes/add-appliance-mode`).
+By default the map is new after power-on and kept over later restarts, until mapping fails on a kept one; the one before goes to `.rtabmap/previous/` (`scripts/rover_units/slam_map.sh`, setting `ROVER_RTABMAP_DELETE_DB`).
 
 **Start a session by hand** (T265 odom + Nav2 + telemetry, detached; options: `--help`).
 Without `--no-activate` the session arms the rover, which is an ask-the-user-first action (CLAUDE.md):
@@ -194,6 +196,18 @@ Fail if:
 When all above checks in this section pass:
 - Stop the session with `./scripts/stop_sim_session.sh`.
 - Confirm with `./scripts/sim_doctor.sh --preflight` (`simulator_free` PASS) that none of its processes is left.
+
+## 3.1 Replaying a rover recording
+
+`./scripts/replay_rover_bag.sh --bag <name or dir>` plays a recording of the real rover
+(`scripts/record_bag.sh`, MCAP) through the rover's own `/scan` node, blind-zone hold and Nav2
+(the launch lines of `scripts/systemd/units/rover-slam.service.in` and `rover-nav2.service.in`,
+`use_sim_time:=true`) on its own ROS domain (default 88, never 0) and records what they produce
+(`/scan`, the hold's output, the local costmap, TF; the global costmap with `--slam`) in
+`log/replay/<bag>_<time>/`, with the logs and `summary.txt`. `--hold on|off` and
+`--param NODE:NAME=VALUE` are for experiments; `--help` lists the options and the timing caveats
+(the bag plays at the recorder's receive times). It takes the place of a simulator session:
+it refuses to start while one runs, and stops everything it started at the end.
 
 ---
 

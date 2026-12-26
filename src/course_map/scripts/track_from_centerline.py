@@ -489,7 +489,7 @@ def write_yaml(path, name, cmdline, frame, pieces, markers, pair_s, kinds, lengt
     w('  start: start')
     w('  track:')
     w(f'    seed: {TRACK["seed"]}')
-    w(f'    barrier_height_m: {TRACK["barrier_height_m"]:.2f}   # 6 m at scale: camera features and the 0.146 m depth-scan plane')
+    w(f'    barrier_height_m: {TRACK["barrier_height_m"]:.2f}   # 6 m at scale: camera features and the 0.162 m depth-scan plane')
     w(f'    barrier_gap_m: {TRACK["barrier_gap_m"]}       # edge line centre to the barrier face')
     w('')
     w('markers:')

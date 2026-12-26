@@ -9,7 +9,14 @@
   <xacro:property name="wheel_separation" value="0.174"/>
   <xacro:property name="wheel_base" value="0.174"/>
   <xacro:property name="wheel_diameter" value="0.077"/>
-  <xacro:property name="wheel_thickness" value="0.024"/>
+  <!-- Tyre width 0.040 m, measured on the rover (HSP 94186 chassis) 2026-12-17. The rover is
+       0.215 m wide over the tyres on the ruler photo of that day, the kit's data sheet says
+       216 mm. With the track of 0.174 m (tyre centre to tyre centre, confirmed that day) the
+       tyres' outer faces lie at +-(0.087 + 0.020) = +-0.107 m. Each wheel's collision cylinder
+       and visual are wheel_thickness wide and centred on its wheel joint. Until that day the
+       cylinders were 0.03 m wide and moved 0.015 m inwards, taken from another car's model
+       (NXP MR-Buggy3), so the outer faces lay at +-0.087 m. -->
+  <xacro:property name="wheel_thickness" value="0.040"/>
   <xacro:property name="base_elevation" value="0.01"/>
 
   <!-- Reference dimensions from the donkey SDF mesh (model.sdf) -->
@@ -17,21 +24,29 @@
   <xacro:property name="mesh_separation" value="0.200"/>
   <xacro:property name="mesh_wheel_diameter" value="0.073"/>
   <xacro:property name="mesh_base_rear_y" value="0.2506"/>
+  <!-- Wheel.dae measured with its node transforms applied, 0.073 m across the tread and
+       0.030 m wide, lying from 0 to 0.030 m along its own y. The visuals scale it to
+       wheel_thickness and move it by half of that, so it covers the collision cylinder. -->
+  <xacro:property name="mesh_wheel_width" value="0.030"/>
 
   <!-- Places of the cameras, the lidar and the flight controller, read off the user's sketch of
        the rover (2026-12-15, good to about 1 cm, not measured). Heights are above the wheel
-       axis. D435i mount 9.5 cm, T265 13.5 cm, both at the front below an upper plate that lies
-       about 15.5 cm up. The lidar (simulator model only, the rover has none) stands on that
+       axis. The two camera heights are measured (2026-12-17). D435i mount 11.1 cm, so its colour
+       optical centre stands 0.0385 + 0.111 + 0.0125 = 0.162 m above the floor, the floor-plane fit
+       on the recorded depth with the rover on its wheels gave 0.1616 m (46 frames, quartiles
+       0.1614 to 0.1617). T265 15.5 cm, its lens line 3.2 cm above the D435i's on a ruler photo
+       scaled by the cameras' own lens spacing. Both at the front below an upper plate that lies
+       about 15.5 cm up. Until 2026-12-17 the sketch gave 9.5 and 13.5 cm. The lidar (simulator model only, the rover has none) stands on that
        plate, 17.5 cm. The flight controller stands at the rear of a lower plate, 5.5 cm up and
        1.5 cm ahead of the rear axle. Until that day the model had 17, 21, 22 and 10 cm, with
        the flight controller at mid wheelbase. These frames are used on the rover too (the PX4
        odometry bridges take the flight controller's frame as their lever arm, perception takes
        the camera mount), so measured values should replace them. -->
   <xacro:property name="d435i_x_offset" value="${10*cm2m + wheel_base/2}"/>
-  <xacro:property name="d435i_z_offset" value="${9.5*cm2m}"/>
+  <xacro:property name="d435i_z_offset" value="${11.1*cm2m}"/>
 
   <xacro:property name="t265_x_offset" value="${10*cm2m + wheel_base/2}"/>
-  <xacro:property name="t265_z_offset" value="${13.5*cm2m}"/>
+  <xacro:property name="t265_z_offset" value="${15.5*cm2m}"/>
 
   <xacro:property name="l515_x_offset" value="${10*cm2m + wheel_base/2}"/>
   <xacro:property name="l515_z_offset" value="${50*cm2m}"/>
@@ -195,15 +210,15 @@
                izz="0.0000204"/>
       </inertial>
       <visual name="donkey_front_left_wheel_visual">
-        <origin xyz="0 0 0" rpy="0 0 ${PI}"/>
+        <origin xyz="0 ${wheel_thickness/2} 0" rpy="0 0 ${PI}"/>
         <geometry>
-          <mesh filename="package://description_robot/models/donkey/meshes/Wheel.dae" scale="${wheel_diameter/mesh_wheel_diameter} 1 ${wheel_diameter/mesh_wheel_diameter}"/>
+          <mesh filename="package://description_robot/models/donkey/meshes/Wheel.dae" scale="${wheel_diameter/mesh_wheel_diameter} ${wheel_thickness/mesh_wheel_width} ${wheel_diameter/mesh_wheel_diameter}"/>
         </geometry>
       </visual>
       <collision name="front_left_wheel_collision">
-        <origin xyz="0 -0.015 0" rpy="${-PI/2} 0 0"/>
+        <origin xyz="0 0 0" rpy="${-PI/2} 0 0"/>
         <geometry>
-          <cylinder radius="${wheel_diameter/2}" length="0.03"/>
+          <cylinder radius="${wheel_diameter/2}" length="${wheel_thickness}"/>
         </geometry>
         <surface>
           <friction>
@@ -252,15 +267,15 @@
                izz="0.0000204"/>
       </inertial>
       <visual name="donkey_front_right_wheel_visual">
-        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <origin xyz="0 ${-wheel_thickness/2} 0" rpy="0 0 0"/>
         <geometry>
-          <mesh filename="package://description_robot/models/donkey/meshes/Wheel.dae" scale="${wheel_diameter/mesh_wheel_diameter} 1 ${wheel_diameter/mesh_wheel_diameter}"/>
+          <mesh filename="package://description_robot/models/donkey/meshes/Wheel.dae" scale="${wheel_diameter/mesh_wheel_diameter} ${wheel_thickness/mesh_wheel_width} ${wheel_diameter/mesh_wheel_diameter}"/>
         </geometry>
       </visual>
       <collision name="front_right_wheel_collision">
-        <origin xyz="0 0.015 0" rpy="${-PI/2} 0 0"/>
+        <origin xyz="0 0 0" rpy="${-PI/2} 0 0"/>
         <geometry>
-          <cylinder radius="${wheel_diameter/2}" length="0.03"/>
+          <cylinder radius="${wheel_diameter/2}" length="${wheel_thickness}"/>
         </geometry>
         <surface>
           <friction>
@@ -292,15 +307,15 @@
                izz="0.0000204"/>
       </inertial>
       <visual name="donkey_rear_left_wheel_visual">
-        <origin xyz="0 0 0" rpy="0 0 ${PI}"/>
+        <origin xyz="0 ${wheel_thickness/2} 0" rpy="0 0 ${PI}"/>
         <geometry>
-          <mesh filename="package://description_robot/models/donkey/meshes/Wheel.dae" scale="${wheel_diameter/mesh_wheel_diameter} 1 ${wheel_diameter/mesh_wheel_diameter}"/>
+          <mesh filename="package://description_robot/models/donkey/meshes/Wheel.dae" scale="${wheel_diameter/mesh_wheel_diameter} ${wheel_thickness/mesh_wheel_width} ${wheel_diameter/mesh_wheel_diameter}"/>
         </geometry>
       </visual>
       <collision name="rear_left_wheel_collision">
-        <origin xyz="0 -0.015 0" rpy="${-PI/2} 0 0"/>
+        <origin xyz="0 0 0" rpy="${-PI/2} 0 0"/>
         <geometry>
-          <cylinder radius="${wheel_diameter/2}" length="0.03"/>
+          <cylinder radius="${wheel_diameter/2}" length="${wheel_thickness}"/>
         </geometry>
         <surface>
           <friction>
@@ -332,15 +347,15 @@
                izz="0.0000204"/>
       </inertial>
       <visual name="donkey_rear_right_wheel_visual">
-        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <origin xyz="0 ${-wheel_thickness/2} 0" rpy="0 0 0"/>
         <geometry>
-          <mesh filename="package://description_robot/models/donkey/meshes/Wheel.dae" scale="${wheel_diameter/mesh_wheel_diameter} 1 ${wheel_diameter/mesh_wheel_diameter}"/>
+          <mesh filename="package://description_robot/models/donkey/meshes/Wheel.dae" scale="${wheel_diameter/mesh_wheel_diameter} ${wheel_thickness/mesh_wheel_width} ${wheel_diameter/mesh_wheel_diameter}"/>
         </geometry>
       </visual>
       <collision name="rear_right_wheel_collision">
-        <origin xyz="0 0.015 0" rpy="${-PI/2} 0 0"/>
+        <origin xyz="0 0 0" rpy="${-PI/2} 0 0"/>
         <geometry>
-          <cylinder radius="${wheel_diameter/2}" length="0.03"/>
+          <cylinder radius="${wheel_diameter/2}" length="${wheel_thickness}"/>
         </geometry>
         <surface>
           <friction>

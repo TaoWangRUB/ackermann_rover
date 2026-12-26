@@ -1,0 +1,76 @@
+# Parking nose in between two parked rovers: as park_nose_in (a goal in perpendicular bay A2),
+# with a rover-sized box in each neighbour bay, A1 and A3. The rover must park within the same
+# limits without touching either box.
+#
+# The stack (openspec change add-bay-parking, design D11 item 4; a session with --bay-parking):
+# as park_nose_in. The path into A2 keeps the rover's outline 0.01 m inside the own lane and A2,
+# so it never enters A1 or A3; before the rover leaves the lane the path is checked against the
+# global costmap (Nav2's IsPathValid). With the boxes centred in their bays the padded footprint
+# (0.05 m) stays 0.10 m from the box in A1 and 0.066 m from the box in A3 along the planned path
+# (geometry, clearance_output.txt below): IsPathValid passes unless a box is marked more than
+# one costmap cell (0.05 m) off. Should it refuse, the run fails here (this file asks for a park).
+# Limits: where each comes from is said beside it (geometry, a parameter or design value of
+# the stack, or the lead's own rule).
+format: 1
+name: park_beside_parked
+description: >
+  Drive from the start into perpendicular bay A2, nose in, with a parked rover (a box of its
+  size) in each neighbour bay, A1 and A3, without touching them.
+course: hall
+session:
+  lane_controller: frenet
+  course_markers: any
+  speed_profile: sim     # general driving in the simulator: lane goals up to 2.0 m/s
+  lane_borrow: any       # the boxes are off the lane
+  bay_parking: true      # the parking tree (start_sim_session.sh --bay-parking)
+entities:
+  - id: box_in_A1
+    # The rover's outline (0.303 x 0.216 m: front 0.237 + rear 0.066 by twice the half width
+    # 0.108, nav2_params.yaml footprint), 0.30 m high (above the depth scan's plane, 0.162 m),
+    # centred on the outline of a rover parked at park_A1 (-1.44, 2.5895): plus 0.0855 m along its
+    # heading, the outline's centre ahead of base_link ((0.237 - 0.066) / 2).
+    box: {length_m: 0.303, width_m: 0.216, height_m: 0.30}
+    position: {course: {x: -1.44, y: 2.675, yaw_deg: 90.0}}
+    yaw_deg: 0.0           # along the position's heading: nose in, like a parked rover
+    added: init
+  - id: box_in_A3
+    # The rover's outline (0.303 x 0.216 m: front 0.237 + rear 0.066 by twice the half width
+    # 0.108, nav2_params.yaml footprint), 0.30 m high (above the depth scan's plane, 0.162 m),
+    # centred on the outline of a rover parked at park_A3 (-2.20, 2.5895): plus 0.0855 m along its
+    # heading, the outline's centre ahead of base_link ((0.237 - 0.066) / 2).
+    box: {length_m: 0.303, width_m: 0.216, height_m: 0.30}
+    position: {course: {x: -2.20, y: 2.675, yaw_deg: 90.0}}
+    yaw_deg: 0.0           # along the position's heading: nose in, like a parked rover
+    added: init
+init:
+  position: {place: start}
+story:
+  - act: into_bay_A2
+    # park_A2: base_link at course (-1.82, 2.59), heading +y into the bay (bay A2: x -2.010 to
+    # -1.630, y 2.40 to 2.95).
+    action: {acquire_position: {place: park_A2}}
+    # Safety stop (sim s): as park_nose_in, about 140 s with every retry; 300 s.
+    timeout_s: 300
+    expect:
+      goal: succeeded
+      # Geometry of the perpendicular bays (course file): 0.123 m each end, 0.082 m each side of
+      # the rover's outline ((0.38 - 0.216) / 2); the outline leaves the bay at a heading error of
+      # 22.4 deg (turned about base_link, no offset; scen_geometry.py of step 8, recomputed
+      # 2026-12-17 for the half width 0.108 m; 0.103 m and 28.7 deg with 0.087 m before).
+      stop_error:
+        along_m: 0.123     # geometry: room at each end of the bay (above)
+        across_m: 0.082    # geometry: room at each side of the bay (above)
+        yaw_deg: 22        # geometry: the outline inside the bay (above), rounded down
+      # Stack: one reverse arc before nose in (add-bay-parking, design D3 as built; A2 has no
+      # forward-only path that keeps 0.01 m): the arc planned from A2's hand-over pose, 0.086 m
+      # (test_bay_parking, NoseIn/handover: reverse 11 deg at 0.45 m), plus the run-on after a
+      # stop from 0.30 m/s, 0.062 m (px4brake, the figure park_goal_checker's comment in
+      # nav2_params_bay_parking.yaml cites); 0.02 m before ("nose in needs no reversing").
+      backward_m: 0.149
+      # Stack: footprint_padding 0.05 m (nav2_params.yaml), the distance the costmaps keep the
+      # outline from an obstacle. Planned body clearance to the boxes: 0.152 m (A1) and 0.116 m (A3)
+      # (artifacts/ai/close-open-tasks/bay/geom/clearance_output.txt, agent C 2026-12-26).
+      min_clearance_m: 0.05
+expect:
+  position_state: confirmed   # stack: lane goals need a confirmed position (add-lane-goal-rules)
+  tilt_deg: 5              # lead's own rule: the hall floor is flat (the runner's upright check)

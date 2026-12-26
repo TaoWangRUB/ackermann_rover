@@ -13,6 +13,7 @@ except ImportError:
 
 from cc.ego import EGO_COSTMAP_TOPIC, EGO_SEMANTIC_MAP_TOPIC, EGO_TOPIC
 from cc.event_bus import EventBus
+from cc.rovers import RoverRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -24,17 +25,35 @@ except ImportError:
     logger.warning("rover_health_pb2 not found — run protoc to generate")
 
 
+def rover_subscriptions(subscriptions: list[dict[str, Any]],
+                        registry: RoverRegistry) -> list[dict[str, Any]]:
+    """The configured (legacy) subscriptions, once per listed rover with its id inserted.
+
+    Explicit per id, never `rover/+/...`: a rover nobody listed is not received.
+    Single-rover mode keeps the configured list as it is.
+    """
+    if not registry.multi:
+        return list(subscriptions)
+    result = []
+    for rover in registry.rovers:
+        for sub in subscriptions:
+            result.append({**sub, "topic": rover.topic(sub["topic"])})
+    return result
+
+
 class MQTTReceiver:
     """Async MQTT receiver with exponential backoff reconnection."""
 
-    def __init__(self, bus: EventBus, cfg: dict[str, Any]) -> None:
+    def __init__(self, bus: EventBus, cfg: dict[str, Any],
+                 registry: RoverRegistry | None = None) -> None:
         self._bus = bus
+        self._registry = registry or RoverRegistry.single()
         self._host = cfg.get("broker_host", "localhost")
         self._port = cfg.get("broker_port", 1883)
         self._client_id = cfg.get("client_id", "control_center_01")
         self._reconnect_min = cfg.get("reconnect_min_s", 1)
         self._reconnect_max = cfg.get("reconnect_max_s", 30)
-        self._subscriptions = cfg.get("subscriptions", [])
+        self._subscriptions = rover_subscriptions(cfg.get("subscriptions", []), self._registry)
 
         if _PAHO_V2:
             self._client = paho.Client(
@@ -117,64 +136,67 @@ class MQTTReceiver:
         if not self._loop or pb is None:
             return
 
-        topic = msg.topic
+        routed = self._registry.route(msg.topic)
+        if routed is None:
+            # Not a listed rover's topic (an unlisted id, or a topic without
+            # an id in multi-rover mode): shown nowhere, written nowhere.
+            logger.debug("Dropped message of no listed rover on %s", msg.topic)
+            return
+        rover, topic = routed
         payload = msg.payload
+        # The rover travels with every event; the anonymous rover of
+        # single-rover mode adds nothing, so those events are today's.
+        tag: dict[str, Any] = {} if rover is None else {"rover": rover}
+
+        def emit(event: str, data: Any) -> None:
+            asyncio.run_coroutine_threadsafe(
+                self._bus.emit(event, data=data, **tag), self._loop)
 
         try:
             if topic == "rover/health/overall":
                 health = pb.RoverHealth()
                 health.ParseFromString(payload)
-                asyncio.run_coroutine_threadsafe(
-                    self._bus.emit("evt.health", data=health), self._loop)
+                emit("evt.health", health)
                 # Also emit sub-component events
                 for cam in health.cameras:
-                    asyncio.run_coroutine_threadsafe(
-                        self._bus.emit("evt.health.cam", data=cam), self._loop)
-                asyncio.run_coroutine_threadsafe(
-                    self._bus.emit("evt.health.px4", data=health.px4), self._loop)
-                asyncio.run_coroutine_threadsafe(
-                    self._bus.emit("evt.health.jetson", data=health.jetson), self._loop)
+                    emit("evt.health.cam", cam)
+                emit("evt.health.px4", health.px4)
+                emit("evt.health.jetson", health.jetson)
 
             elif topic == EGO_TOPIC:
                 # Motion state for the ego view; comes under rover/health/#,
                 # which every Control Center config subscribes to.
                 ego = pb.EgoState()
                 ego.ParseFromString(payload)
-                asyncio.run_coroutine_threadsafe(
-                    self._bus.emit("evt.ego", data=ego), self._loop)
+                emit("evt.ego", ego)
 
             elif topic == EGO_COSTMAP_TOPIC:
                 # The costmap around the rover, for the ego view.
                 costmap = pb.EgoCostmap()
                 costmap.ParseFromString(payload)
-                asyncio.run_coroutine_threadsafe(
-                    self._bus.emit("evt.ego_costmap", data=costmap), self._loop)
+                emit("evt.ego_costmap", costmap)
 
             elif topic == EGO_SEMANTIC_MAP_TOPIC:
                 # What the rover was given about the place it drives in (a
                 # course's lanes, bays, markers), for the ego view.
                 semantic_map = pb.EgoSemanticMap()
                 semantic_map.ParseFromString(payload)
-                asyncio.run_coroutine_threadsafe(
-                    self._bus.emit("evt.ego_semantic_map", data=semantic_map), self._loop)
+                emit("evt.ego_semantic_map", semantic_map)
 
             elif topic == "rover/alerts":
                 health = pb.RoverHealth()
                 health.ParseFromString(payload)
-                asyncio.run_coroutine_threadsafe(
-                    self._bus.emit("evt.alert", data=health), self._loop)
+                emit("evt.alert", health)
 
             elif topic == "rover/health/px4_hw":
                 import json as _json
                 hw = _json.loads(payload)
-                asyncio.run_coroutine_threadsafe(
-                    self._bus.emit("evt.px4_hw", data=hw), self._loop)
+                emit("evt.px4_hw", hw)
 
             elif topic == "rover/cmd/ack":
                 ack = pb.CommandAck()
                 ack.ParseFromString(payload)
-                asyncio.run_coroutine_threadsafe(
-                    self._bus.emit("evt.cmd_ack", data=ack), self._loop)
+                emit("evt.cmd_ack", ack)
 
         except Exception:
-            logger.exception("Failed to parse message on %s", topic)
+            logger.exception("Failed to parse message on %s", msg.topic)

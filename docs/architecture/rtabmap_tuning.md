@@ -875,7 +875,7 @@ Three layers, often visible simultaneously:
 | Polyline + dots along trajectory | `/mapPath` + `/mapGraph` | cyan | optimized SLAM pose graph (each dot = saved keyframe, each segment = graph edge after global optimization) |
 | Smooth curve, **no** dots | direct subscription to odom topic (`/t265/odom_base`) | white | raw odometry trajectory **before** SLAM correction |
 | Dense textured "fog" | `/cloud_map` | RGB from images (looks white/grey on pale walls) | the assembled 3D map — each node's depth points projected through its optimized pose |
-| Scattered points / linear edges off the trajectory | `/camera/obstacles` | uniform cyan | output of `obstacles_detection` node — points 0.1–0.8 m above the ground plane, what Nav2's costmap will treat as obstacles |
+| Scattered points / linear edges off the trajectory | `/camera/obstacles` | uniform cyan | output of `obstacles_detection` node — points 0.1–0.8 m above the ground plane. Nav2 never reads it (on the rover it marks from `/scan`); since 2026-12-19 the node runs only with `use_sim_time` (simulator, bag replays), not on the rover |
 
 The visual hierarchy is: **what we mapped** (white/grey RGB cloud) +
 **what's an obstacle** (cyan obstacle cloud) + **where we went after

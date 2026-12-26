@@ -68,6 +68,8 @@ add_library(${PROJECT_NAME}_components SHARED
   src/aggregator.cpp
   src/readiness.cpp
   src/network_files.cpp
+  src/restart_request.cpp
+  src/camera_exposure.cpp
   src/telemetry_publisher.cpp
   src/ego_geometry.cpp
   src/ego_costmap.cpp
@@ -174,6 +176,13 @@ if(BUILD_TESTING)
   ament_add_gtest(test_px4_preflight test/test_px4_preflight.cpp)
   ament_add_gtest(test_image_brightness test/test_image_brightness.cpp)
   ament_add_gtest(test_network_files test/test_network_files.cpp src/network_files.cpp)
+  ament_add_gtest(test_restart_request test/test_restart_request.cpp src/restart_request.cpp
+    src/network_files.cpp src/readiness.cpp)
+  ament_add_gtest(test_camera_exposure test/test_camera_exposure.cpp src/camera_exposure.cpp
+    src/network_files.cpp)
+  if(TARGET test_camera_exposure)
+    ament_target_dependencies(test_camera_exposure rclcpp)
+  endif()
   ament_add_gtest(test_ego_geometry test/test_ego_geometry.cpp src/ego_geometry.cpp)
   if(TARGET test_ego_geometry)
     ament_target_dependencies(test_ego_geometry urdf)
@@ -191,7 +200,7 @@ if(BUILD_TESTING)
 
   foreach(test_target
       test_readiness test_readiness_parsers test_px4_preflight test_image_brightness
-      test_network_files test_ego_geometry test_ego_costmap test_nav2_reversing
+      test_network_files test_restart_request test_camera_exposure test_ego_geometry test_ego_costmap test_nav2_reversing
       test_ego_semantic_map test_ego_command)
     if(TARGET ${test_target})
       target_include_directories(${test_target} PRIVATE
@@ -199,6 +208,22 @@ if(BUILD_TESTING)
       )
     endif()
   endforeach()
+
+  # The camera probe's IMU liveness on a real ROS graph (CamProbe and
+  # Aggregator against fake drivers), with localhost discovery and no static
+  # peers. The domain is the harness's (AGENTS.md: ROS_DOMAIN_ID=75); unset
+  # or 0 (the rover's), the test takes 64, which no script uses by default
+  # (the simulator tools use 71-79, 88 and 91).
+  ament_add_gtest(test_cam_probe_imu test/test_cam_probe_imu.cpp
+    TIMEOUT 120
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS=)
+  if(TARGET test_cam_probe_imu)
+    target_link_libraries(test_cam_probe_imu ${PROJECT_NAME}_components)
+    ament_target_dependencies(test_cam_probe_imu rclcpp sensor_msgs nav_msgs)
+    target_include_directories(test_cam_probe_imu PRIVATE
+      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    )
+  endif()
 
   # The ego view's command parameters against the drive's and FollowLane's
   # files in this source tree.
@@ -210,6 +235,16 @@ if(BUILD_TESTING)
     # Scratch directory for the supervisor state files the test writes.
     target_compile_definitions(test_readiness_parsers PRIVATE
       TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}/test_tmp")
+  endif()
+
+  if(TARGET test_restart_request)
+    target_compile_definitions(test_restart_request PRIVATE
+      TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}/test_tmp_restart")
+  endif()
+
+  if(TARGET test_camera_exposure)
+    target_compile_definitions(test_camera_exposure PRIVATE
+      TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}/test_tmp_camera_exposure")
   endif()
 
   if(TARGET test_network_files)

@@ -1,0 +1,63 @@
+# An occupied bay: a goal in perpendicular bay A2 while a rover-sized box stands in it. The
+# stack must refuse the goal before the rover leaves the lane, with error 94 and a text that
+# names the bay and the cause, and touch nothing.
+#
+# The stack (openspec change add-bay-parking, design D11 item 3; a session with --bay-parking):
+# the lane part drives to A2's hand-over pose on the lane (1.00 m before the bay) and stops.
+# There the path into the bay is planned (BayParkingPath) and checked against the global
+# costmap with Nav2's IsPathValid (planner_server's is_path_valid: the rover's padded footprint
+# on a lethal cell anywhere along the path). The box is in that costmap only if the depth scan
+# saw it: from the hand-over pose (heading 180 deg, -x; the bays lie at +y, on the rover's right)
+# the box's lane face is about 0.7 to 0.9 m ahead and 0.32 m to the right of the camera, 19 to
+# 25 deg off its axis (inside the scan's +-40 deg), and the box
+# (0.30 m) reaches above the scan's plane (0.162 m). Blocked: BayPathBlocked ends the goal with
+# 94, "no manoeuvre into bay A2: the path crosses an obstacle on the global costmap ...".
+# Limits: where each comes from is said beside it (geometry, a parameter or design value of
+# the stack, or the lead's own rule).
+format: 1
+name: park_bay_occupied
+description: >
+  A rover-sized box stands in perpendicular bay A2. A goal in A2 must be refused (error 94,
+  naming the bay and the obstacle) while the rover still stands on the lane, without touching
+  the box.
+course: hall
+session:
+  lane_controller: frenet
+  course_markers: any
+  speed_profile: sim     # general driving in the simulator: lane goals up to 2.0 m/s
+  lane_borrow: any       # the box is off the lane
+  bay_parking: true      # the parking tree (start_sim_session.sh --bay-parking)
+entities:
+  - id: box_in_A2
+    # The rover's outline as parked in A2 (0.303 x 0.216 m: front 0.237 + rear 0.066 by twice
+    # the half width 0.108, nav2_params.yaml footprint), 0.30 m high (above the depth scan's
+    # plane, 0.162 m). Centre: park_A2 (-1.82, 2.5895) plus 0.0855 m along its heading (+y), the
+    # outline's centre ahead of base_link ((0.237 - 0.066) / 2).
+    box: {length_m: 0.303, width_m: 0.216, height_m: 0.30}
+    position: {course: {x: -1.82, y: 2.675, yaw_deg: 90.0}}
+    yaw_deg: 0.0           # along the position's heading: nose in, like a parked rover
+    added: init
+init:
+  position: {place: start}
+story:
+  - act: into_occupied_A2
+    action: {acquire_position: {place: park_A2}}
+    # Safety stop (sim s): the 10.0 m route at the controller's lowest driving speed (FollowLane
+    # min_speed_mps 0.30 m/s) is 33 s; with the lane tree's 6 retries (10 s of the progress
+    # checker each, and a 5 s wait or a 0.30 m back-up at 0.15 m/s): about 140 s; 300 s.
+    timeout_s: 300
+    expect:
+      goal: aborted
+      # Stack: kBayNoPath (bay_parking_nodes.hpp), BayPathBlocked's code and text.
+      error_code: 94
+      reason_contains: no manoeuvre into bay A2   # stack: BayPathBlocked's text (above)
+      # Stack: footprint_padding 0.05 m (nav2_params.yaml), the distance the costmaps keep the
+      # outline from an obstacle. The rover stops on the lane at the hand-over pose: its
+      # front-right corner (-1.057, 2.308) is about 0.69 m from the box's nearest corner
+      # (-1.712, 2.524) (geometry; 0.216 m of that is the gap across the lane, in y).
+      min_clearance_m: 0.05
+      lane_deviation:
+        max_m: 0.20        # geometry: half the lane's width (0.40 m): base_link stays on the lane
+expect:
+  position_state: confirmed   # stack: lane goals need a confirmed position (add-lane-goal-rules)
+  tilt_deg: 5              # lead's own rule: the hall floor is flat (the runner's upright check)

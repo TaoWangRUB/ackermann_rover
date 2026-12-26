@@ -106,6 +106,53 @@ path = own lane centre), left positive.
 Why: the user's 5 cm; one grid per plan, from the rover's station, keeps the
 number of candidates fixed and known.
 
+As built (2026-12-19, lead's decision): a fine fallback beside the grid. With
+the outline's half width 0.108 m (6bbf2b8; 0.087 before) the grid's points
+straddled the window of valid moves out on the backward half circle (0.025 s
+seed 3): at the confirming plan (s 1.602, 0.50 m/s) free of the band from
+d_end 0.428 (T 5 s) / 0.431 (T 6 s), inside the corridor up to 0.436 / 0.440,
+so 0.008 m wide [measured, lb-diag `diag_B_scan.txt`]; 0.40 was refused for
+the band, 0.45 for the corridor, no move out was valid and the rover stood at
+D18's wait point (3 tests failed). The grid, the clearance, the margins and the
+corridor stay. Only when the oncoming lane is allowed and no grid candidate
+that ends outside the own lane is valid (none taken, none kept for the band
+count), end offsets every `lateral_fine_step_m` (0.005) are tried in the two
+grid cells beside the outermost grid offset on the oncoming side (one step
+inside it to one step outside it, the grid's points left out, body parallel
+inside the corridor and outside the own lane: 11 offsets and 143 candidates
+on the hall's straight (test_lane_corridor); by construction up to about 18
+offsets, 234 candidates, where the corridor's edge lies just below the next
+grid point). Why both cells: the trajectories' corridor bound lies below the
+parallel body's at the start station (0.436-0.445 against an outermost grid
+offset 0.45 in that trace), so the window can lie below the outermost offset
+as well as above it. Why 0.005: a step hits every window at least as wide as
+itself, and the measured one is 0.008 m. The fine candidates are moves out at
+the pass speed and go through exactly the grid's checks (`valid`); they are
+walked by cost, the first valid one (the cheapest) is taken, those valid only
+with a band pose join D4's count. They are appended after the grid's walk
+(flag `fine`; the grid index k is not used for them), so a grid candidate and
+a fine one never share a walk, and wherever the grid has a valid end outside
+the own lane the plan is the grid's, unchanged. A fine end offset is held as
+any other: the held trajectory, D13 (b), D16 and the way back test `d_end`
+against the own lane, not the grid. `PlanStats::fine_fallbacks`,
+`fine_taken`, `fine_candidates` count it (the wait probe's and the confirming
+plan's are summed); 0 switches it off.
+
+Results [measured, `log/lb_fine/` (not in git)]: the three tests pass;
+`test_lane_borrow` 75 of 76 (before 72; `SightForOncomingTrafficPassesWhereItSeesFarEnough`
+fails before and after, its own cause: see "Closed loop" under D20, its box and test camera
+changed 2026-12-19). Of 5029 closed-loop runs, 2118 tried
+the fallback, 130 changed, none changed without it (per-run comparison with
+the fallback off, `fallback_runs.txt`); with it off the result lines equal the
+version before. Where it fired and took a move out, passes start one plan
+earlier or from a wait point that had none before (`[room]`: a move out from
+standstill fits from 0.95 m before the near face, before 1.00 m). Time per plan
+where it fires [measured, `timing.txt`, quiet laptop]: the all-blocked
+confirming re-plan 0.82-0.85 ms to 1.26-1.28 ms (143 fine candidates more),
+a borrow with the band only touched 2.9-3.1 ms to 5.2-5.3 ms, the plugin's
+both-lanes-blocked cycle 1.1-1.2 ms to 1.7-2.0 ms; a free lane (26-27 us) and
+version 1 (78-84 us) unchanged.
+
 ### D2. Corridor
 
 Every corner of the body outline stays `line_margin_m` (0.02) inside the
@@ -1098,10 +1145,32 @@ that they assume none.
 circles): with 0.5 m/s 24 of 24 wait in their lane, corners at most 0.175 m, nothing touched: the
 straight at the commit point (sight 8.9-9.0 m on a 10 m path), the forward half circle at D18's
 wait point without moving out (sight 10.7-11.0 m beyond the path's 9.91 m), the backward half
-circle either way (8.19-8.60 m against 8.65 m); with 0 the same 24 pass as before.
+circle either way (8.19-8.60 m against 8.65 m); with 0 the same 24 pass as before. At the
+rover's true width (0.216 m) the same 24 of 24 wait, corners at most 0.173 m: sight 9.51-9.60 m
+on the straight, 11.10-11.42 m on the forward half circle, 8.32-8.72 m on the backward one
+[measured 2026-12-19, `log/lb_test4/final_sight.txt`, not in git].
 `SightWaitEndsWhenTheOwnLaneClears` (forward half circle, the box taken away after 5 s at the wait
 point): 4 of 4 drive on to the goal in their lane (corners at most 0.096 m). `SightForOncomingTrafficPassesWhereItSeesFarEnough`
 (a 14 m straight, a test camera seeing 6 m): 4 of 4 pass, the stretch 3.8-3.9 m beyond the box.
+Since the rover's true width (0.216 m, 2026-12-17) it failed, 4 of 4 waiting at the commit point
+for the view [measured 2026-12-19, `log/lb_test4/`, not in git]: the stretch is longer (to
+9.5-9.6 m along the path with the box in the lane's middle, 4.4-4.5 m beyond it), and from the
+commit point the box hides its far end, the cells at the oncoming lane's inner edge 5.5-6 m ahead
+(`log/lb_test4/diag_B_sight.txt`).
+Box x test camera: box in the middle, view 6 m or 12 m: waits (the same lines for both); box at
+the kerb (right face on the lane's right edge, the 0.20 m beside it less than the rover's width),
+view 6 m: waits, the stretch to 10.3 m along the path, beyond the view from the commit point at
+about 3.8 m; kerb box, view 12 m: 4 of 4 pass. The test now has the kerb box, a 12 m view and
+a seen-space window of 480 cells (the plugin's rule, the costmap's longer side, for the model's
+x -6..18 m; the default 160 cells, 8 m, are shorter than a 12 m view, so cells 8 m apart shared a
+slot in the runs above); its checks are unchanged. Again with that window [measured 2026-12-19,
+`log/lb_followup/`]: kerb box 4 of 4 pass (never waiting for the view), box in the middle 4 of 4
+wait at the commit point with the same lines as before. A limit at the true width that this
+shows, for this box and straight: with oncoming traffic assumed, the box in the middle of the lane
+is not passed with any view tried (6 m, 12 m): from where the rover waits, near its lane centre,
+the box hides the far end of the stretch, and seeing past its corner would need the camera 0.043
+to 0.059 m left of the lane centre against the 0.001 to 0.055 m it had (two snapshots,
+`log/lb_test4/diag_B_sight.txt`). A rover that edges out to look is not built.
 `OncomingCarSeenBeforeThePassIsWaitedFor` (a car at 0.5 m/s, centre at x 7.0 at the start): with 0
 8 of 8 wait (strips set), let the car by at 0.178-0.210 m and pass; with 0.5 m/s 8 of 8 wait and
 never pass (corners at most 0.175 m, car at 0.188-0.211 m). Without the strips (the costmap
@@ -2189,6 +2258,37 @@ stack change. Evidence `log/scenario_checks/knowngaps/` (`NOTES.md`, `res_<tag>/
     (longer than the wait limit and the approach) 12 of 12 pass at both settings. Settled by the
     lead's decision (D19): the memory is 150 s since, with a warning at configure when it is shorter
     than the wait limit; the 40 s case is a regular gate (`LongWaitEndsInAPassWithTheView`).
+22. **No pass on the top straight at the rover's true width: marker 10's plate beside the
+    oncoming lane (simulator and closed loop, 2026-12-19)**. `pass_box_on_straight` failed four
+    times since the width 0.216 m (2026-12-17), `both_lanes_blocked_then_clear` too (the same box
+    place): the rover waits at D18's wait point (0.85 m) and the goal ends after the 120 s wait.
+    With FollowLane's DEBUG lines (`start_sim_session.sh --controller-log-level debug`, speed and
+    rate mode, simulator profile, story RTF 0.41,
+    `artifacts/ai/d435i-stall/sim_20261219c/`, not in git): 586 of 586 re-plans in the wait had
+    no valid candidate, 577 of them with 33 to 76 moves out "refused inside the clearance" (free of
+    contact, inside the corridor, a pose in the band), 0 ways back; the corridor reached +0.462 m.
+    The costmap at the wait: the box's near face (cells y 2.10-2.30, course frame) and, 0.75-0.90
+    m beyond it, the 0.30 m plate of marker 10 (hall.yaml: x -2.75, y 1.40, 0.2 m beyond the
+    inner edge line; the plate's end at y 1.532, its cells to 1.55, 0.05 m from the edge line).
+    The band, the costmap footprint (0.316 m wide) padded by 0.10 m, is 0.516 m wide; between the
+    box's cells and the plate's there are 0.55 m, so end offsets d +0.358 to +0.392 m only (a
+    3.4 cm window; the grid's +0.40 m, where every pass without the plate ends, overlaps the
+    plate's cells by 8 mm). At 0.174 m wide the band left 7.6 cm.
+    Closed loop (`DISABLED_GiveUpAfterTheJ2Turn`, the box 2.10-2.15 m after the turn and the late
+    box, four periods, three seeds, simulator profile; `GIVEUP_MARKERS=1` adds the plates of
+    markers 7 to 10; `log/lb_markers/`, not in git): without the plates 204 of 204 pass (d_end
+    +0.40), with them 204 of 204 stop in their lane, 2758 to 11483 moves out refused for the band
+    per run, the fine fallback tried in 222 plans per run and taken in none: no trajectory of the
+    planner fits the window. The rover does what D12 asks (the 0.10 m band is D12's margin for a
+    cell, the tracking error and the cut); the simulator's world leaves no room for it there.
+    Settled 2026-12-19 in the world (lead's choice, the user's delegation; the band and the
+    scenarios unchanged): marker 10 stands 0.3 m beyond the inner edge line (y 1.30), as the
+    markers outside the edge lines. Measured with it (`artifacts/ai/d435i-stall/marker10/`, not in
+    git): `check_course_sim.sh` 9 of 9 PASS; the replica with the plates (known and camera box 2.10 m, late box
+    2.12 m, seed 1) 60 of 60 pass where 60 of 60 stopped with y 1.40; in the simulator (speed and rate mode, simulator
+    profile, story RTF 0.37 and 0.38, the doctor after without FAIL) `pass_box_on_straight` and
+    `both_lanes_blocked_then_clear` PASS once each: the wait at 0.85 m, then the pass to +0.40 m
+    (clearance 0.177 / 0.180 m, corner left 0.518 / 0.557 m against 0.59 m).
 
 ## Limits
 

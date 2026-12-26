@@ -176,13 +176,16 @@ const snap = (value) => (Math.abs(value) < 1e-12 ? 0 : value);
 // yaw in a fixed frame keeps that frame's axes put. The `anchor` is the
 // base_link point (x, y) drawn at screen (sx, sy): the rover itself, at
 // `originFraction` of the height, unless the view is held elsewhere
-// (viewAnchor). (cx, cy) is the anchor on screen, the centre of the range
-// rings; (ox, oy) is where the rover is drawn.
+// (viewAnchor). `pan` ({ dx, dy } screen pixels, from dragging the view)
+// moves the anchor on screen without changing the scale, which stays set by
+// the anchor's place before the pan. (cx, cy) is the anchor on screen, the
+// centre of the range rings; (ox, oy) is where the rover is drawn.
 export function makeTransform({
-  width, height, rangeM, originFraction = ORIGIN_FRACTION, rotation = ROVER_VIEW_ROTATION, anchor = null,
+  width, height, rangeM, originFraction = ORIGIN_FRACTION, rotation = ROVER_VIEW_ROTATION, anchor = null, pan = null,
 }) {
-  const a = anchor ?? { x: 0, y: 0, sx: width / 2, sy: height * originFraction };
-  const scale = a.sy / rangeM;
+  const home = anchor ?? { x: 0, y: 0, sx: width / 2, sy: height * originFraction };
+  const scale = home.sy / rangeM;
+  const a = pan ? { ...home, sx: home.sx + pan.dx, sy: home.sy + pan.dy } : home;
   const c = snap(Math.cos(rotation));
   const s = snap(Math.sin(rotation));
   const ox = a.sx - (c * a.x - s * a.y) * scale;
@@ -265,18 +268,29 @@ export function svgPoints(xs = [], ys = [], transform) {
 // transform's `angle` answers for any view.
 export const screenAngle = (heading) => -heading - ROVER_VIEW_ROTATION;
 
+// Where the edge markers' lines start: the view's anchor while it is on
+// screen (inside the margin), else the middle of the view (a view dragged
+// so far that the anchor left it).
+export function markerOrigin(transform, marginPx = 16) {
+  const { width, height, cx, cy } = transform;
+  const onScreen = cx >= marginPx && cx <= width - marginPx && cy >= marginPx && cy <= height - marginPx;
+  return onScreen ? { cx, cy, atAnchor: true } : { cx: width / 2, cy: height / 2, atAnchor: false };
+}
+
 // A point in base_link placed in the view: where it is, or where the line
-// from the view's anchor (the rover, unless the view is held elsewhere) to it
-// leaves the view (inset by the margin) when it is off screen, with its
-// distance and bearing from the rover and, off screen, the screen angle the
-// edge marker points along.
+// from the view's anchor (the rover, unless the view is held elsewhere; the
+// middle of the view when the anchor was dragged off screen) to it leaves
+// the view (inset by the margin) when it is off screen, with its distance
+// and bearing from the rover and, off screen, the screen angle the edge
+// marker points along.
 export function placeInView(x, y, transform, marginPx = 16) {
   const distanceM = Math.hypot(x, y);
   const bearingRad = Math.atan2(y, x);
   const [px, py] = transform.toScreen(x, y);
-  const { width, height, cx, cy } = transform;
+  const { width, height } = transform;
   const inside = px >= marginPx && px <= width - marginPx && py >= marginPx && py <= height - marginPx;
   if (inside) return { inside, sx: px, sy: py, distanceM, bearingRad };
+  const { cx, cy } = markerOrigin(transform, marginPx);
   const dx = px - cx;
   const dy = py - cy;
   const limits = [];
@@ -312,14 +326,16 @@ export function frameOriginMarker(resolved, transform, marginPx = 16) {
   };
 }
 
-// The rover while the view is held elsewhere: null while it is on screen,
-// else a marker on the view's edge pointing at it, with its distance from
-// the point the view is held at.
+// The rover while the view is held elsewhere or dragged away from it: null
+// while it is on screen, else a marker on the view's edge pointing at it,
+// with its distance from the point the view is held at (fromAnchor), or from
+// the middle of the view when that point is off screen too.
 export function roverMarker(transform, marginPx = 16) {
   const placed = placeInView(0, 0, transform, marginPx);
   if (placed.inside) return null;
-  const distanceM = Math.hypot(transform.ox - transform.cx, transform.oy - transform.cy) / transform.scale;
-  return { ...placed, distanceM };
+  const from = markerOrigin(transform, marginPx);
+  const distanceM = Math.hypot(transform.ox - from.cx, transform.oy - from.cy) / transform.scale;
+  return { ...placed, distanceM, fromAnchor: from.atAnchor };
 }
 
 // The rover's outline from the URDF, in screen coordinates: the body and each
@@ -408,10 +424,12 @@ export function markerLabel(marker, transform, text) {
 }
 
 // `from`: what the view is held at (the frame's origin, or the middle of the
-// course in the course view).
+// course in the course view); the middle of the view when the marker's
+// distance is measured from there (roverMarker).
 export function roverMarkerLabel(marker, transform, from = 'origin') {
   if (!marker) return null;
-  return markerLabel(marker, transform, `rover ${marker.distanceM.toFixed(1)} m from ${from}`);
+  const what = marker.fromAnchor === false ? 'the view centre' : from;
+  return markerLabel(marker, transform, `rover ${marker.distanceM.toFixed(1)} m from ${what}`);
 }
 
 export function goalLabel(marker, transform) {
@@ -1482,4 +1500,88 @@ export function zoomOut(rangeM) {
 export function savedRange(text) {
   const value = Number(text);
   return EGO_RANGES_M.includes(value) ? value : DEFAULT_RANGE_M;
+}
+
+// ── Zoom and drag with the mouse ─────────────────────────────────────
+// The mouse wheel zooms through the same steps as the −/+ buttons, about the
+// point under the pointer; a drag with the primary button moves the view.
+// The drag is an offset of the view's anchor on screen (makeTransform's
+// `pan`, pixels): in a view that follows the rover the rover keeps its place
+// in the dragged view, in a held view the world stays put. Choosing a view
+// again puts the view back (resetView) and keeps the zoom.
+
+export const NO_PAN = Object.freeze({ dx: 0, dy: 0 });
+
+// One wheel notch in pixels of deltaY: the browser convention (Chrome and
+// Edge send 100 px per notch of a mouse wheel at 100 % page zoom). A
+// trackpad sends many small deltas, which add up to a step per 100 px.
+export const WHEEL_NOTCH_PX = 100;
+// Firefox sends a notch as 3 lines (WheelEvent.deltaMode 1).
+export const WHEEL_LINE_PX = WHEEL_NOTCH_PX / 3;
+const DOM_DELTA_LINE = 1;
+const DOM_DELTA_PAGE = 2;
+
+// A wheel event's vertical delta in pixels; a page is the plot's height.
+export function wheelDeltaPx(deltaY, deltaMode = 0, pageHeightPx = 400) {
+  if (!isNum(deltaY)) return 0;
+  if (deltaMode === DOM_DELTA_LINE) return deltaY * WHEEL_LINE_PX;
+  if (deltaMode === DOM_DELTA_PAGE) return deltaY * pageHeightPx;
+  return deltaY;
+}
+
+// Adds one wheel event (its delta in pixels) to what is left over from the
+// ones before and returns the zoom steps it makes: positive zooms in (wheel
+// away from the user, deltaY < 0), negative out. A turn the other way drops
+// what was left over, so the view answers at once.
+export function wheelSteps(leftoverPx, deltaPx) {
+  const before = isNum(leftoverPx) && Math.sign(leftoverPx) * Math.sign(deltaPx) >= 0 ? leftoverPx : 0;
+  const total = before + (isNum(deltaPx) ? deltaPx : 0);
+  const notches = Math.trunc(total / WHEEL_NOTCH_PX);
+  return { steps: notches === 0 ? 0 : -notches, leftoverPx: total - notches * WHEEL_NOTCH_PX };
+}
+
+// The range `steps` zoom steps from `rangeM` (positive: in), held at the ends.
+export function stepRange(rangeM, steps) {
+  let range = rangeM;
+  for (let i = 0; i < Math.abs(steps); i += 1) range = steps > 0 ? zoomIn(range) : zoomOut(range);
+  return range;
+}
+
+// Zoom by `steps` about a screen point: the point under it stays where it is
+// on screen. The scale is the anchor's distance from the top (before the pan)
+// over the range, so it changes by the ratio of the ranges, and the anchor
+// moves towards or away from the point by that ratio. `home` is the anchor's
+// place on screen before the pan (viewAnchor). The same range and pan come
+// back when the range is at its end.
+export function zoomAbout({ rangeM, pan = NO_PAN, home, point, steps }) {
+  const next = stepRange(rangeM, steps);
+  if (next === rangeM) return { rangeM, pan };
+  const ratio = rangeM / next;
+  const ax = home.sx + pan.dx;
+  const ay = home.sy + pan.dy;
+  return {
+    rangeM: next,
+    pan: {
+      dx: point.sx - (point.sx - ax) * ratio - home.sx,
+      dy: point.sy - (point.sy - ay) * ratio - home.sy,
+    },
+  };
+}
+
+// A press of the primary button that moves less than this before it is let
+// go is a click; from this distance on it drags the view.
+export const DRAG_THRESHOLD_PX = 4;
+
+export function isDrag(down, current, thresholdPx = DRAG_THRESHOLD_PX) {
+  return Math.hypot(current.sx - down.sx, current.sy - down.sy) >= thresholdPx;
+}
+
+// The pan while dragging: the pan at the press moved by the pointer's way.
+export function panBy(panAtDown, down, current) {
+  return { dx: panAtDown.dx + current.sx - down.sx, dy: panAtDown.dy + current.sy - down.sy };
+}
+
+// Choosing a view (also the one shown): its own default place, the zoom kept.
+export function resetView({ rangeM }) {
+  return { rangeM, pan: NO_PAN };
 }

@@ -465,6 +465,18 @@ expect_line '^PASS  real_time_factor: 0.55 '
 expect_no 'tailscale0 has no IPv4'
 if grep -q "compose .*ps -q ackermann_slam" "${T}/fake.log"; then ok "dcomp ps reached docker"; else bad "dcomp ps did not reach docker"; fi
 
+case_ "CC_ROVER names the rover in a multi-rover Control Center; without it the URL is unchanged"
+make_session
+run_doctor --domain 91
+expect_rc 0
+if grep -q 'curl .*rover=' "${T}/fake.log"; then bad "a rover parameter was sent without CC_ROVER"; else ok "no rover parameter without CC_ROVER"; fi
+: > "${T}/fake.log"
+DOCTOR_ENV="CC_ROVER=fake"
+run_doctor --domain 91
+expect_rc 0
+expect_line '^PASS  control_center: http://cc.test/api/ego seq'
+if grep -q 'curl .* http://cc.test/api/ego?rover=fake$' "${T}/fake.log"; then ok "CC_ROVER=fake: /api/ego?rover=fake"; else bad "no /api/ego?rover=fake in: $(grep curl "${T}/fake.log" || true)"; fi
+
 case_ "wrong arguments -> exit 2"
 make_session
 run_doctor --bogus

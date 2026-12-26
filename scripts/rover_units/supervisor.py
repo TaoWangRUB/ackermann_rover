@@ -7,9 +7,10 @@ never while the rover is armed.
     supervisor.py --cleanup         # ExecStopPost: stop a feed left behind
 
 This file is the process: it starts health_feed.py in the container, reads its
-lines, reads the unit states (`systemctl show`), asks supervisor_policy.py once
-a second, runs the steps of an action (`systemctl reset-failed / stop / start /
-restart`), writes the state file and logs one line per decision. Every rule
+lines, reads the unit states (`systemctl show`, see below), asks
+supervisor_policy.py once a second, runs the steps of an action (`systemctl
+reset-failed / stop / start / restart`), writes the state file and logs one
+line per decision. Every rule
 (what counts as a symptom, how long, how often, the T265's stop / 20 s / start)
 is in supervisor_policy.py, which has no I/O and is what the tests cover.
 
@@ -35,6 +36,20 @@ Files in /dev/shm/rover_units (shared with the container, gone at a reboot):
                         armed state from it
     supervisor.pause    see above
     supervisor.lock     one supervisor at a time
+    restart.request     a restart asked for on the Control Center page, written by
+                        rover_monitor: id=, scope=, requested=. Taken (renamed and
+                        removed) at the next tick, then carried out or refused
+                        with one journal line (supervisor_policy.Policy.request)
+
+Unit states: `systemctl show` is not cheap on the Xavier (measured 2026-12-18:
+214 ms, 42 ms of it in systemd; once a second it froze the D435i streams for
+0.2 s, log/d435i_stall/). So it runs when something may have changed: when
+the processes of a unit changed (each unit's cgroup.procs, a kernel file read
+that needs no systemd, compared every second), while an action runs and once
+after it, when the target's unit list changed, and at least every 30 s. A
+change of state that starts or ends no process (a job queued behind another)
+is therefore seen within 30 s. Without a cgroup tree to read, it runs every
+second as before.
 
 Why root, and how the feed still runs as the stack's user: see
 scripts/systemd/units/rover-supervisor.service.in.
@@ -51,6 +66,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import argparse  # noqa: E402
+import errno  # noqa: E402
 import fcntl  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
@@ -59,6 +75,7 @@ import re  # noqa: E402
 import select  # noqa: E402
 import shutil  # noqa: E402
 import signal  # noqa: E402
+import stat  # noqa: E402
 import subprocess  # noqa: E402
 import time  # noqa: E402
 from typing import Any, Callable, Dict, List, Optional, Tuple  # noqa: E402
@@ -77,13 +94,18 @@ TICK_S = 1.0              # one decision a second
 BUSY_POLL_S = 0.2         # while an action runs, its steps are checked this often
 STATE_PERIOD_S = 2.0      # the state file is rewritten at least this often
 WANTS_PERIOD_S = 30.0     # how often the target's unit list is read again
+UNITS_PERIOD_S = 30.0     # unit states read at least this often (module doc)
 SHOW_TIMEOUT_S = 10.0
 FEED_QUIET_S = 15.0       # a feed that prints nothing for this long is restarted
 FEED_RETRY_S = (5.0, 10.0, 20.0, 40.0, 60.0)    # pause before each further start
 FEED_NOTES = 5            # lines of a feed start that are not JSON and are logged
+REQUEST_MAX_BYTES = 4096  # a request file is three short lines
 
 SHOW_PROPERTIES = 'Id,LoadState,ActiveState,SubState,Result,Job'
 _ROVER_SERVICE = re.compile(r'^rover-[A-Za-z0-9_.@-]+\.service$')
+# Where systemd keeps the units' cgroups: the named v1 hierarchy (L4T, legacy
+# and hybrid layouts), the hybrid v2 one, the unified v2 root.
+CGROUP_ROOTS = ('/sys/fs/cgroup/systemd', '/sys/fs/cgroup/unified', '/sys/fs/cgroup')
 
 
 def log(text):
@@ -130,6 +152,31 @@ def parse_wants(text):
                         and name not in policy.UNSUPERVISED and name not in wants):
                     wants.append(name)
     return wants
+
+
+def find_cgroup_root():
+    # type: () -> str
+    """The cgroup tree with systemd's system.slice in it, or '' if none."""
+    for root in CGROUP_ROOTS:
+        if os.path.isdir(os.path.join(root, 'system.slice')):
+            return root
+    return ''
+
+
+def unit_processes(root, names):
+    # type: (str, List[str]) -> Optional[Tuple[str, ...]]
+    """Which processes each unit has now: the text of its cgroup.procs, '' for
+    a unit without a cgroup (stopped). None when a file could not be read."""
+    seen = []   # type: List[str]
+    for name in names:
+        try:
+            with open(os.path.join(root, 'system.slice', name, 'cgroup.procs')) as handle:
+                seen.append(handle.read())
+        except FileNotFoundError:
+            seen.append('')
+        except OSError:
+            return None
+    return tuple(seen)
 
 
 def run_text(command, timeout):
@@ -190,6 +237,34 @@ def remove(path):
         os.unlink(path)
     except OSError:
         pass
+
+
+def read_small(path):
+    # type: (str) -> Tuple[Optional[str], str]
+    """(text, why not); (None, '') for a missing file. Never follows a link
+    and never waits on a FIFO: the directory is writable by the stack's user."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        if exc.errno == errno.ENOENT:
+            return None, ''
+        if exc.errno == errno.ELOOP:
+            return None, 'a symbolic link'
+        return None, exc.strerror or str(exc)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None, 'not a regular file'
+        data = os.read(fd, REQUEST_MAX_BYTES + 1)
+    except OSError as exc:
+        return None, exc.strerror or str(exc)
+    finally:
+        os.close(fd)
+    if len(data) > REQUEST_MAX_BYTES:
+        return None, 'larger than %d bytes' % REQUEST_MAX_BYTES
+    try:
+        return data.decode('utf-8'), ''
+    except UnicodeDecodeError:
+        return None, 'not UTF-8 text'
 
 
 def boot_id():
@@ -524,15 +599,18 @@ class Feed(object):
 # ── the process ──────────────────────────────────────────────────────────
 class Config(object):
     def __init__(self, mode, feed_user='', run_dir=RUN_DIR, systemctl='systemctl',
-                 feed_command=None, feed_stop_command=None):
-        # type: (str, str, str, str, Optional[List[str]], Optional[List[str]]) -> None
+                 feed_command=None, feed_stop_command=None, cgroup_root=None):
+        # type: (str, str, str, str, Optional[List[str]], Optional[List[str]], Optional[str]) -> None
         self.mode = mode
         self.feed_user = feed_user
         self.run_dir = run_dir
         self.systemctl = systemctl
+        # None: find it; '': read the unit states every second.
+        self.cgroup_root = find_cgroup_root() if cgroup_root is None else cgroup_root
         self.state_file = os.path.join(run_dir, 'supervisor.state')
         self.history_file = os.path.join(run_dir, 'supervisor.history')
         self.pause_file = os.path.join(run_dir, 'supervisor.pause')
+        self.request_file = os.path.join(run_dir, 'restart.request')
         self.lock_file = os.path.join(run_dir, 'supervisor.lock')
         self.feed_pidfile = os.path.join(run_dir, FEED_NAME + '.pid')
         # Root runs the feed and its stop as the stack's user: docker compose
@@ -562,7 +640,14 @@ class Supervisor(object):
         self._hold = ''             # why the next step of a running action must wait
         self._wanted = []           # type: List[str]
         self._wanted_at = None      # type: Optional[float]
+        # The last unit states read, kept while nothing may have changed.
+        self._units = None          # type: Optional[Dict[str, policy.UnitState]]
+        self._target_active = False
+        self._units_at = None       # type: Optional[float]
+        self._procs = None          # type: Optional[Tuple[str, ...]]
+        self._read_now = True
         self._units_trouble = ''
+        self._take_trouble = ''
         self._state_body = ''
         self._state_at = None       # type: Optional[float]
         self._lock = None           # type: Optional[int]
@@ -618,7 +703,8 @@ class Supervisor(object):
     def _read_units(self, now):
         # type: (float) -> Tuple[Optional[Dict[str, policy.UnitState]], bool]
         """(states of the target's units, target active). The states are None
-        when systemd did not answer: then nothing is known and nothing done."""
+        when systemd did not answer: then nothing is known and nothing done.
+        `systemctl show` runs only when they may have changed (module doc)."""
         trouble = ''
         if self._wanted_at is None or now - self._wanted_at >= WANTS_PERIOD_S:
             code, out, err = run_text(
@@ -628,33 +714,72 @@ class Supervisor(object):
                 if wanted != self._wanted:
                     self._log('%s wants %d rover units: %s'
                               % (policy.TARGET, len(wanted), ' '.join(wanted) or '-'))
+                    self._read_now = True
                 self._wanted = wanted
                 self._wanted_at = now
             else:
                 trouble = 'systemctl show -p Wants %s: %s' % (policy.TARGET, err.strip() or code)
         units = None    # type: Optional[Dict[str, policy.UnitState]]
         target_active = False
-        if not trouble:
-            code, out, err = run_text(
-                [self.config.systemctl, 'show', '-p', SHOW_PROPERTIES, policy.TARGET]
-                + self._wanted, SHOW_TIMEOUT_S)
-            if code == 0:
-                shown = parse_show(out)
-                target = shown.pop(policy.TARGET, None)
-                target_active = target is not None and target.active == 'active'
-                units = dict((name, shown[name]) for name in self._wanted if name in shown)
+        if trouble:
+            self._units = None
+        else:
+            procs = (unit_processes(self.config.cgroup_root, self._wanted)
+                     if self.config.cgroup_root else None)
+            if (self._read_now or self.executor.busy or procs is None or procs != self._procs
+                    or self._units is None or self._units_at is None
+                    or now - self._units_at >= UNITS_PERIOD_S):
+                code, out, err = run_text(
+                    [self.config.systemctl, 'show', '-p', SHOW_PROPERTIES, policy.TARGET]
+                    + self._wanted, SHOW_TIMEOUT_S)
+                if code == 0:
+                    shown = parse_show(out)
+                    target = shown.pop(policy.TARGET, None)
+                    target_active = target is not None and target.active == 'active'
+                    units = dict((name, shown[name]) for name in self._wanted if name in shown)
+                    # The processes from before the read: a change during it
+                    # shows as a difference at the next tick, and is read then.
+                    self._units, self._target_active = units, target_active
+                    self._units_at, self._procs, self._read_now = now, procs, False
+                else:
+                    trouble = 'systemctl show: %s' % (err.strip() or code)
+                    self._units = None
             else:
-                trouble = 'systemctl show: %s' % (err.strip() or code)
+                units, target_active = dict(self._units), self._target_active
         if trouble != self._units_trouble:
             self._log(trouble or 'unit states can be read again')
             self._units_trouble = trouble
         return units, target_active
+
+    def _take_request(self):
+        # type: () -> Optional[policy.RestartRequest]
+        """Moved aside before it is read: a request that rover_monitor
+        renames into place meanwhile is the next one, not lost."""
+        path = self.config.request_file
+        taken = path + '.taken'
+        try:
+            os.rename(path, taken)
+        except OSError as exc:
+            trouble = '' if exc.errno == errno.ENOENT else (
+                'cannot take %s: %s' % (path, exc.strerror or exc))
+            if trouble != self._take_trouble:
+                self._take_trouble = trouble
+                if trouble:
+                    self._log(trouble)
+            return None
+        self._take_trouble = ''
+        text, error = read_small(taken)
+        remove(taken)
+        if text is None:
+            return policy.RestartRequest(error='%s is %s' % (path, error or 'gone'))
+        return policy.parse_restart_request(text, self._wall())
 
     # ── one decision ─────────────────────────────────────────────────────
     def _step_action(self, now):
         # type: (float) -> None
         result = self.executor.poll(now, self._hold)
         if result is not None:
+            self._read_now = True       # what the action left behind
             ok, detail, _ = result
             for line in self.policy.action_done(now, ok, detail):
                 self._log(line)
@@ -677,7 +802,17 @@ class Supervisor(object):
         if decision.action is not None:
             self.executor.start(decision.action, now)
             self._step_action(now)      # the first step starts at once
-        self._write_state(now, decision.state)
+        state = decision.state
+        request = self._take_request()
+        if request is not None:
+            answer = self.policy.request(now, request, busy=self.executor.busy, paused=paused)
+            for line in answer.logs:
+                self._log(line)
+            if answer.action is not None:
+                self.executor.start(answer.action, now)
+                self._step_action(now)
+            state = answer.state
+        self._write_state(now, state)
         self._save_history()
 
     def _write_state(self, now, state):
@@ -729,9 +864,12 @@ class Supervisor(object):
             return 1
         signal.signal(signal.SIGTERM, self._on_signal)
         signal.signal(signal.SIGINT, self._on_signal)
-        self._log('mode %s; pause file %s; feed as %s'
+        self._log('mode %s; pause file %s; feed as %s; unit states read %s'
                   % (self.config.mode, self.config.pause_file,
-                     self.config.feed_user or 'this user'))
+                     self.config.feed_user or 'this user',
+                     'when the processes in %s/system.slice change, at least every %.0f s'
+                     % (self.config.cgroup_root, UNITS_PERIOD_S) if self.config.cgroup_root
+                     else 'every second (no cgroup tree found)'))
         try:
             next_tick = self._clock()
             while not self.stopping:

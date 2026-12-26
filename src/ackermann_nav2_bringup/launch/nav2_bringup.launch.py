@@ -205,6 +205,16 @@ ARGUMENTS = [
         ),
     ),
     DeclareLaunchArgument(
+        'controller_log_level',
+        default_value='',
+        choices=['', 'debug', 'info', 'warn', 'error', 'fatal'],
+        description=(
+            'Log level of the controller server alone (its logger, which its controller plugins '
+            'such as FollowLane log through), on top of log_level; empty (default): log_level. '
+            "For a diagnosis: FollowLane's re-plan lines are DEBUG. Not with use_composition"
+        ),
+    ),
+    DeclareLaunchArgument(
         'bay_parking',
         default_value='false',
         choices=['true', 'false'],
@@ -360,6 +370,10 @@ FOLLOW_LANE_PARAMS = 'nav2_params_follow_lane.yaml'
 # The blind-zone hold (openspec change fix-blind-zone-hold): started in every profile; its
 # parameters, the costmaps' and the monitor's source for its output are in the parameter file.
 BLIND_ZONE_HOLD = 'blind_zone_hold'
+# Free driving (no lanes) with MPPI: marks beside the rover are kept, the margin is a cost and the
+# controller checks the body. Lanes keep the margin in the footprint, where FollowLane reads it.
+# The "Nav2 drive" line at the start says whether it is in use.
+FREE_DRIVE_PARAMS = 'nav2_params_free_drive.yaml'
 
 
 def _find_node_params(data, node):
@@ -610,6 +624,10 @@ def launch_setup(context, *args, **kwargs):
     container_name_full = (namespace, '/', container_name)
     use_respawn = LaunchConfiguration('use_respawn')
     log_level = LaunchConfiguration('log_level')
+    # The controller server's own logger on top of log_level (a diagnosis of FollowLane).
+    controller_log_level = LaunchConfiguration('controller_log_level').perform(context)
+    controller_log_args = (['--log-level', 'controller_server:=' + controller_log_level]
+                           if controller_log_level else [])
     is_reversible = LaunchConfiguration('reversible_drive').perform(context).lower() == 'true'
     # Nav2's default trees recover with Spin, which an Ackermann rover cannot
     # do (see the comment in the XML files).
@@ -747,6 +765,22 @@ def launch_setup(context, *args, **kwargs):
         allow_substs=True,
     )
 
+    # Free driving: its overlay after this package's nav2_params.yaml (robot_bringup names that
+    # file itself). Not with another parameter file, nor with rpp (not tried with it).
+    free_drive_params = []
+    config_dir = os.path.join(get_package_share_directory('ackermann_nav2_bringup'), 'config')
+    if controller_type == 'mppi' and not on_lanes and os.path.realpath(params_file) == (
+            os.path.realpath(os.path.join(config_dir, 'nav2_params.yaml'))):
+        free_drive_params.append(ParameterFile(
+            RewrittenYaml(
+                source_file=os.path.join(config_dir, FREE_DRIVE_PARAMS),
+                root_key=namespace,
+                param_rewrites={},
+                convert_types=True,
+            ),
+            allow_substs=True,
+        ))
+
     # The speed profile goes last (see the speed_params argument). Without one the parameter
     # lists are the ones the rover has always had.
     speed_params_file = LaunchConfiguration('speed_params').perform(context).strip()
@@ -792,7 +826,7 @@ def launch_setup(context, *args, **kwargs):
     monitor_speed_only = resolve_monitor_speed_only(
         LaunchConfiguration('monitor_speed_only').perform(context), drive_mode)
 
-    controller_params = [configured_params]
+    controller_params = [configured_params] + free_drive_params
     if follow_lane:
         borrow_on = LaunchConfiguration('lane_borrow').perform(context) == 'true'
         # lane_borrow and angular_output are set in the overlay itself. The dictionary below
@@ -858,7 +892,7 @@ def launch_setup(context, *args, **kwargs):
 
     # The collision monitor limits the speed only (monitor_speed_only, resolved above for the
     # drive mode): the adapter around it.
-    monitor_params = [configured_params]
+    monitor_params = [configured_params] + free_drive_params
     # The race profile (simulator only) also switches the monitor's approach zone off: its file
     # holds a collision_monitor section. Every other profile, and none, leave the list as it was.
     if speed_params_file and os.path.basename(speed_params_file) == RACE_SPEED_PARAMS:
@@ -925,7 +959,7 @@ def launch_setup(context, *args, **kwargs):
                 respawn=use_respawn,
                 respawn_delay=2.0,
                 parameters=controller_params,
-                arguments=['--ros-args', '--log-level', log_level],
+                arguments=['--ros-args', '--log-level', log_level] + controller_log_args,
                 remappings=remappings + [('cmd_vel', 'cmd_vel_nav')],
             ),
             Node(
@@ -935,7 +969,7 @@ def launch_setup(context, *args, **kwargs):
                 output='screen',
                 respawn=use_respawn,
                 respawn_delay=2.0,
-                parameters=[configured_params],
+                parameters=[configured_params] + free_drive_params,
                 arguments=['--ros-args', '--log-level', log_level],
                 remappings=remappings,
             ),
@@ -1042,7 +1076,7 @@ def launch_setup(context, *args, **kwargs):
                         package='nav2_planner',
                         plugin='nav2_planner::PlannerServer',
                         name='planner_server',
-                        parameters=[configured_params],
+                        parameters=[configured_params] + free_drive_params,
                         remappings=remappings,
                     ),
                     ComposableNode(
@@ -1132,6 +1166,7 @@ def launch_setup(context, *args, **kwargs):
         + (f'; speed profile {speed_params_file}' if speed_params_file else '')
         + ('; collision monitor limits the speed only (monitor_steering_adapter)'
            if monitor_speed_only else '; collision monitor scales speed and steering')
+        + (f'; free driving: {FREE_DRIVE_PARAMS}' if free_drive_params else '')
         + '; blind-zone hold on /scan_blind_zone_hold (blind_zone_hold, switch: its enabled)'
     ))
 

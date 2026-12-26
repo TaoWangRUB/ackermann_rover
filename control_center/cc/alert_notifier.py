@@ -5,6 +5,7 @@ import time
 from typing import Any
 
 from cc.event_bus import EventBus
+from cc.rovers import RoverRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -12,27 +13,40 @@ SEVERITY_ORDER = {"WARN": 0, "ERROR": 1, "CRITICAL": 2}
 
 
 class AlertNotifier:
-    """Dispatches alert notifications with per-alert cooldown deduplication."""
+    """Dispatches alert notifications with per-rover, per-alert cooldown deduplication.
 
-    def __init__(self, bus: EventBus, cfg: dict[str, Any]) -> None:
+    In multi-rover mode every notification starts with the rover's name, and
+    one rover's alert does not hold back the same alert of another rover.
+    """
+
+    def __init__(self, bus: EventBus, cfg: dict[str, Any],
+                 registry: RoverRegistry | None = None) -> None:
         self._bus = bus
+        self._registry = registry or RoverRegistry.single()
         self._cooldown_s = cfg.get("default_cooldown_s", 60)
         self._channels_cfg = cfg.get("channels", {})
-        self._last_notified: dict[str, float] = {}
+        self._last_notified: dict[tuple[str | None, str], float] = {}
 
         bus.subscribe("evt.alert", self._on_alert)
 
-    async def _on_alert(self, data: Any = None, **kwargs: Any) -> None:
+    async def _on_alert(self, data: Any = None, rover: str | None = None,
+                        **kwargs: Any) -> None:
         now = time.monotonic()
         for alert_id in data.active_alerts:
             # Dedup check
-            last = self._last_notified.get(alert_id, 0)
+            last = self._last_notified.get((rover, alert_id), 0)
             if now - last < self._cooldown_s:
                 continue
-            self._last_notified[alert_id] = now
+            self._last_notified[(rover, alert_id)] = now
 
             severity = self._classify_severity(alert_id)
-            await self._dispatch(alert_id, severity)
+            await self._dispatch(self._text(alert_id, rover), severity)
+
+    def _text(self, alert_id: str, rover: str | None) -> str:
+        """What a notification says: the alert id, after the rover's name when it has one."""
+        if rover is None:
+            return alert_id
+        return f"{self._registry.name_of(rover) or rover}: {alert_id}"
 
     def _classify_severity(self, alert_id: str) -> str:
         error_alerts = {

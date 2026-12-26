@@ -532,7 +532,46 @@ BayPathResult planBayPath(const Pose2 & start, const Bay & bay, const BayPathPar
     double length{0.0};
     std::vector<Piece> pieces;
     double pull{0.0};
-  } best;
+    Piece reverse{0, 0.0};   // perpendicular bay: the reverse arc before the pieces (value 0: none)
+  };
+  // The pieces from `from` (heading of travel; rover heading = travel + add_yaw) to `end`: a
+  // straight of 0..max_lead_m, then the four Dubins words. A candidate's clearance is the smaller
+  // of `before` (the parts driven before or after it) and its own sweep; its length counts
+  // `extra` more. It replaces `b` by D3's rule: larger clearance, ties to the shorter path.
+  auto tryWords = [&](const Pose2 & from, const Pose2 & end, double add_yaw, double before,
+      double extra, Best & b, double pull, const Piece & reverse) {
+      for (int il = 0; il <= n_lead; ++il) {
+        const double lead = il * prm.lead_step_m;
+        const Pose2 q0 = advance(from, {0, lead}, lead, r);
+        for (int d1 : {1, -1}) {
+          for (int d2 : {1, -1}) {
+            Piece w[3];
+            if (!dubins(q0, end, d1, d2, r, w) || w[0].value > M_PI || w[2].value > M_PI) {
+              continue;   // no such path, or a loop
+            }
+            std::vector<Piece> pieces{{0, lead}, w[0], w[1], w[2]};
+            double length = extra;
+            for (const auto & pc : pieces) {
+              length += pieceLength(pc, r);
+            }
+            const double m = std::min(before,
+                sweep(samplePieces(from, pieces, r, prm.spacing_m), add_yaw, b.clearance));
+            if (!b.found || m > b.clearance + 1e-6 ||
+              (std::fabs(m - b.clearance) <= 1e-6 && length < b.length))
+            {
+              b.found = true;
+              b.clearance = m;
+              b.length = length;
+              b.pieces = pieces;
+              b.pull = pull;
+              b.reverse = reverse;
+            }
+          }
+        }
+      }
+    };
+
+  Best best;
   for (int ip = 0; ip <= n_pull; ++ip) {
     const double pull = ip * prm.pull_step_m;
     // Where the first part ends: the parked pose, or `pull` farther in the direction of travel.
@@ -553,38 +592,53 @@ BayPathResult planBayPath(const Pose2 & start, const Bay & bay, const BayPathPar
         continue;
       }
     }
-    for (int il = 0; il <= n_lead; ++il) {
-      const double lead = il * prm.lead_step_m;
-      const Pose2 q0 = advance(p0, {0, lead}, lead, r);
-      for (int d1 : {1, -1}) {
-        for (int d2 : {1, -1}) {
-          Piece w[3];
-          if (!dubins(q0, end, d1, d2, r, w) || w[0].value > M_PI || w[2].value > M_PI) {
-            continue;   // no such path, or a loop
-          }
-          std::vector<Piece> pieces{{0, lead}, w[0], w[1], w[2]};
-          double length = pull;
-          for (const auto & pc : pieces) {
-            length += pieceLength(pc, r);
-          }
-          const double m = std::min(pull_clearance,
-              sweep(samplePieces(p0, pieces, r, prm.spacing_m), flip, best.clearance));
-          if (!best.found || m > best.clearance + 1e-6 ||
-            (std::fabs(m - best.clearance) <= 1e-6 && length < best.length))
-          {
-            best.found = true;
-            best.clearance = m;
-            best.length = length;
-            best.pieces = pieces;
-            best.pull = pull;
-          }
+    tryWords(p0, end, flip, pull_clearance, pull, best, pull, {0, 0.0});
+  }
+
+  // A perpendicular bay without a forward-only path that keeps the margin: one reverse arc from
+  // the start (either way, 1 deg steps), then the same forward pieces from where it ends (one
+  // cusp). The outline check limits the arc, not the range of angles.
+  Best reverse_first;
+  const bool try_reverse = !bay.parallel &&
+    (!best.found || best.clearance < prm.min_clearance_m);
+  if (try_reverse) {
+    const Pose2 back{start.x, start.y, start.yaw + M_PI};   // heading of travel in reverse
+    const Pose2 parked{bay.parked.x, bay.parked.y, bay.parked.yaw};
+    const int n_rev = static_cast<int>(
+      std::floor(prm.max_reverse_deg / prm.reverse_step_deg + 1e-9));
+    for (int d : {1, -1}) {
+      for (int ia = 1; ia <= n_rev; ++ia) {
+        const Piece arc{d, ia * prm.reverse_step_deg * M_PI / 180.0};
+        const std::vector<Pose2> pts = samplePieces(back, {arc}, r, prm.spacing_m);
+        const double arc_clearance = sweep(pts, M_PI, reverse_first.clearance);
+        if (arc_clearance < reverse_first.clearance) {
+          continue;
         }
+        const Pose2 cusp{pts.back().x, pts.back().y, pts.back().yaw - M_PI};   // rover heading
+        tryWords(cusp, parked, 0.0, arc_clearance, pieceLength(arc, r), reverse_first, 0.0, arc);
       }
     }
   }
+
   const std::string where = "into bay " + bay.id + " (" + (bay.parallel ? "parallel, reverse" :
     "perpendicular, nose in") + ") from (" + fmt(start.x) + ", " + fmt(start.y) + ", " +
     fmt(start.yaw * 180.0 / M_PI, 1) + " deg)";
+  if (reverse_first.found && reverse_first.clearance >= prm.min_clearance_m) {
+    best = reverse_first;
+  } else if (try_reverse) {
+    if (!best.found && !reverse_first.found) {
+      res.error = "no path " + where + ": no arc-straight-arc path with radius " + fmt(r, 2) +
+        " m, forward only or after one reverse arc";
+      return res;
+    }
+    auto text = [](const Best & b) {return b.found ? fmt(b.clearance) + " m" : std::string("none");};
+    res.error = "no path " + where + " keeps the rover's outline inside the lane and the bay: "
+      "best clearance " + text(best) + " forward only, " + text(reverse_first) +
+      " after one reverse arc, needs " + fmt(prm.min_clearance_m) + " m";
+    res.clearance_m = std::max(best.found ? best.clearance : -1e9,
+        reverse_first.found ? reverse_first.clearance : -1e9);
+    return res;
+  }
   if (!best.found) {
     res.error = "no path " + where + ": no arc-straight-arc path with radius " + fmt(r, 2) + " m";
     return res;
@@ -596,36 +650,58 @@ BayPathResult planBayPath(const Pose2 & start, const Bay & bay, const BayPathPar
     return res;
   }
 
-  // The chosen path's poses.
-  const int dir1 = bay.parallel ? -1 : 1;
-  for (const auto & p : samplePieces(p0, best.pieces, r, prm.spacing_m)) {
-    res.poses.push_back({p.x, p.y, wrapAngle(p.yaw + flip), dir1});
-  }
-  res.poses.front() = {start.x, start.y, wrapAngle(start.yaw), dir1};
   std::ostringstream d;
-  d << (bay.parallel ? "reverse: " : "forward: ");
-  bool first = true;
-  for (const auto & pc : best.pieces) {
-    if (pieceLength(pc, r) < 1e-9) {
-      continue;
+  auto describe = [&](const std::vector<Piece> & pieces) {
+      bool first = true;
+      for (const auto & pc : pieces) {
+        if (pieceLength(pc, r) < 1e-9) {
+          continue;
+        }
+        d << (first ? "" : ", ") << pieceText(pc);
+        first = false;
+      }
+    };
+  if (best.reverse.value > 0.0) {
+    // Perpendicular bay, reverse first: the arc in reverse up to the cusp, then forward.
+    const Pose2 back{start.x, start.y, start.yaw + M_PI};
+    for (const auto & p : samplePieces(back, {best.reverse}, r, prm.spacing_m)) {
+      res.poses.push_back({p.x, p.y, wrapAngle(p.yaw + M_PI), -1});
     }
-    d << (first ? "" : ", ") << pieceText(pc);
-    first = false;
-  }
-  if (best.pull > 0.0) {
+    res.poses.front() = {start.x, start.y, wrapAngle(start.yaw), -1};
     res.has_cusp = true;
     res.cusp_index = res.poses.size() - 1;
-    const Pose2 end{res.poses.back().x, res.poses.back().y, bay.parked.yaw};
-    res.poses.back().yaw = bay.parked.yaw;
-    const int n = std::max(1, static_cast<int>(std::ceil(best.pull / prm.spacing_m)));
-    for (int k = 1; k <= n; ++k) {
-      const double f = static_cast<double>(k) / n;
-      res.poses.push_back({end.x + f * (bay.parked.x - end.x), end.y + f * (bay.parked.y - end.y),
-          bay.parked.yaw, 1});
+    const PathPose2 & c = res.poses.back();
+    const Pose2 cusp{c.x, c.y, c.yaw};
+    const std::vector<Pose2> fwd = samplePieces(cusp, best.pieces, r, prm.spacing_m);
+    for (std::size_t i = 1; i < fwd.size(); ++i) {
+      res.poses.push_back({fwd[i].x, fwd[i].y, wrapAngle(fwd[i].yaw), 1});
     }
-    d << "; then forward: straight " << fmt(best.pull);
+    d << "reverse: " << pieceText(best.reverse) << "; then forward: ";
+    describe(best.pieces);
   } else {
-    res.cusp_index = res.poses.size() - 1;
+    // The chosen path's poses.
+    const int dir1 = bay.parallel ? -1 : 1;
+    for (const auto & p : samplePieces(p0, best.pieces, r, prm.spacing_m)) {
+      res.poses.push_back({p.x, p.y, wrapAngle(p.yaw + flip), dir1});
+    }
+    res.poses.front() = {start.x, start.y, wrapAngle(start.yaw), dir1};
+    d << (bay.parallel ? "reverse: " : "forward: ");
+    describe(best.pieces);
+    if (best.pull > 0.0) {
+      res.has_cusp = true;
+      res.cusp_index = res.poses.size() - 1;
+      const Pose2 end{res.poses.back().x, res.poses.back().y, bay.parked.yaw};
+      res.poses.back().yaw = bay.parked.yaw;
+      const int n = std::max(1, static_cast<int>(std::ceil(best.pull / prm.spacing_m)));
+      for (int k = 1; k <= n; ++k) {
+        const double f = static_cast<double>(k) / n;
+        res.poses.push_back({end.x + f * (bay.parked.x - end.x), end.y + f * (bay.parked.y - end.y),
+            bay.parked.yaw, 1});
+      }
+      d << "; then forward: straight " << fmt(best.pull);
+    } else {
+      res.cusp_index = res.poses.size() - 1;
+    }
   }
   // The end is the parked pose itself (the pieces end there up to rounding).
   res.poses.back().x = bay.parked.x;
@@ -638,6 +714,48 @@ BayPathResult planBayPath(const Pose2 & start, const Bay & bay, const BayPathPar
     fmt(best.clearance) << " m)";
   res.description = d.str();
   return res;
+}
+
+BayPathResult planBayExit(
+  const Pose2 & start, const Pose2 & exit, const Bay & bay, const BayPathParams & params)
+{
+  // The way in from the exit pose that ends where the rover stands, then turned round in time.
+  // planBayPath has at most one cusp (a parallel bay's pull or a perpendicular bay's reverse arc
+  // first), so the way out has too.
+  Bay here = bay;
+  here.parked = start;
+  const BayPathResult in = planBayPath(exit, here, params);
+  BayPathResult out;
+  const std::string where = "no path out of bay " + bay.id + " to the exit pose (" + fmt(exit.x) +
+    ", " + fmt(exit.y) + ", " + fmt(exit.yaw * 180.0 / M_PI, 1) + " deg)";
+  if (!in.ok) {
+    out.error = where + ": " + in.error;
+    out.clearance_m = in.clearance_m;
+    return out;
+  }
+  const std::size_t n = in.poses.size();
+  out.poses.reserve(n);
+  for (std::size_t i = n; i-- > 0;) {
+    PathPose2 p = in.poses[i];
+    p.direction = -p.direction;   // a part driven forward on the way in is driven in reverse out
+    out.poses.push_back(p);
+  }
+  // in: poses[0..c] first part, [c..n-1] second; out: the second part first, ending at n-1-c.
+  out.has_cusp = in.has_cusp;
+  out.cusp_index = in.has_cusp ? n - 1 - in.cusp_index : n - 1;
+  if (out.has_cusp) {
+    // The cusp pose belongs to both parts and carries the first part's direction.
+    out.poses[out.cusp_index].direction = out.poses.front().direction;
+  }
+  out.poses.front() = {start.x, start.y, wrapAngle(start.yaw), out.poses.front().direction};
+  out.poses.back() = {exit.x, exit.y, wrapAngle(exit.yaw), out.poses.back().direction};
+  out.ok = true;
+  out.clearance_m = in.clearance_m;
+  out.length_m = in.length_m;
+  out.description = "out of bay " + bay.id + " to (" + fmt(exit.x) + ", " + fmt(exit.y) + ", " +
+    fmt(exit.yaw * 180.0 / M_PI, 1) + " deg), the way in from there driven backwards: " +
+    in.description;
+  return out;
 }
 
 ParkError parkError(const Pose2 & pose, const Bay & bay)

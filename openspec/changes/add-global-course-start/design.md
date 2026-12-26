@@ -35,8 +35,10 @@ to 0.08 % and 0.06 % with the same correct shares (start design, phase G, "Synth
   `start_jetson_session.sh:104`).
 - The database path is fixed, `/workspace/.rtabmap/rover.db` (`rtabmap_slam.launch.py:23`, `:304`).
   Mapping through the start script wipes it unless told not to (`start_ros2_nodes.sh:287-298`), and
-  so does the unit (`rover-slam.service.in:21`). A simulator session has a new throwaway database
-  each time (`start_sim_session.sh:887`). So **no saved map is kept anywhere by default**.
+  the unit moves it to `.rtabmap/previous/` at the first start after power-on and keeps it over
+  later restarts (`rover-slam.service.in:24`, `:35`, `scripts/rover_units/slam_map.sh`; RTAB-Map
+  itself gets `delete_db_on_start:=false`). A simulator session has a new throwaway database
+  each time (`start_sim_session.sh:887`). So **no saved map outlives a power-off at that path by default**.
 - `course_localizer` sends `course -> map` only once it has seen a `map -> odom`
   (`course_localizer.cpp:965-1010`, `:1219`).
 
@@ -163,7 +165,7 @@ and stay confirmed all the way.
 | `map -> odom` | Jumps at a relocalization instead of drifting. The course position does not move: the filter holds `course -> odom` (`openspec/specs/course-localization/spec.md`, scenario "RTAB-Map corrects map -> odom"). Goals and plans held in `map` do move; lane goals are held in the route's frame (`navigate_to_pose_on_lanes_reversible.xml:84`) |
 | `map -> odom` before the first relocalization | **Open.** The notes say it comes only after matches agree (`rtabmap_tuning.md:563-566`) and that the last localization is stored for the next start (`:544-545`, `:577`). Either is a trap: none means no `course -> map`, also for a place start the lines have confirmed; one from the last session looks like a position and is not. The gate may only use an actual match, never TF |
 | Marker landmarks on `/labels` | Hypothesis: those stored in the database are reported without being seen, so with markers in use the localizer could take a fit from them. With `course_markers:=false` it has no subscription |
-| The rover's units | wait for `/map` after the start (`rover-slam.service.in:31`) and wipe the database (`:21`): both to be looked at |
+| The rover's units | wait for `/map` after the start (`rover-slam.service.in:37`) and move the database away at the first start after power-on (`:35`, `slam_map.sh prepare`): both to be looked at |
 | New places | Not mapped. A second mapping drive extends the database |
 
 The slam spec says that localization mode works "without creating new loop closures"
@@ -206,8 +208,9 @@ be bare. A good result in the simulator is needed, but it does not show that the
   (above). Their advice is one camera setting for both runs and several mapping drives.
 - *Depth limit*: features beyond 4.0 m are not used to verify a match (`rtabmap_slam.launch.py:126-133`).
   The hall is 11.8 m by 7.45 m (`hall.yaml:25-28`), so the wall ahead is often beyond it.
-- *Losing the map*: today's defaults wipe the database. A saved map needs its own path that no default
-  wipes.
+- *Losing the map*: today's defaults begin a new database (the start script wipes it, the units move it to
+  `.rtabmap/previous/` after a power-on). A saved map needs its own path that no default wipes or
+  moves away.
 
 ## Open decisions (for the user)
 

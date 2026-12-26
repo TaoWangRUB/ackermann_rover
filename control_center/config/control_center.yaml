@@ -12,6 +12,21 @@ mqtt:
     - topic: "rover/cmd/ack"
       qos: 1
 
+# Several rovers on one broker (multi-rover mode). Without this key the Control
+# Center serves one rover on the topics above, as always. With it, each listed
+# rover is received and commanded on rover/<id>/... (the subscriptions above and
+# the cmd_gateway topics below get the id after "rover/"), every page request
+# names its rover (?rover=<id>), and an unlisted rover is neither shown nor
+# commanded. Each rover's own Control Center must mirror to this broker with
+# scripts/install_rover_control_center.sh --rover-id=<id> --mirror-host=<this host>.
+# Ids: 1-32 characters of a-z, 0-9, '_' and '-', starting with a letter or digit;
+# not health, alerts or cmd. name is optional (shown on the page; default: the id).
+# An empty list, a repeated or an invalid id stops the start.
+# rovers:
+#   - id: arcanine
+#     name: "Arcanine"
+#   - id: bulbasaur
+
 telemetry_cache:
   stale_threshold_s: 15.0
 
@@ -62,6 +77,12 @@ cmd_gateway:
     # existed (the TX1's, the rover's generated one) get the same topic from
     # the default in cc/cmd_gateway.py.
     network: "rover/cmd/network"
+    # Restart card (design D8). Copies without this key get the same topic
+    # from the default in cc/cmd_gateway.py.
+    restart: "rover/cmd/restart"
+    # Colour exposure and gain (Cameras card). Copies without this key get the
+    # same topic from the default in cc/cmd_gateway.py.
+    camera_exposure: "rover/cmd/camera_exposure"
     ack: "rover/cmd/ack"
 
 notifier:

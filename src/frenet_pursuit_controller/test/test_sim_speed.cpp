@@ -426,7 +426,7 @@ TEST_F(SimSpeed, RaceFileGivesTheAskedLimits)
 }
 
 // Every step of the race speed keeps the rover inside the track's lines in the model
-// (the model's limits: 0.197 m, the lane's own, and 95 % 0.10 m, a bound of this test), with the drive as measured at 2 m/s and with
+// (the model's limits: 0.176 m, the lane's own (race_lane_limit_m), and 95 % 0.10 m, a bound of this test), with the drive as measured at 2 m/s and with
 // the race file's steering law as it is (feedforward_feedback since 2026-12-15); with pure pursuit a
 // look-ahead of 0.30 s left the track with the slower steering.
 TEST_F(SimSpeed, RaceLapWithinTheLane)
@@ -442,7 +442,7 @@ TEST_F(SimSpeed, RaceLapWithinTheLane)
         c.vehicle.speed_delay_s *= 1.6;
         const Result r = run(sc, c);
         EXPECT_TRUE(r.finished) << v << " m/s, slower steering";
-        EXPECT_LE(r.all.max, 0.197) << v << " m/s, slower steering";
+        EXPECT_LE(r.all.max, 0.176) << v << " m/s, slower steering";
         EXPECT_LE(r.all.p95, 0.10) << v << " m/s, slower steering";
       }
     }
@@ -452,7 +452,7 @@ TEST_F(SimSpeed, RaceLapWithinTheLane)
       100 * w.stop_along, w.top_straight);
     SCOPED_TRACE(v);
     EXPECT_TRUE(w.all_finished);
-    EXPECT_LE(w.dev_max, 0.197);
+    EXPECT_LE(w.dev_max, 0.176);
     EXPECT_LE(w.dev_p95, 0.10);
     EXPECT_LE(w.stop_along, 0.10);
     EXPECT_EQ(w.bad_cmds, 0);
@@ -1573,7 +1573,7 @@ TEST_F(SimSpeed, DISABLED_RaceSteeringLaw)
     "# MODEL laps (offline closed-loop model, not the simulator): race line lap, period %.3f s, "
     "race files, race sampling on.\n"
     "# lane offset: signed, left positive, of base_link from the lane centre built from the CSV "
-    "(line point - d_m x left normal); limit 0.197 m. chicane = CSV s_m 136 to 144.\n"
+    "(line point - d_m x left normal); limit 0.176 m. chicane = CSV s_m 136 to 144.\n"
     "# race cost weight w_time used: %s\n"
     "# race line CSV used: %s\n"
     "# ff feedback lengths: race lookahead_time_s %.3f / 1.41 = %.4f s, lookahead_max_m %.2f / 1.41 "
@@ -1736,7 +1736,7 @@ TEST_F(SimSpeed, DISABLED_RaceSteeringLaw)
             n ? r.cycles[n - 1].t : 0.0);
         }
         char mx[40], plans[40];
-        std::snprintf(mx, sizeof(mx), "%.3f@%.1f%s", lane_max, lane_max_st, lane_max > 0.197 ? "!" : "");
+        std::snprintf(mx, sizeof(mx), "%.3f@%.1f%s", lane_max, lane_max_st, lane_max > 0.176 ? "!" : "");
         std::snprintf(plans, sizeof(plans), "%d/%d/%d", n_r, n_l, n_p);
         std::snprintf(row, sizeof(row), "%5.1f %-12s %-8s %-22s %7.2f %7.3f %7.3f %-16s %8.3f %8.3f %7.2f %-9s %7.2f %9.3f %10.3f\n",
           v, var.name, plant.key, end, r.drive_time, trk.max, trk.p95, mx, win.empty() ? 0.0 : ch_min,

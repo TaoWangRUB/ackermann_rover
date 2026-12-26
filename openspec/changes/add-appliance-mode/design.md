@@ -166,6 +166,7 @@ policy is a table in `supervisor_policy.py` without I/O, so it runs under
 | drive_mode | no mode announced, PX4 connected | 60 s | restart `rover-px4-bringup` | 2 per hour |
 | depth_camera | no frames | 45 s | restart `rover-d435i` | 2 per hour |
 | tracking_camera | no IMU data | 45 s | stop `rover-t265`, wait 20 s, start it and `rover-d435i` | 2 per hour |
+| tracking_camera | no odometry, not too dark (counted once the T265 delivered odometry after its start) | 45 s | the same as no IMU data | 2 per hour (shared) |
 | slam | no fresh map to odom transform, inputs good | 90 s | restart `rover-slam` | 2 per hour |
 | navigation | Nav2 not available, SLAM good | 180 s | restart `rover-nav2` | 2 per hour |
 
@@ -176,7 +177,18 @@ Rules for every row:
 - One action at a time. After an action, the part and everything that depends
   on it are left alone for the settle time.
 - A unit in `activating` is waiting at its own gate and is left alone.
-- A T265 without a pose is not restarted: in the dark a restart does not help.
+- A T265 without a pose is not restarted in the dark (TOO_DARK among the
+  readiness codes; codes unknown counts as not known): there a restart does
+  not help. In enough light it is, once it delivered odometry after its
+  start: on 2026-12-17 the rover's T265 stopped sending odometry in normal
+  light (its IMU publisher stayed, so "no IMU data" did not see it), SLAM and
+  Nav2 stalled, and the group restart cured it. Before the first odometry
+  after a start (boot, systemd's own restart, any action on the part, a
+  supervisor start or a gap between decisions) the row does not count: the
+  pose may still be coming, in the dark only with the D435i's projector.
+  [Corrected 2026-12-19 (fix/t265-imu-liveness): the IMU check now means messages arrived within imu_timeout_ms (2500 ms), not "a publisher exists".]
+- A part may have several rows; they share its tries per hour, the first due
+  acts, and the part is good only when every row's "good" holds.
 - When a limit is used up the part is `gave_up` until the next boot or until
   it has been good for 10 minutes.
 - `ROVER_SUPERVISOR_MODE=active|dry-run|off` (default `active`); `dry-run`
@@ -319,6 +331,171 @@ Control Center: gate refuses while armed or with stale telemetry; a Network
 card shows the network and the three modes, with a confirm step that says
 where to reconnect. The rover-hosted Control Center's mirror bridge carries
 `rover/cmd/network` in.
+
+### D8. Restart from the page
+
+The operator restarts parts of the stack from a Restart card on the page,
+mainly when a camera stops. Three parts, by the owner's decision: both
+cameras, mapping, navigation. Nav2 needs about 4.5 minutes after a start, so
+navigation has its own button. A PX4 unit restarts only where systemd ties it
+to one of these parts; none is tied (no PX4 unit is `PartOf=`, `Requires=` or
+`BindsTo=` rover-t265, rover-d435i, rover-slam or rover-nav2;
+rover-px4-bringup only `Wants=` rover-t265, which starts the camera with it
+and does not stop it with the camera), so no scope touches the flight
+controller link or the drive mode.
+
+Chain: button with a confirm step -> `POST /api/command`, `cmd_type:
+"restart"`, `params: {scope}` -> gate -> `CMD_RESTART` (14) on
+`rover/cmd/restart` (QoS 2), `RoverCommand.restart.scope` -> telemetry_publisher
+checks and writes `/dev/shm/rover_units/restart.request` atomically, acks
+ACCEPTED -> the supervisor takes the file (rename, strict parse, dropped when
+older than 60 s or further in the future) and runs the restart as one of its
+own actions. rover_monitor gets no new rights and calls no `systemctl`.
+
+    id=<cmd_id>
+    scope=<scope>
+    requested=<epoch s>
+
+Scopes, a fixed table in `supervisor_policy.RESTART_SCOPES`; nothing from the
+file reaches a command line except through it:
+
+| Scope | Page label | Steps | Settle |
+|---|---|---|---|
+| `tracking_camera` | Cameras | the supervisor's T265 group action: `stop` rover-t265, rover-d435i, rover-slam, rover-nav2, wait 20 s, `reset-failed` the same four, `start --no-block` the same four (both cameras, mapping, navigation) | 480 s |
+| `slam` | Mapping | `reset-failed rover-slam.service rover-nav2.service`, `restart --no-block rover-slam.service` (Nav2 follows, PartOf) | 420 s |
+| `navigation` | Navigation | `reset-failed rover-nav2.service`, `restart --no-block rover-nav2.service` | 270 s |
+
+Any other scope (among them `all`, `depth_camera` and `px4_link` of the
+card's first version) is refused as unknown by the gate, rover_monitor and
+the supervisor. Every unit a request starts gets `reset-failed` right before
+the start: it also sets systemd's start rate limit counter to zero, failed
+or not. On the rover on 2026-12-17 a navigation restart from the page
+stopped Nav2 and systemd refused the start ("Start request repeated too
+quickly", start-limit-hit: rover-nav2's four starts an hour were used), so
+Nav2 stayed down. The operator asked for that start; the limit is for the
+automatic loops, and the supervisor's own actions keep it. A unit that
+failed gets `start` instead of `restart`. `affects` is the UNITS
+table's. The monitor, the container and the PX4 units are never restarted
+from the page: the monitor carries telemetry and the disarm command and is
+the command path itself.
+
+The supervisor refuses a request, never queues it, when its mode is not
+`active`, the pause file exists, it holds (`armed`, `was_armed`,
+`units_unknown`, `target_inactive`), an action runs, or the request is stale
+or malformed. One journal line names each request taken or refused and why.
+A request may run during another part's settle time, uses none of the part's
+tries and leaves `gave_up` alone. Once begun it is an action like any other:
+its steps hold while armed or paused, `action_done` applies the settle time,
+the symptom clocks of the touched parts start again. The state file shows
+`acting_on=<part>` until the part is good again or the settle time ends.
+
+telemetry_publisher refuses (ACK_REJECTED, plain reason) before writing:
+unknown scope; armed, or PX4 silent and last heard armed; `supervisor.state`
+missing or older than 15 s (no supervisor: the simulator and the tmux mode);
+`mode` not `active`; the pause file or `state=paused`; `hold` not empty (the
+state file's `hold` key, parsed for this); `acting_on` not empty.
+
+Control Center gate: `restart` refused with stale telemetry or while armed,
+as `set_network_mode`. Page: one Restart card, a button per scope with a
+confirm step that says what restarts and for how long (upper bounds from the
+settle table: cameras up to about 8 minutes, mapping up to about 7,
+navigation up to about 5; cameras and mapping keep the map, see "The map over
+a restart" below). Buttons are disabled with the
+reason when telemetry is not live, the rover is armed, or
+`Readiness.supervisor_state` is missing, `off`, `dry-run`, `paused` or
+`acting`. The rover's answer comes back as a toast. The readiness strip shows
+the restarted part's `RECOVERING_*` item, as for the supervisor's own
+actions.
+
+Nothing in this sends an arm, a mode change or a drive command; the units
+start exactly as at boot.
+
+**The map over a restart** (2026-12-20). Until then every start of rover-slam
+deleted the map (`rtabmap -d`), so one camera fault lost everything mapped in
+the session. Now `scripts/rover_units/slam_map.sh` chooses before the launch:
+
+- The first start after power-on begins a new map: the T265 counts from zero
+  again, the light has changed, and a map a day old was not recognised in our
+  own test (docs/architecture/rtabmap_tuning.md, "Cross-condition robustness").
+- Every later start keeps it. RTAB-Map adds a new section to the file and
+  joins it to the old one when it recognises the place; until then `/map` shows
+  only the new section, and at the join the map frame jumps to the old one.
+  Goals set before the restart are gone anyway (Nav2 restarts with SLAM).
+  RTAB-Map alone would show the old part at once, at its old pose, as if
+  odometry still counted from the same origin; after a restart of the T265 it
+  does not. So the script empties the saved placement (`opt_*` in the file's
+  `Admin` table) first. Measured with rover recordings (RTAB-Map 0.22.1, laptop):
+  restarted at a place it did not recognise, the old walls stood in the wrong
+  place without this step and were absent with it; restarted at a known place
+  with odometry from another origin, it joined at the first update, with
+  map -> odom at the offset put in.
+- A run that fails on a kept map (crash, RTAB-Map dead below the launch, no
+  `/map` in 150 s) is followed by a new map, so a damaged file cannot use up
+  the unit's four tries. A run on a new map that fails does not lose it.
+- The map that is replaced moves to `.rtabmap/previous/`; the newest 10 stay,
+  at most 2 GB.
+
+`ROVER_RTABMAP_DELETE_DB` in `/etc/default/rover-stack` is `boot` (default),
+`true` (new at every start) or `false` (always kept). The price: a restart of
+mapping no longer cures a map that went wrong. Power off and on does, or
+`slam_map.sh new` before the restart. Not covered: RTAB-Map alive but stuck on
+a kept map; the supervisor restarts it twice, then gives up and says so.
+
+### D9. Colour exposure and gain from the page
+
+In the evening or in a dark room the D435i's fixed colour exposure gives a
+dark picture. The owner wants to read the brightness and set exposure and
+gain on the fly, without auto exposure (it would change the picture RTAB-Map
+maps with). The depth sensor is not touched.
+
+Units and limits. `RS2_OPTION_EXPOSURE` of the D400 colour sensor counts
+100 us (librealsense v2.51.1 `src/ds5/ds5-color.cpp`: the option is a plain
+UVC "Exposure Time, Absolute", and the metadata conversion says "the units
+of the exposure of the RGB sensor are 100 microseconds"); the depth
+exposure is in microseconds. Gain has no unit. librealsense hard-codes no
+range for this sensor: `get_option_range` returns what the camera reports.
+`realsense_camera_node` reads that range when the colour sensor starts and
+declares two read-only parameters, `rgb_camera.exposure_limits` and
+`rgb_camera.gain_limits` ([min, max]): the camera's range, the exposure at
+least 1 (0 means "leave the camera's value" to the node) and at most one
+frame period of the colour stream, `floor(10000 / fps)` = 333 (33.3 ms) at
+30 fps, since a longer exposure lowers the frame rate. The node itself
+accepts the camera's full range, so tuning scripts can still go further.
+
+Chain: Cameras card, D435i entry -> two bounded number fields and Apply ->
+`POST /api/command`, `cmd_type: "set_camera_exposure"`, `params: {exposure,
+gain}` -> gate -> `CMD_SET_CAMERA_EXPOSURE` (15) on `rover/cmd/camera_exposure`
+(QoS 2), `RoverCommand.set_camera_exposure` -> telemetry_publisher checks,
+then sets `rgb_camera.exposure` and `rgb_camera.gain` of `/d435i` in one
+`set_parameters_atomically` call (rclcpp parameter client: no new rights, no
+`systemctl`) -> the node's parameter callback applies them to the running
+sensor or refuses with its reason -> telemetry_publisher reads the five
+parameters back and acks ACCEPTED with them, REJECTED with the node's reason,
+or FAILED after 3 s without an answer. Auto exposure is never sent.
+
+Report: telemetry_publisher reads `rgb_camera.exposure`, `.gain`,
+`.enable_auto_exposure`, `.exposure_limits`, `.gain_limits` every 2 s and
+sets `CamStatus.color_exposure` on the depth camera while the last answer is
+younger than 6 s. Missing parameters (driver not running, colour sensor not
+started, an older driver) report nothing, and the page shows no fields.
+
+Refusals, the same words at the gate (`cc/camera_exposure.py`) and on the
+rover (`camera_exposure.cpp`): values not two whole numbers (gate); stale
+telemetry (gate); armed, or PX4 silent and last heard armed (rover); an
+earlier change still waiting (rover); no colour settings reported / driver
+not answering; auto exposure on; outside the reported limits; then the
+node's own callback (outside the camera's range, sensor error).
+
+Kept until the next reboot: after the read-back, telemetry_publisher writes
+`exposure=<n>\ngain=<n>\n` atomically to
+`/dev/shm/rover_units/d435i_color_exposure`. `realsense_camera_node` (launch
+argument `d435i_rgb_settings_file`, the same path) reads it when it starts:
+strict format, then the page's limits of the camera it finds; anything else
+is ignored with one log line and the launch values apply. A restart of the
+camera from the Restart card keeps the setting; a reboot empties /dev/shm.
+A simpler way, rover_monitor setting the values again after it sees the
+driver restart, was not taken: the driver would run with the launch values
+until then, and RTAB-Map would map that stretch with another picture.
 
 ## Risks / Trade-offs
 

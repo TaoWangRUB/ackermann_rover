@@ -1,0 +1,10 @@
+<class_libraries>
+  <library path="ackermann_stop_distance_goal_checker">
+    <class
+      type="ackermann_nav2_bringup::StopDistanceGoalChecker"
+      base_class_type="nav2_core::GoalChecker">
+      <description>Goal checker on position only whose x/y tolerance grows with the speed by the
+        rover's run-on after a stop (bay parking, park_goal_checker)</description>
+    </class>
+  </library>
+</class_libraries>

@@ -16,6 +16,11 @@ lets scripts/rover_units/tests run a whole hour of rover time in a second.
     d.state      # fields of the state file, see render_state()
     policy.action_done(now, ok)             # when the last step has run
 
+    # A restart the operator asked for on the page (restart.request), right
+    # after decide() in the same tick; refused or turned into an action.
+    req = parse_restart_request(text, wall)
+    d = policy.request(now, req, busy=False, paused=False)
+
 To change the ladder, edit the tables below (UNITS, LADDER, UNIT_ROWS and the
 thresholds); the engine further down does not need to be touched. The design
 is openspec/changes/add-appliance-mode/design.md, section D4.
@@ -367,8 +372,12 @@ def no_frames(view):
 
 def imu_arrives(view):
     # type: (View) -> Optional[bool]
-    # By the IMU only. The T265's frame rate is always 0 (fisheye stream off),
-    # and "IMU but no pose" is the dark room, where a restart does not help.
+    # The T265's frame rate is always 0 (fisheye stream off), so its IMU, not
+    # its frames. The monitor's IMU flag says that /t265/imu messages arrived
+    # in the last two seconds (it used to say only that the topic had a
+    # publisher, which a driver that stopped sending kept true: 2026-12-17,
+    # and 2026-12-18 on the Nano for 16 h). A T265 that sends nothing now
+    # shows here, with or without light.
     return _flag(view.cam(TRACKING_CAMERA_ID).get('imu'))
 
 
@@ -376,6 +385,56 @@ def no_imu(view):
     # type: (View) -> Optional[bool]
     imu = imu_arrives(view)
     return None if imu is None else not imu
+
+
+def _dark(view):
+    # type: (View) -> Optional[bool]
+    """TOO_DARK among the readiness codes; None when the codes are not a list."""
+    codes = _dict(view.health.get('readiness')).get('codes')
+    if not isinstance(codes, list):
+        return None
+    return 'TOO_DARK' in codes
+
+
+def odom_delivered(view):
+    # type: (View) -> Optional[bool]
+    """The T265's odometry arrives (the monitor's flag for /t265/odom)."""
+    return _flag(view.cam(TRACKING_CAMERA_ID).get('odom'))
+
+
+def odom_arrives(view):
+    # type: (View) -> Optional[bool]
+    """Good for the odometry row: odometry arrives, or it is too dark for a
+    pose, where this row has nothing to say."""
+    odom = odom_delivered(view)
+    if odom is None or odom:
+        return odom
+    return _dark(view)
+
+
+def no_odom(view):
+    # type: (View) -> Optional[bool]
+    """The T265 runs and sends no odometry, in enough light.
+
+    In the dark the T265 sends IMU data but no pose, and a restart does not
+    help (the readiness strip tells the operator), so TOO_DARK is never this
+    symptom. But "no pose" is not always the dark room: on 2026-12-17 the
+    rover's T265 stopped sending odometry in normal room light while its IMU
+    publisher stayed, SLAM and Nav2 stalled at their gates, and a restart of
+    the camera group cured it. A T265 that stops sending altogether, IMU
+    included, is the IMU row's (the monitor's IMU flag counts messages, not
+    publishers); this row is for the odometry alone stopping. The row only
+    counts once the T265 delivered odometry after its (re)start (Row.once):
+    until then the pose may still be coming, and in the dark it only comes
+    with the D435i's projector, which starts after the T265.
+    """
+    odom = odom_delivered(view)
+    if odom is None:
+        return None
+    if odom:
+        return False
+    dark = _dark(view)
+    return None if dark is None else not dark
 
 
 def map_transform_fresh(view):
@@ -428,13 +487,24 @@ def nav2_not_available(view):
 class Row(NamedTuple):
     """A part that runs without delivering. The action is a restart of the
     part's unit (see UNITS for which unit, and for the T265's stop / pause /
-    start); `limit` is actions per hour on the part, of any row."""
+    start); `limit` is actions per hour on the part, of any row.
+
+    A part may have several rows; the first one due acts. The part is good
+    when the `good` of every row is True.
+
+    `once`: when set, the symptom is only counted after `once` was True while
+    the unit was active, since the unit last became active, since the
+    supervisor's last action on the part (or a part that affects it), since
+    the supervisor started, and since the last gap between two decisions.
+    For a symptom that is normal while the part is still starting.
+    """
     part: str
     what: str
     symptom: Callable[[View], Optional[bool]]
     good: Callable[[View], Optional[bool]]
     for_s: float
     limit: int
+    once: Optional[Callable[[View], Optional[bool]]] = None
 
 
 LADDER = (
@@ -443,6 +513,8 @@ LADDER = (
     Row('drive_mode', 'no mode announced, PX4 connected', no_mode_announced, mode_announced, 60.0, 2),
     Row('depth_camera', 'no frames', no_frames, frames_arrive, 45.0, 2),
     Row('tracking_camera', 'no IMU data', no_imu, imu_arrives, 45.0, 2),
+    Row('tracking_camera', 'no odometry, not too dark', no_odom, odom_arrives, 45.0, 2,
+        once=odom_delivered),
     Row('slam', 'no fresh map to odom transform, inputs good',
         no_map_transform, map_transform_fresh, 90.0, 2),
     Row('navigation', 'Nav2 not available, SLAM good', nav2_not_available, nav2_available, 180.0, 2),
@@ -536,13 +608,116 @@ def render_state(state, updated, mode):
     return '\n'.join(lines) + '\n'
 
 
+# ── Restarts asked for from the page ─────────────────────────────────────
+# rover_monitor writes /dev/shm/rover_units/restart.request when the operator
+# presses a button of the Control Center's Restart card (design.md D8):
+#
+#     id=<cmd_id>
+#     scope=<one key of RESTART_SCOPES>
+#     requested=<epoch s>
+#
+# Nothing from the file reaches a command line except through this table.
+REQUEST_MAX_AGE_S = 60.0     # older, or further in the future: not carried out
+REQUEST_ID_MAX_BYTES = 128
+
+# scope -> part: the action the supervisor itself takes on that part.
+#   tracking_camera  both cameras, mapping and navigation: the T265 group's
+#                    stop / 20 s pause / start (rover-d435i and rover-slam are
+#                    PartOf= rover-t265, rover-nav2 PartOf= rover-slam)
+#   slam             mapping and navigation: a restart of rover-slam, rover-nav2
+#                    follows through PartOf=
+#   navigation       navigation only: a restart of rover-nav2
+# Each with a `reset-failed` of the units it starts right before the start
+# (Policy._request_steps): an operator's restart is not refused by systemd's
+# start rate limit.
+# No PX4 unit is PartOf=, Requires= or BindsTo= any of these, so none of them
+# touches the link to the flight controller or the drive mode. The container,
+# the health monitor and the PX4 units are never restarted from the page.
+RESTART_SCOPES = OrderedDict([
+    ('tracking_camera', 'tracking_camera'),
+    ('slam', 'slam'),
+    ('navigation', 'navigation'),
+])
+
+_REQUEST_KEYS = ('id', 'scope', 'requested')
+
+
+class RestartRequest(NamedTuple):
+    """restart.request as parse_restart_request() understood it."""
+    id: str = ''
+    scope: str = ''
+    age: Optional[float] = None     # seconds since `requested`
+    error: str = ''                 # why it is not carried out; empty when it may be
+
+
+def _clean(text, limit):
+    # type: (Any, int) -> str
+    """One line of printable text, at most `limit` bytes, for the journal."""
+    out = ' '.join(''.join(c if c.isprintable() else ' ' for c in str(text)).split())
+    while len(out.encode('utf-8')) > limit:
+        out = out[:-1]
+    return out
+
+
+def parse_restart_request(text, wall):
+    # type: (str, float) -> RestartRequest
+    """Strict: exactly the three keys, each once, every other line empty; a
+    scope of the table; a time. `wall` is the epoch now."""
+    fields = {}     # type: Dict[str, str]
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        key, sep, value = line.partition('=')
+        key = key.strip()
+        if not sep:
+            return RestartRequest(error='a line without "="')
+        if key not in _REQUEST_KEYS:
+            return RestartRequest(_clean(fields.get('id', ''), REQUEST_ID_MAX_BYTES),
+                                  error='unknown key "%s"' % _clean(key, 32))
+        if key in fields:
+            return RestartRequest(error='"%s" twice' % key)
+        fields[key] = value.strip()
+    rid = _clean(fields.get('id', ''), REQUEST_ID_MAX_BYTES)
+    missing = [k for k in _REQUEST_KEYS if not fields.get(k)]
+    if missing:
+        return RestartRequest(rid, error='no %s' % ', no '.join(missing))
+    scope = fields['scope']
+    if scope not in RESTART_SCOPES:
+        return RestartRequest(rid, error='unknown scope "%s"' % _clean(scope, 32))
+    try:
+        when = float(fields['requested'])
+    except ValueError:
+        when = float('nan')
+    if when != when or when in (float('inf'), float('-inf')) or when < 0:
+        return RestartRequest(rid, scope, error='requested=%s is not a time'
+                              % _clean(fields['requested'], 32))
+    return RestartRequest(rid, scope, wall - when)
+
+
 # ── The engine ───────────────────────────────────────────────────────────
 class _Sym(NamedTuple):
-    key: str          # 'failed' | 'inactive' | 'health'
+    key: str          # 'failed' | 'inactive' | 'health' (a part's first row) | 'health:<n>'
     active: bool
     what: str
     for_s: float
     limit: int
+
+
+def _is_health(key):
+    # type: (str) -> bool
+    return key == 'health' or key.startswith('health:')
+
+
+def _row_keys(ladder):
+    # type: (Any) -> Dict[str, Tuple[Tuple[str, Row], ...]]
+    """part -> ((key, row), ...) in the ladder's order: the first row of a
+    part is 'health', the next 'health:1' and so on."""
+    rows = OrderedDict()    # type: OrderedDict[str, List[Tuple[str, Row]]]
+    for row in ladder:
+        mine = rows.setdefault(row.part, [])
+        mine.append(('health' if not mine else 'health:%d' % len(mine), row))
+    return dict((part, tuple(keyed)) for part, keyed in rows.items())
 
 
 class _Obs(object):
@@ -577,7 +752,7 @@ class Policy(object):
         self.mode = mode
         self._specs = OrderedDict((u.name, u) for u in units)
         self._by_part = dict((u.part, u) for u in units)
-        self._rows = dict((r.part, r) for r in ladder)
+        self._rows = _row_keys(ladder)
         self._unit_rows = tuple(unit_rows)
         # No settle time ends later than this after now; a stored one that
         # does is not believed (see _expire).
@@ -591,7 +766,9 @@ class Policy(object):
         self.dirty = False
 
         self._since = {}        # type: Dict[Tuple[str, str], float]
-        self._noted = set()     # type: set
+        self._noted = {}        # type: Dict[Tuple[str, str], str]  key -> what
+        # (part, key) of rows with `once` whose condition held (see Row).
+        self._once = set()      # type: set
         self._blocked = set()   # type: set
         self._good_since = {}   # type: Dict[str, float]
         self._current = None    # type: Optional[Action]
@@ -599,6 +776,9 @@ class Policy(object):
         self._situation = None  # type: Optional[str]
         self._last_tick = None  # type: Optional[float]
         self._next_summary = None   # type: Optional[float]
+        # What the last decide() saw, for request() in the same tick.
+        self._last_obs = OrderedDict()  # type: OrderedDict[str, _Obs]
+        self._last_hold = ''
         if history:
             self._load(history)
 
@@ -670,6 +850,7 @@ class Policy(object):
         counting = not situation
 
         obs = self._observe(view)
+        self._last_obs, self._last_hold = obs, hold
         self._track_good(now, obs, logs)
         intent = None   # type: Optional[Action]
         if counting:
@@ -706,6 +887,109 @@ class Policy(object):
         result = 'done' if ok else 'FAILED (%s)' % (detail or 'see above')
         return ['%s%s; leaving %s alone for %.0f s'
                 % (lead, result, ', '.join(held), action.settle_s)]
+
+    def request(self, now, req, busy=False, paused=False):
+        # type: (float, RestartRequest, bool, bool) -> Decision
+        """A restart the operator asked for. Call it right after decide() of
+        the same tick, with the same `busy` and `paused`. Refused, never kept
+        for later, unless everything is quiet: active mode, no pause, nothing
+        that holds actions, no action running. Taken, it is an action like any
+        other (its steps hold while armed, action_done() applies the settle
+        time) but uses none of the part's tries and leaves `gave_up` alone.
+        It may run during another part's settle time."""
+        logs = []   # type: List[str]
+        name = 'restart request %s (scope %s)' % (req.id or '(no id)', req.scope or '-')
+        why = self._refusal(now, req, busy, paused)
+        action = None   # type: Optional[Action]
+        if not why:
+            action, why = self._request_action(req)
+        if action is None:
+            logs.append('%s refused: %s' % (name, why))
+        else:
+            self._take(action)
+            logs.append('%s taken -> %s: %s' % (name, action.text,
+                                                '; '.join(s.text() for s in action.steps)))
+        state = self._state(now, self._last_obs, paused, self._last_hold,
+                            busy or action is not None)
+        return Decision(action, action, logs, state)
+
+    def _refusal(self, now, req, busy, paused):
+        # type: (float, RestartRequest, bool, bool) -> str
+        if req.error:
+            return req.error
+        if req.age is None or abs(req.age) > REQUEST_MAX_AGE_S:
+            return ('written %s s ago, more than %.0f s (a clock jump or a late start)'
+                    % ('?' if req.age is None else '%.0f' % req.age, REQUEST_MAX_AGE_S))
+        if self.mode != 'active':
+            return 'the supervisor runs in mode %s and restarts nothing' % self.mode
+        if self._last_tick != now:
+            return 'no decision in this tick'
+        if paused:
+            return 'paused by the pause file'
+        if self._last_hold:
+            return _SITUATIONS[self._last_hold]
+        if busy or self._current is not None:
+            return 'an action is running (%s)' % (
+                self._current.text if self._current is not None else 'its last step')
+        return ''
+
+    def _request_action(self, req):
+        # type: (RestartRequest) -> Tuple[Optional[Action], str]
+        obs = self._last_obs
+        part = RESTART_SCOPES[req.scope]
+        text = 'restarting %s (asked from the page)'
+        why = 'operator request %s, scope %s' % (req.id or '(no id)', req.scope)
+        o = obs.get(part)
+        if o is None:
+            return None, 'its unit (%s) is not installed here' % self._by_part[part].name
+        steps = self._request_steps(o, obs)
+        return Action(part, o.spec.name, text % o.spec.label, why, steps, o.spec.settle_s,
+                      o.spec.affects), ''
+
+    @staticmethod
+    def _request_steps(o, obs):
+        # type: (_Obs, 'OrderedDict[str, _Obs]') -> Tuple[Step, ...]
+        """The supervisor's own action on the part (the T265's stop / pause /
+        start for its group, else a restart; a unit that failed gets a start
+        instead), with a `reset-failed` of every unit it starts right before
+        the start. reset-failed also sets systemd's start rate limit counter
+        to zero, failed or not (systemctl(1)). On the rover on 2026-12-17 a
+        page restart of navigation stopped Nav2 and systemd refused the start
+        ("Start request repeated too quickly", start-limit-hit: four starts
+        within its hour were used), and Nav2 stayed down. The operator asked
+        for this start; the limit is for the automatic loops, whose actions
+        keep it. The units of `affects` start with the part (PartOf=) for
+        every scope of RESTART_SCOPES."""
+        unit = o.spec.name
+        started = (unit,) + tuple(obs[p].spec.name for p in o.spec.affects if p in obs)
+        reset = Step('systemctl', ('reset-failed',) + started, QUICK_STEP_S)
+        if o.spec.pause_s > 0:
+            return (Step('systemctl', ('stop',) + started, BLOCKING_STEP_S),
+                    Step('wait', (), o.spec.pause_s),
+                    reset,
+                    Step('systemctl', ('start', '--no-block') + started, QUICK_STEP_S))
+        verb = 'start' if o.cls == 'failed' else 'restart'
+        return (reset, Step('systemctl', (verb, '--no-block', unit), QUICK_STEP_S))
+
+    def _take(self, action):
+        # type: (Action) -> None
+        """As _begin(), without counting a try."""
+        self._current = action
+        self._last = {'part': action.part, 'text': action.text, 'ended': None,
+                      'good_logged': False}
+        self._restart_clocks((action.part,) + tuple(action.affects))
+
+    def _restart_clocks(self, touched):
+        # type: (Tuple[str, ...]) -> None
+        """What was seen before an action says nothing about the parts after
+        it: their symptom clocks start again, and a row with `once` waits for
+        its condition again."""
+        for key in list(self._since):
+            if key[0] in touched:
+                del self._since[key]
+                self._noted.pop(key, None)
+                self._blocked.discard(key)
+        self._once = set(k for k in self._once if k[0] not in touched)
 
     # ── inputs ───────────────────────────────────────────────────────────
     def _hold(self, view, units, target_active):
@@ -752,17 +1036,26 @@ class Policy(object):
             if cls == 'missing':
                 continue
             spec = self._spec(name)
-            row = self._rows.get(spec.part)
+            rows = self._rows.get(spec.part, ())
             syms = [_Sym(ur.state, cls == ur.state, 'unit %s' % ur.state, ur.for_s, ur.limit)
                     for ur in self._unit_rows]
             if cls != 'active':
                 good = False    # type: Optional[bool]
-            elif row is None:
+                for key, _ in rows:
+                    self._once.discard((spec.part, key))
+            elif not rows:
                 good = True
             else:
-                good = row.good(view)
-                syms.append(_Sym('health', row.symptom(view) is True, row.what,
-                                 row.for_s, row.limit))
+                goods = []
+                for key, row in rows:
+                    goods.append(row.good(view))
+                    if row.once is not None and row.once(view) is True:
+                        self._once.add((spec.part, key))
+                    counts = row.once is None or (spec.part, key) in self._once
+                    syms.append(_Sym(key, counts and row.symptom(view) is True, row.what,
+                                     row.for_s, row.limit))
+                good = (False if any(g is False for g in goods) else
+                        None if any(g is None for g in goods) else True)
             obs[spec.part] = _Obs(spec, cls, good, syms)
         return obs
 
@@ -777,6 +1070,8 @@ class Policy(object):
         # type: () -> None
         self._forget_symptoms()
         self._good_since.clear()
+        # A gap may hide a restart of the unit.
+        self._once.clear()
 
     def _track_good(self, now, obs, logs):
         # type: (float, 'OrderedDict[str, _Obs]', List[str]) -> None
@@ -810,7 +1105,7 @@ class Policy(object):
                 seen.add(key)
                 since = self._since.setdefault(key, now)
                 if key not in self._noted and now - since >= min(NOTE_AFTER_S, sym.for_s):
-                    self._noted.add(key)
+                    self._noted[key] = sym.what
                     logs.append('%s: %s; acting when it has lasted %.0f s'
                                 % (part, self._describe(view, o, sym), sym.for_s))
         for key in list(self._since):
@@ -818,15 +1113,14 @@ class Policy(object):
                 since = self._since.pop(key)
                 self._blocked.discard(key)
                 if key in self._noted:
-                    self._noted.discard(key)
-                    what = 'unit %s' % key[1] if key[1] != 'health' else self._rows[key[0]].what
+                    what = self._noted.pop(key)
                     logs.append('%s: "%s" ended after %.0f s' % (key[0], what, now - since))
 
     @staticmethod
     def _describe(view, o, sym):
         # type: (View, _Obs, _Sym) -> str
         state = view.unit(o.spec.name)
-        if sym.key == 'health':
+        if _is_health(sym.key):
             return '%s (%s is active)' % (sym.what, o.spec.name)
         return '%s is %s (%s, result %s)' % (
             o.spec.name, sym.key, state.sub if state else '?', state.result if state else '?')
@@ -882,7 +1176,7 @@ class Policy(object):
             steps.append(Step('systemctl', ('stop',) + group, BLOCKING_STEP_S))
             steps.append(Step('wait', (), o.spec.pause_s))
             steps.append(Step('systemctl', ('start', '--no-block') + group, QUICK_STEP_S))
-        elif sym.key == 'health':
+        elif _is_health(sym.key):
             steps.append(Step('systemctl', ('restart', '--no-block', unit), QUICK_STEP_S))
         else:
             steps.append(Step('systemctl', ('start', '--no-block', unit), QUICK_STEP_S))
@@ -896,7 +1190,7 @@ class Policy(object):
         # type: (float, View, 'OrderedDict[str, _Obs]', _Obs, _Sym, float, List[str]) -> Action
         part = o.spec.part
         number = self._used(part) + 1
-        verb = 'restarting %s' if sym.key == 'health' else 'starting %s again'
+        verb = 'restarting %s' if _is_health(sym.key) else 'starting %s again'
         text = (verb % o.spec.label) + ' (try %d of %d)' % (number, sym.limit)
         steps = self._steps(o, sym, obs)
         why = '%s for %.0f s' % (self._describe(view, o, sym), lasted)
@@ -905,13 +1199,7 @@ class Policy(object):
         self.dirty = True
         self._current = action
         self._last = {'part': part, 'text': text, 'ended': None, 'good_logged': False}
-        # What was seen before the action says nothing about the part after
-        # it: its clocks, and those of all it affects, start again.
-        for key in list(self._since):
-            if key[0] == part or key[0] in o.spec.affects:
-                del self._since[key]
-                self._noted.discard(key)
-                self._blocked.discard(key)
+        self._restart_clocks((part,) + tuple(o.spec.affects))
         lead = '' if self.mode == 'active' else 'DRY-RUN '
         arrow = '->' if self.mode == 'active' else '-> would be'
         logs.append('%s%s: %s %s %s: %s' % (lead, part, why, arrow, text,

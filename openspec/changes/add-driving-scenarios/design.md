@@ -778,6 +778,28 @@ point and waited there) FAILed `goal`: the car went by at 0.136 m, the box was t
 rover never left the lane edge; D19's limit ended the goal (add-lane-borrow-pass D20 item 3 (c)).
 The second of them was not valid (a build into `install/` during the run).
 
+### Bay parking scenarios (2026-12-26; change `add-bay-parking`)
+
+New session key `bay_parking` (any, true, false): `run_scenario.sh --fresh` starts a session with
+`--bay-parking` for true, and with `--all` it stops the session after every scenario that asks for
+it, so the next one never starts with the rover left in a bay (header item 5a; a rover cannot be
+driven out of a perpendicular bay yet). The lane guard leaves out the goal's bay and the bay the
+rover stands in when a drive starts, the drive to the init place included.
+
+One run each, each on its own session, PX4's speed and rate mode, simulator speed profile, tree
+a65e570 with the change (`artifacts/ai/close-open-tasks/bay/sim/`, not in git):
+
+| Scenario | Real-time factor | Result | What happened |
+|---|---|---|---|
+| `park_nose_in` | 0.47 (doctor after it 0.38) | PASS | parked in A2: -0.009 m, -0.007 m, 17.0 deg |
+| `park_parallel` | 0.42 | PASS | parked in P1: 0.008 m, 0.000 m, 8.5 deg |
+| `park_bay_occupied` | 0.43 | PASS | refused with 94 on the lane, 0.70 m from the box |
+| `park_beside_parked` | 0.37, CPU clamped | FAIL | stopped across the lane while turning in (code 104), 0.17 m from the nearer box, no contact |
+| `park_parallel_beside_parked` | 0.40 | PASS | parked in P1 at 12.6 deg (limit 13), 0.135 m from the box |
+| `park_and_leave` | 0.50 | FAIL | parked in A2 at 15.5 deg, the goal out of the bay refused with 94, nothing moved |
+
+`--all` was not run with these files.
+
 ## Open points
 
 - D10: the lane-borrow scenarios ran in the simulator (2026-12-10 and 11, round 5

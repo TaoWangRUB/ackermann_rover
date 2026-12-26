@@ -25,7 +25,7 @@ story:
         # before the middle of the line, so the front (0.237 m ahead) stays 0.24 to 0.44 m
         # before the line and never crosses it.
         along_m: 0.10
-        across_m: 0.089    # geometry: body between the lane's lines in the 2.0 m curves
+        across_m: 0.068    # geometry: body between the lane's lines in the 2.0 m curves
         yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
   - act: wait_at_the_line
     action: {wait: 3.0}
@@ -38,12 +38,12 @@ story:
       goal: succeeded
       stop_error:
         along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
-        across_m: 0.089    # geometry: body between the lane's lines in the 2.0 m curves
+        across_m: 0.068    # geometry: body between the lane's lines in the 2.0 m curves
         yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
 expect:
   lane_deviation:
-    max_m: 0.089           # geometry: body between the lane's lines (lane_keep_lap)
-    p95_m: 0.05            # lead's own rule: half the room
+    max_m: 0.068           # geometry: body between the lane's lines (lane_keep_lap)
+    p95_m: 0.04            # lead's own rule: half the room, rounded up to the cm (lane_keep_lap)
   backward_m: 0.02         # lead's own rule: a forward drive does not reverse
   position_state: confirmed   # stack: lane goals need a confirmed position (add-lane-goal-rules)
   tilt_deg: 5              # lead's own rule: the hall floor is flat

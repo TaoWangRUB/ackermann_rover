@@ -98,6 +98,11 @@ int32_t revert_in_s(int64_t revert_at_epoch_s, int64_t now_epoch_s);
 // when the rover is already on its own network, else the defaults above.
 std::string accepted_message(const std::string & mode, const std::optional<NetworkState> & state);
 
+// One line of valid UTF-8 of at most `max_bytes`: control characters become
+// spaces, invalid bytes "?". For texts from the page that go into a file
+// (also restart_request.cpp).
+std::string one_line(const std::string & text, std::size_t max_bytes);
+
 // --- File access ---------------------------------------------------------------
 
 // The state file is a handful of short lines; never more than this is read.

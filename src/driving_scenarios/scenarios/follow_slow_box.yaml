@@ -13,7 +13,7 @@
 # Scale (the lead's choice): the hall course is about 1:9 of a road (lane 0.40 m against
 # 3.5 m) with times kept equal, so speeds are divided by 9: the rover's 2.0 m/s stands for about
 # 65 km/h, the box's 0.5 m/s for a car at 18 km/h. Heights are not scaled (the box reaches above
-# the depth scan's plane, 0.146 m).
+# the depth scan's plane, 0.162 m).
 # Designed numbers (scen_v2.py of step 8): the box starts with its rear 2.0 m of lane ahead of
 # the rover's front (its centre at road s 8.81) and moves 5.63 m (11.3 s at 0.5 m/s) to the bay's
 # centre. A kinematic model of the lane controller's stop profile (no latencies) has the rover
@@ -77,7 +77,7 @@ story:
       goal: succeeded
       stop_error:
         along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
-        across_m: 0.089    # geometry: body between the lane's lines in the 2.0 m curves
+        across_m: 0.068    # geometry: body between the lane's lines in the 2.0 m curves
         yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
       backward_m: 0.02     # lead's own rule: a forward drive does not reverse
       # The rover stays in its lane behind the car: the outline's corners between the lines.

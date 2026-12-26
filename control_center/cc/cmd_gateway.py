@@ -6,6 +6,7 @@ from typing import Any
 
 from cc.event_bus import EventBus
 from cc.mqtt_receiver import MQTTReceiver
+from cc.rovers import MISSING, RoverRegistry
 from cc.safety_gate import SafetyGate
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,8 @@ CMD_TYPE_MAP = {
     "unregister_mode": 11,  # CMD_UNREGISTER_MODE
     "set_ekf_origin": 12,   # CMD_SET_EKF_ORIGIN
     "set_network_mode": 13,  # CMD_SET_NETWORK_MODE
+    "restart": 14,  # CMD_RESTART
+    "set_camera_exposure": 15,  # CMD_SET_CAMERA_EXPOSURE
 }
 
 TOPIC_MAP = {
@@ -46,6 +49,10 @@ TOPIC_MAP = {
     # Config copies written before cmd_gateway.topics.network existed (the
     # TX1's, the rover's generated one) rely on this default.
     "set_network_mode": "rover/cmd/network",
+    # Likewise for copies written before cmd_gateway.topics.restart existed.
+    "restart": "rover/cmd/restart",
+    # Likewise for copies written before cmd_gateway.topics.camera_exposure existed.
+    "set_camera_exposure": "rover/cmd/camera_exposure",
 }
 
 
@@ -67,16 +74,28 @@ def parse_ekf_origin(params: dict[str, Any]) -> tuple[float, float, float]:
 
 
 class CommandGateway:
-    """Validates, serializes, and publishes commands to MQTT."""
+    """Validates, serializes, and publishes commands to MQTT.
+
+    A command goes to one rover: the one it names (design D6). The configured
+    topics keep their single-rover form; the rover's id is put in when the
+    command is published, here and nowhere else.
+    """
 
     def __init__(self, bus: EventBus, mqtt: MQTTReceiver,
-                 safety: SafetyGate, cfg: dict[str, Any]) -> None:
+                 safety: SafetyGate, cfg: dict[str, Any],
+                 registry: RoverRegistry | None = None) -> None:
         self._bus = bus
         self._mqtt = mqtt
         self._safety = safety
+        self._registry = registry or RoverRegistry.single()
         self._qos = cfg.get("publish_qos", 2)
         self._topics = self._normalize_topics(cfg.get("topics", {}))
         self._command_log: list[dict[str, Any]] = []
+        # A configured topic that cannot carry a rover id stops the start,
+        # rather than the first command for that rover.
+        for legacy_topic in self._topics.values():
+            for rover in self._registry.rovers:
+                rover.topic(legacy_topic)
 
     @staticmethod
     def _normalize_topics(configured_topics: dict[str, Any]) -> dict[str, str]:
@@ -98,6 +117,9 @@ class CommandGateway:
             "set_ekf_origin": "set_ekf_origin",
             "network": "set_network_mode",
             "set_network_mode": "set_network_mode",
+            "restart": "restart",
+            "camera_exposure": "set_camera_exposure",
+            "set_camera_exposure": "set_camera_exposure",
         }
 
         for key, value in configured_topics.items():
@@ -108,13 +130,22 @@ class CommandGateway:
         return topics
 
     async def send_command(self, cmd_type: str, params: dict[str, Any],
-                           issued_by: str = "dashboard") -> str:
-        """Validate, serialize, and send a command. Returns cmd_id."""
+                           issued_by: str = "dashboard", rover: Any = MISSING) -> str:
+        """Validate, serialize, and send a command. Returns cmd_id.
+
+        `rover`: the command's target as the request carried it. In
+        multi-rover mode exactly one listed id; anything else (missing, None,
+        unlisted, not a string, a list) raises TargetError here, before the
+        safety gate and before anything is published. In single-rover mode it
+        must be left out.
+        """
+        target = self._registry.command_target(rover)
+
         if pb is None:
             raise ValueError("Protobuf module not available")
 
-        # Safety check
-        allowed, reason = await self._safety.check(cmd_type, params)
+        # Safety check, on the target's telemetry only
+        allowed, reason = await self._safety.check(cmd_type, params, rover=target)
         if not allowed:
             raise ValueError(f"Safety gate rejected: {reason}")
 
@@ -164,10 +195,17 @@ class CommandGateway:
         elif cmd_type == "set_network_mode":
             # The safety gate let only auto, rover or home through.
             cmd.set_network_mode.mode = str(params.get("mode", ""))
+        elif cmd_type == "restart":
+            # The safety gate let only the scopes of RESTART_SCOPES through.
+            cmd.restart.scope = str(params.get("scope", ""))
+        elif cmd_type == "set_camera_exposure":
+            # The safety gate let only whole numbers within the reported limits through.
+            cmd.set_camera_exposure.exposure = int(params["exposure"])
+            cmd.set_camera_exposure.gain = int(params["gain"])
 
         # Serialize and publish
         payload = cmd.SerializeToString()
-        topic = self._topics.get(cmd_type, f"rover/cmd/{cmd_type}")
+        topic = self._registry.topic(self._topics.get(cmd_type, f"rover/cmd/{cmd_type}"), target)
         qos = 0 if cmd_type == "drive" else self._qos
         self._mqtt.publish(topic, payload, qos=qos)
 
@@ -177,6 +215,7 @@ class CommandGateway:
 
         logger.info("Command sent: cmd_id=%s type=%s topic=%s by=%s",
                      cmd_id, cmd_type, topic, issued_by)
+        tag: dict[str, Any] = {} if target is None else {"rover": target}
 
         # Log for history
         entry = {
@@ -186,12 +225,13 @@ class CommandGateway:
             "timestamp": cmd.timestamp,
             "params": params,
             "status": "sent",
+            **tag,
         }
         self._command_log.append(entry)
 
         # Notify ACK tracker
         await self._bus.emit("evt.cmd_sent", cmd_id=cmd_id, cmd_type=cmd_type,
-                             timestamp=cmd.timestamp)
+                             timestamp=cmd.timestamp, **tag)
 
         return cmd_id
 

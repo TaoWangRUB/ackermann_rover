@@ -33,13 +33,13 @@ struct RaceParams
   /// The band the plans end in (m): the end offsets are sampled within it and the costs are scaled
   /// by it. It is the lane border less 0.05 m for the tracking error (measured up to 0.059 m), so a
   /// plan ends where the rover can drift without leaving the lane. Not a wall: see lane_limit_m.
-  double half_room_m{0.147};
+  double half_room_m{0.126};
   /// The lane border, the hard limit of a plan: the largest |offset of base_link from the lane
-  /// centre| that keeps the body on the track (0.325 - 0.015 - 0.087 - 0.026). A candidate whose
+  /// centre| that keeps the body on the track (0.325 - 0.015 - 0.108 - 0.026). A candidate whose
   /// path is beyond it anywhere over the checked length is refused for room. While the rover
   /// itself is within it, a least-violation candidate that leaves it is not taken while one that
   /// stays within it exists; a rover close to the edge and heading out may get a plan that passes it.
-  double lane_limit_m{0.197};
+  double lane_limit_m{0.176};
   /// The path may be this far from the race line anywhere, else it is not driven as a race line.
   double max_off_line_m{0.05};
   /// One sideways horizon, H = the longest: 0.75 s, the time a quintic over the whole room needs at

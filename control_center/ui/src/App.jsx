@@ -1,10 +1,12 @@
 import React, {
-  createContext, useCallback, useContext, useEffect, useRef, useState,
+  createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
 } from 'react';
 import {
   DEFAULT_MODE, buildReadinessView, cameraBrightness, getReadiness, isExternalMode, isTooDark,
 } from './readiness';
 import { buildNetworkView } from './network';
+import { buildRestartView } from './restart';
+import { buildExposureView, exposureCommand } from './camera_exposure';
 import {
   COST_CLASS_TEXT, COURSE_NOT_PLACED, DEFAULT_RANGE_M, DEFAULT_VIEW, EGO_RANGES_M, PREDICT_HORIZON_S, appendTrail,
   arrowPoints, axesKey, baseToFrame, buildEgoView, costmapClassAt, costmapDrawing, courseDrawing, coursePoseFor,
@@ -13,7 +15,13 @@ import {
   savedFollow, savedView, semanticMapOf, trailInBase, viewAnchor,
   goalLabel, goalMarker, lastHeading, makeTransform, nearestPoint, placeLabels, rangeRings,
   roverShapes, savedRange, svgPoints, tipLabel, zoomIn, zoomOut,
+  NO_PAN, isDrag, panBy, resetView, wheelDeltaPx, wheelSteps, zoomAbout,
 } from './ego';
+import {
+  DRIVE_IDLE, NOWHERE, NO_ROVER, SINGLE, STOP_ANSWER_POLL_MS, STOP_COMMANDS, addToast, belongsToScope, commandBody,
+  driveStep, fleetChips, hasNoData, parseRoversAnswer, roverListChanged, roverScope, scopedUrl, searchSelecting,
+  selectionFromSearch, stopAnswerOutcome,
+} from './rover';
 
 const WS_PROTO = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
 const WS_BASE = `${WS_PROTO}//${window.location.host}`;
@@ -63,20 +71,85 @@ const num = (value, digits = 1, fallback = '–') => (
   typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) : fallback
 );
 
+// ── Server calls ─────────────────────────────────────────────────────
+// Every request and socket of the page goes through serverFetch, postCommand
+// or socketAddress, so the rover is added in one place (rover.js): in
+// multi-rover mode rover=<id> in the query and "rover" in a command body, in
+// single-rover mode nothing. Without a chosen rover nothing that concerns a
+// rover is sent.
+
+// The rover the components below talk about. Outside a rover's part of the
+// page there is none, so a component there can send nothing about a rover.
+const ScopeContext = createContext(NOWHERE);
+const useScope = () => useContext(ScopeContext);
+
+function serverFetch(scope, path, init) {
+  const url = scopedUrl(path, scope);
+  if (url === null) return Promise.reject(new Error(NO_ROVER));
+  return init === undefined ? fetch(url) : fetch(url, init);
+}
+
+function postCommand(scope, body) {
+  const scoped = commandBody(body, scope);
+  if (scoped === null) return Promise.reject(new Error(NO_ROVER));
+  return serverFetch(scope, '/api/command', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(scoped),
+  });
+}
+
+// null: the socket may not be opened in this scope.
+function socketAddress(scope, path) {
+  const url = scopedUrl(path, scope);
+  return url === null ? null : `${WS_BASE}${url}`;
+}
+
+// A command with the answer shown as a toast when it is refused; the server's
+// answer ({cmd_id, status}) when sent, else null.
+async function sendCommandAnswer(scope, cmdType, params, notify) {
+  try {
+    const res = await postCommand(scope, { cmd_type: cmdType, params, issued_by: 'dashboard' });
+    const data = await res.json();
+    if (data.error) {
+      notify(`${cmdType} rejected: ${String(data.error).replace(/^Safety gate rejected: /, '')}`);
+      return null;
+    }
+    return data;
+  } catch (e) {
+    notify(`${cmdType} not sent: ${e.message}`);
+    return null;
+  }
+}
+
+// The same; true when sent.
+async function sendCommand(scope, cmdType, params, notify) {
+  return (await sendCommandAnswer(scope, cmdType, params, notify)) !== null;
+}
+
 // ── Hooks ────────────────────────────────────────────────────────────
 
-function useWebSocket(path, initialUrl = null) {
+// path null: no socket. A socket that never opens (the server refused it, or
+// is down) is tried again after 1, 2, 4 ... up to 30 s (maxBackoffMs).
+// dropOnClose: the data goes back to null while the socket is closed, so that
+// nothing from before the close is shown as current (opt-in: /ws/fleet).
+function useWebSocket(path, initialUrl = null, { dropOnClose = false, maxBackoffMs = 30000 } = {}) {
+  const scope = useScope();
   const [data, setData] = useState(null);
   const wsRef = useRef(null);
+  const address = path ? socketAddress(scope, path) : null;
+  const firstUrl = initialUrl ? scopedUrl(initialUrl, scope) : null;
 
   useEffect(() => {
+    if (!address) return undefined;
     let cancelled = false;
     let backoff = 1000;
+    let retryTimer = null;
 
     const fetchInitial = async () => {
-      if (!initialUrl) return;
+      if (!firstUrl) return;
       try {
-        const response = await fetch(initialUrl);
+        const response = await serverFetch(scope, initialUrl);
         if (!response.ok) return;
         const payload = await response.json();
         if (!cancelled && payload) {
@@ -88,14 +161,16 @@ function useWebSocket(path, initialUrl = null) {
     };
 
     const connect = () => {
-      const ws = new WebSocket(`${WS_BASE}${path}`);
+      if (cancelled) return;
+      const ws = new WebSocket(address);
       wsRef.current = ws;
       ws.onopen = () => { backoff = 1000; };
-      ws.onmessage = (e) => setData(JSON.parse(e.data));
+      ws.onmessage = (e) => { if (!cancelled) setData(JSON.parse(e.data)); };
       ws.onclose = () => {
         if (!cancelled) {
-          setTimeout(connect, backoff);
-          backoff = Math.min(backoff * 2, 30000);
+          if (dropOnClose) setData(null);
+          retryTimer = setTimeout(connect, backoff);
+          backoff = Math.min(backoff * 2, maxBackoffMs);
         }
       };
       ws.onerror = (err) => {
@@ -106,11 +181,14 @@ function useWebSocket(path, initialUrl = null) {
 
     fetchInitial();
     connect();
+    // A switch of rover unmounts the page: its sockets close and a pending
+    // reconnect is dropped, so nothing of the old rover arrives afterwards.
     return () => {
       cancelled = true;
+      clearTimeout(retryTimer);
       wsRef.current?.close();
     };
-  }, [initialUrl, path]);
+  }, [address, firstUrl, dropOnClose, maxBackoffMs]);
 
   return data;
 }
@@ -165,13 +243,17 @@ function useTheme() {
 const CommandContext = createContext({ send: async () => false, notify: () => {} });
 const useCommands = () => useContext(CommandContext);
 
-function useToasts() {
+// multi: multi-rover mode, where a sticky toast is never pushed out by newer
+// ones (rover.js addToast); single-rover mode keeps the last four, as before.
+function useToasts(multi = false) {
   const [toasts, setToasts] = useState([]);
+  const multiRef = useRef(multi);
+  multiRef.current = multi;
   const dismiss = useCallback((id) => setToasts((list) => list.filter((t) => t.id !== id)), []);
   // sticky: stays until dismissed, for results the operator must act on.
   const notify = useCallback((text, tone = 'crit', sticky = false) => {
     const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    setToasts((list) => [...list.slice(-3), { id, text, tone }]);
+    setToasts((list) => addToast(list, { id, text, tone, sticky }, { multi: multiRef.current }));
     if (!sticky) setTimeout(() => dismiss(id), 7000);
   }, [dismiss]);
   return { toasts, notify, dismiss };
@@ -194,13 +276,16 @@ function Toasts({ toasts, dismiss }) {
 
 // stale: the card shows telemetry, and telemetry is not arriving. Its values are
 // then the last ones received, so mark them instead of presenting them as current.
-function Card({ title, tag, tagTone, wide, stale, className = '', children }) {
+// acts: the card sends commands; in multi-rover mode its header names the rover.
+function Card({ title, tag, tagTone, wide, stale, acts = false, className = '', children }) {
+  const scope = useScope();
+  const roverName = acts && scope.multi ? scope.name : null;
   const shownTag = stale ? 'LAST KNOWN' : tag;
   const shownTone = stale ? 'warn' : tagTone;
   return (
     <section className={`card ${wide ? 'wide' : ''} ${stale ? 'is-stale' : ''} ${className}`}>
       <div className="card-head">
-        <h2 className="card-title">{title}</h2>
+        <h2 className="card-title">{title}{roverName && <span className="card-rover"> · {roverName}</span>}</h2>
         {shownTag && <span className={`tag ${shownTone ? `tone-${shownTone}` : ''}`}>{shownTag}</span>}
       </div>
       {children}
@@ -265,19 +350,24 @@ function Vital({ label, value, tone = 'idle' }) {
   );
 }
 
-function TopBar({ link, health, px4, extMode, theme, cycleTheme }) {
+// roverBar: the rover bar of multi-rover mode, shown above the status bar.
+function TopBar({ link, health, px4, extMode, theme, cycleTheme, roverBar = null }) {
   const { send, notify } = useCommands();
+  const scope = useScope();
+  const roverName = scope.multi ? scope.name : null;
   const healthTone = { OK: 'ok', WARN: 'warn', ERROR: 'crit' }[health?.overallHealth] || 'idle';
   const batteryPct = px4.batteryRemainingPct ?? 0;
   const linkValue = link.live ? 'LIVE' : link.everLive ? `LOST ${link.ageS} s` : 'WAITING';
   return (
     <header className="topbar">
+      {roverBar}
       <div className="topbar-inner">
         <div className="brand">
           <span className="brand-name">Rover Control Center</span>
           <span className="brand-sub">seq {health?.seq ?? '–'}</span>
         </div>
         <div className="vitals">
+          {roverName && <Vital label="Rover" value={roverName} tone="accent" />}
           <Vital label="Link" value={linkValue} tone={link.live ? 'ok' : 'crit'} />
           <Vital label="Health" value={link.live ? (health?.overallHealth || '–') : '–'} tone={link.live ? healthTone : 'idle'} />
           <Vital label="Mode" value={link.live ? (px4.navStateLabel || '–') : '–'} tone={link.live && extMode ? 'accent' : 'idle'} />
@@ -302,17 +392,17 @@ function TopBar({ link, health, px4, extMode, theme, cycleTheme }) {
             type="button"
             className="btn btn-warn btn-sm"
             onClick={async () => { if (await send('disarm')) notify('Disarm sent: waiting for PX4 to confirm', 'warn'); }}
-            title="Disarm the motor: always allowed"
+            title={roverName ? `Disarm ${roverName}'s motor: always allowed` : 'Disarm the motor: always allowed'}
           >
-            Disarm
+            {roverName ? `Disarm ${roverName}` : 'Disarm'}
           </button>
           <button
             type="button"
             className="estop"
             onClick={async () => { if (await send('estop')) notify('E-STOP sent: zero speed, waiting for PX4 to confirm the disarm', 'warn'); }}
-            title="Emergency stop: always allowed"
+            title={roverName ? `Emergency stop for ${roverName}: always allowed` : 'Emergency stop: always allowed'}
           >
-            E-STOP
+            {roverName ? `E-STOP ${roverName}` : 'E-STOP'}
           </button>
         </div>
       </div>
@@ -368,7 +458,7 @@ function ReadinessCard({ view }) {
   };
 
   return (
-    <Card title="Drive readiness" className="ready" wide tag={view.benchMode ? 'BENCH MODE' : null} tagTone="warn">
+    <Card title="Drive readiness" className="ready" wide acts tag={view.benchMode ? 'BENCH MODE' : null} tagTone="warn">
       <div className="ready-banner">
         <span className={`ready-state tone-${banner.tone}`}>
           <span className={`dot tone-${banner.tone}`} />
@@ -580,15 +670,44 @@ function Swatch({ kind }) {
 // driven trail in base_link, or null; showCourse: the course map switch;
 // heldAtOrigin: false while a held view is held elsewhere than its frame's
 // origin (the middle of the course).
+// pan: the view dragged by the mouse (makeTransform), onPan sets it;
+// onWheelZoom gets each wheel event over the plot ({ deltaY, deltaMode, sx,
+// sy, heightPx }).
 function EgoPlot({
   view, width, height, rangeM, showCostmap, showCourse, ego, resolved, anchor, heldAtOrigin, trail, goalTool,
-  pendingGoal, onPendingGoal,
+  pendingGoal, onPendingGoal, pan, onPan, onWheelZoom,
 }) {
   const [pointer, setPointer] = useState(null);
   // While the goal tool is active: where the pointer went down and the goal
   // anchored there, fixed in the world; the drag that follows sets the heading.
   const [drag, setDrag] = useState(null);
-  const t = makeTransform({ width, height, rangeM, rotation: resolved.rotation, anchor });
+  // A press of the primary mouse button without the goal tool: where it went
+  // down and the pan then; once it moved DRAG_THRESHOLD_PX it drags the view.
+  // A ref, so the moves between two renders see it at once.
+  const panDrag = useRef(null);
+  const [panning, setPanning] = useState(false);
+  const svgRef = useRef(null);
+  const wheelZoom = useRef(onWheelZoom);
+  wheelZoom.current = onWheelZoom;
+  useEffect(() => {
+    // React's onWheel is passive and cannot keep the page from scrolling.
+    const element = svgRef.current;
+    if (!element) return undefined;
+    const onWheel = (event) => {
+      event.preventDefault();
+      const box = element.getBoundingClientRect();
+      wheelZoom.current?.({
+        deltaY: event.deltaY,
+        deltaMode: event.deltaMode,
+        sx: event.clientX - box.left,
+        sy: event.clientY - box.top,
+        heightPx: box.height,
+      });
+    };
+    element.addEventListener('wheel', onWheel, { passive: false });
+    return () => element.removeEventListener('wheel', onWheel);
+  }, []);
+  const t = makeTransform({ width, height, rangeM, rotation: resolved.rotation, anchor, pan });
   const axes = axesKey(t, resolved);
   // The course view without the rover's position on the course is drawn in
   // the course's own frame: nothing given relative to the rover can be drawn.
@@ -653,10 +772,21 @@ function EgoPlot({
     const [x, y] = t.toBase(sx, sy);
     setPointer({ sx, sy, x, y });
   };
+  const endPan = () => {
+    panDrag.current = null;
+    setPanning(false);
+  };
   const onDown = (event) => {
     onPointer(event);
+    if (!goalTool) {
+      // Only a mouse drags the view: a finger keeps scrolling the page.
+      if (event.pointerType === 'mouse' && event.button === 0) {
+        panDrag.current = { at: pointAt(event), pan, moving: false };
+      }
+      return;
+    }
     // No goal while the rover's position in the view's frame is unknown.
-    if (!goalTool || !roverPlaced) return;
+    if (!roverPlaced) return;
     const at = pointAt(event);
     const anchor = goalAnchor(at.sx, at.sy, t, ego, goalFrame);
     if (!anchor) return;
@@ -667,8 +797,23 @@ function EgoPlot({
   const onMove = (event) => {
     onPointer(event);
     if (drag) onPendingGoal(goalWithHeading(drag.anchor, drag.at, pointAt(event), t, ego));
+    const press = panDrag.current;
+    if (!press) return;
+    // The button was let go outside the plot before the drag began.
+    if (!(event.buttons & 1)) {
+      endPan();
+      return;
+    }
+    const at = pointAt(event);
+    if (!press.moving && isDrag(press.at, at)) {
+      press.moving = true;
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      setPanning(true);
+    }
+    if (press.moving) onPan(panBy(press.pan, press.at, at));
   };
   const onUp = (event) => {
+    if (panDrag.current) endPan();
     if (!drag) return;
     onPendingGoal(goalWithHeading(drag.anchor, drag.at, pointAt(event), t, ego));
     setDrag(null);
@@ -708,7 +853,8 @@ function EgoPlot({
   return (
     <>
       <svg
-        className={`ego-svg${goalTool ? ' is-goal-tool' : ''}`}
+        ref={svgRef}
+        className={`ego-svg${goalTool ? ' is-goal-tool' : ''}${panning ? ' is-panning' : ''}`}
         width={width}
         height={height}
         viewBox={`0 0 ${width} ${height}`}
@@ -1037,6 +1183,30 @@ function EgoCard({ view, ego, nav2, slamLatencyMs, canSendGoal, goalBlockedReaso
   const course = view.hasData ? view.course : null;
   const holdAt = resolved.mode === 'course' && course?.ready ? course.prepared.centre : null;
   const anchor = viewAnchor(resolved, follow, width, height, holdAt);
+  // The view dragged with the mouse, in screen pixels (ego.js makeTransform);
+  // not saved: a reload starts at the view's own place.
+  const [pan, setPan] = useState(NO_PAN);
+  // The wheel zooms about the pointer from the newest range and pan, also for
+  // a second wheel event before the page drew the first one.
+  const zoomState = useRef(null);
+  zoomState.current = { rangeM, pan, home: anchor };
+  const wheelLeftover = useRef(0);
+  const onWheelZoom = useCallback(({ deltaY, deltaMode, sx, sy, heightPx }) => {
+    const wheel = wheelSteps(wheelLeftover.current, wheelDeltaPx(deltaY, deltaMode, heightPx));
+    wheelLeftover.current = wheel.leftoverPx;
+    if (!wheel.steps) return;
+    const now = zoomState.current;
+    const next = zoomAbout({ rangeM: now.rangeM, pan: now.pan, home: now.home, point: { sx, sy }, steps: wheel.steps });
+    if (next.rangeM === now.rangeM) return;
+    zoomState.current = { ...now, ...next };
+    setRangeM(next.rangeM);
+    setPan(next.pan);
+  }, [setRangeM]);
+  // A view button, also the one shown: that view's own place, the zoom kept.
+  const chooseView = (mode) => {
+    setViewMode(mode);
+    setPan(resetView({ rangeM }).pan);
+  };
   const trail = useTrail(view.hasData ? ego : null);
   const trailBase = view.hasData ? trailInBase(trail, ego) : null;
   // The goal tool, like RViz's: click to place, drag for the heading, then
@@ -1045,7 +1215,7 @@ function EgoCard({ view, ego, nav2, slamLatencyMs, canSendGoal, goalBlockedReaso
   const [pendingGoal, setPendingGoal] = useState(null);
   const goalFrame = view.hasData && roverPlaced ? fixedFrameOf(ego, resolved.pose ? resolved.frame : null) : null;
   const pendingView = pendingGoal && width > 0
-    ? pendingGoalView(pendingGoal, ego, makeTransform({ width, height, rangeM, rotation: resolved.rotation, anchor }))
+    ? pendingGoalView(pendingGoal, ego, makeTransform({ width, height, rangeM, rotation: resolved.rotation, anchor, pan }))
     : null;
   const viewFallback = fallbackNote(resolved);
   // The course notes only while the course map is switched on.
@@ -1075,6 +1245,7 @@ function EgoCard({ view, ego, nav2, slamLatencyMs, canSendGoal, goalBlockedReaso
   return (
     <Card
       title="Ego view"
+      acts
       tag={view.hasData ? view.tag : 'NO DATA'}
       tagTone={view.hasData ? view.tagTone : 'idle'}
       wide
@@ -1141,6 +1312,9 @@ function EgoCard({ view, ego, nav2, slamLatencyMs, canSendGoal, goalBlockedReaso
                 goalTool={goalTool}
                 pendingGoal={pendingGoal}
                 onPendingGoal={setPendingGoal}
+                pan={pan}
+                onPan={setPan}
+                onWheelZoom={onWheelZoom}
               />
             )}
             <div className="ego-tools">
@@ -1176,7 +1350,7 @@ function EgoCard({ view, ego, nav2, slamLatencyMs, canSendGoal, goalBlockedReaso
                     aria-pressed={resolved.mode === option.mode}
                     disabled={!option.available}
                     title={option.title}
-                    onClick={() => setViewMode(option.mode)}
+                    onClick={() => chooseView(option.mode)}
                   >
                     {option.label}
                   </button>
@@ -1258,6 +1432,7 @@ function EgoCard({ view, ego, nav2, slamLatencyMs, canSendGoal, goalBlockedReaso
             MPPI's local trajectory covers the same 2 s. Grey cells are Nav2's local costmap: the darker, the
             closer to an obstacle. The dotted trail is where the rear axle went in the last minute.
             {course?.offered && ' Under everything lies the course map the rover was given: painted lines in their colours, the lanes dotted, parking bays, markers and named places.'}
+            {' '}The mouse wheel zooms about the pointer and a drag moves the view; a view button puts the view back and keeps the zoom.
           </p>
         </div>
         <EgoReadouts view={view} nav2={nav2} slamLatencyMs={slamLatencyMs} />
@@ -1324,6 +1499,7 @@ function VehicleCard({ px4, hwMode, stale, showRemote }) {
 
 function OriginCard({ px4, live, stale }) {
   const { send, notify } = useCommands();
+  const scope = useScope();
   const [lat, setLat] = useState('');
   const [lon, setLon] = useState('');
   const [alt, setAlt] = useState('');
@@ -1331,7 +1507,7 @@ function OriginCard({ px4, live, stale }) {
 
   // Default origin from the Control Center config (ekf_origin).
   useEffect(() => {
-    fetch('/api/ekf_origin/default')
+    serverFetch(scope, '/api/ekf_origin/default')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!d) return;
@@ -1341,7 +1517,7 @@ function OriginCard({ px4, live, stale }) {
         setAlt((v) => (v === '' ? String(d.altitude_m) : v));
       })
       .catch(() => {});
-  }, []);
+  }, [scope]);
 
   const useDefault = () => {
     if (!defaults) return;
@@ -1370,7 +1546,7 @@ function OriginCard({ px4, live, stale }) {
   const originSet = !!px4.ekfOriginSet;
   const canSet = live && !!px4.connected && !px4.armed;
   return (
-    <Card title="EKF origin" tag={known ? (originSet ? 'SET' : 'NOT SET') : null} tagTone={originSet ? 'ok' : 'warn'} stale={stale}>
+    <Card title="EKF origin" acts tag={known ? (originSet ? 'SET' : 'NOT SET') : null} tagTone={originSet ? 'ok' : 'warn'} stale={stale}>
       <div className="kv">
         <Row label="PX4 has the origin" value={known ? yesNo(originSet) : '–'} tone={known ? (originSet ? 'ok' : 'warn') : 'idle'} />
         <Row label="Rover origin" value={known ? `${num(px4.ekfOriginLatDeg ?? 0, 5)}, ${num(px4.ekfOriginLonDeg ?? 0, 5)}` : '–'} />
@@ -1402,16 +1578,101 @@ function OriginCard({ px4, live, stale }) {
   );
 }
 
-function CamerasCard({ health, hwMode, stale }) {
+// Colour exposure and gain of the depth camera: what the driver has, and two
+// bounded fields to set them (camera_exposure.js). Auto exposure is never
+// offered. The rover's answer comes as a toast, see EXPOSURE_ANSWER in App.
+function ExposureControl({ view }) {
+  const { send, notify } = useCommands();
+  // null: the field follows what the rover reports.
+  const [exposureDraft, setExposureDraft] = useState(null);
+  const [gainDraft, setGainDraft] = useState(null);
+  const exposureText = exposureDraft ?? String(view.exposure);
+  const gainText = gainDraft ?? String(view.gain);
+  const command = exposureCommand({ exposureText, gainText }, view);
+  const edited = exposureDraft !== null || gainDraft !== null;
+
+  const apply = async () => {
+    if (command.error) {
+      notify(command.error, 'warn');
+      return;
+    }
+    if (await send('set_camera_exposure', command.params)) {
+      // Follow the rover again: its answer shows what the camera took.
+      setExposureDraft(null);
+      setGainDraft(null);
+    }
+  };
+
+  return (
+    <>
+      <Row label="Exposure" value={view.exposureText} unit={`(${view.exposure})`} />
+      <Row label="Gain" value={view.gain} />
+      <div className="exposure-form">
+        <label className="field">
+          <span className="label">Exposure (0.1 ms)</span>
+          <input
+            type="number"
+            inputMode="numeric"
+            min={view.limits.exposure.min}
+            max={view.limits.exposure.max}
+            step={1}
+            value={exposureText}
+            disabled={!view.canSet}
+            onChange={(e) => setExposureDraft(e.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="label">Gain</span>
+          <input
+            type="number"
+            inputMode="numeric"
+            min={view.limits.gain.min}
+            max={view.limits.gain.max}
+            step={1}
+            value={gainText}
+            disabled={!view.canSet}
+            onChange={(e) => setGainDraft(e.target.value)}
+          />
+        </label>
+      </div>
+      <div className="btn-row">
+        <button
+          type="button"
+          className="btn btn-sm btn-primary"
+          disabled={!view.canSet || !edited || !!command.error}
+          onClick={apply}
+        >
+          Apply
+        </button>
+        {edited && (
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={() => { setExposureDraft(null); setGainDraft(null); }}
+          >
+            Reset
+          </button>
+        )}
+      </div>
+      <p className="note">
+        {edited && command.error ? command.error : `Exposure in 0.1 ms steps. ${view.limitsText}`}
+      </p>
+      {view.disabledReason && <p className="note">{view.disabledReason}</p>}
+    </>
+  );
+}
+
+function CamerasCard({ health, link, hwMode, stale }) {
   const list = health?.cameras || [];
   const tooDark = isTooDark(health);
   return (
-    <Card title="Cameras" tag={hwTag(hwMode)} stale={stale}>
+    <Card title="Cameras" acts tag={hwTag(hwMode)} stale={stale}>
       {list.length === 0 && <p className="note">No camera data.</p>}
       <div className="cams">
         {list.map((cam, index) => {
           const tracking = cam.cameraId === 't265';
           const brightness = cameraBrightness(health, cam);
+          const exposureView = tracking ? null : buildExposureView({ health, link, cam });
           return (
             <div key={cam.cameraId || index}>
               <div className="cam-head">
@@ -1443,6 +1704,7 @@ function CamerasCard({ health, hwMode, stale }) {
                   <Row label="Brightness" value={num(brightness, 1)} unit="of 255" tone={tooDark && !tracking ? 'warn' : 'idle'} />
                 )}
                 <Row label="IMU" value={cam.imuActive ? 'Active' : 'Off'} />
+                {exposureView && <ExposureControl view={exposureView} />}
               </div>
               {cam.errorMsg && <p className="note tone-warn">{cam.errorMsg}</p>}
             </div>
@@ -1511,7 +1773,7 @@ function NetworkCard({ view, stale }) {
   };
 
   return (
-    <Card title="Network" tag={view.tag} tagTone={view.tagTone} stale={stale}>
+    <Card title="Network" acts tag={view.tag} tagTone={view.tagTone} stale={stale}>
       <div className="net-state">
         <span className={`dot tone-${view.state.tone}`} />
         <span>{view.state.text}</span>
@@ -1563,13 +1825,72 @@ function NetworkCard({ view, stale }) {
   );
 }
 
+// ── Restart ──────────────────────────────────────────────────────────
+// What may be restarted, and when, is worked out in restart.js
+// (buildRestartView). The rover's supervisor carries the restart out.
+
+function RestartCard({ view }) {
+  const { send } = useCommands();
+  // The scope whose confirm step is open.
+  const [pending, setPending] = useState(null);
+
+  // A confirm step left open must not outlast what allowed it.
+  useEffect(() => {
+    if (!view.canRestart) setPending(null);
+  }, [view.canRestart]);
+
+  const open = view.canRestart ? view.choices.find((choice) => choice.scope === pending) : null;
+
+  // The rover's answer (accepted, or refused and why) comes as a toast from
+  // the command acknowledgement, see RESTART_ANSWER in App.
+  const restart = (choice) => {
+    setPending(null);
+    send('restart', { scope: choice.scope });
+  };
+
+  return (
+    <Card title="Restart" acts>
+      <p className="note">For when a part stops working, for example a camera.</p>
+      <ul className="modes">
+        {view.choices.map((choice) => (
+          <li key={choice.scope} className="mode">
+            <span className="mode-name">{choice.label}</span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={!view.canRestart}
+              aria-expanded={open?.scope === choice.scope}
+              onClick={() => setPending(choice.scope)}
+            >
+              Restart
+            </button>
+            <span className="mode-desc">{choice.text}</span>
+            {open?.scope === choice.scope && (
+              <div className="net-confirm tone-warn">
+                <p>{choice.confirm}</p>
+                <div className="btn-row">
+                  <button type="button" className="btn btn-warn" onClick={() => restart(choice)}>
+                    Restart {choice.label.toLowerCase()}
+                  </button>
+                  <button type="button" className="btn" onClick={() => setPending(null)}>Cancel</button>
+                </div>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {view.disabledReason && <p className="note">{view.disabledReason}</p>}
+    </Card>
+  );
+}
+
 // ── Operation cards ──────────────────────────────────────────────────
 
 function ModesCard({ px4, extMode }) {
   const { send } = useCommands();
   const [manage, setManage] = useState(false);
   return (
-    <Card title="Drive modes" tag={px4.navStateLabel || null} tagTone={extMode ? 'accent' : null}>
+    <Card title="Drive modes" acts tag={px4.navStateLabel || null} tagTone={extMode ? 'accent' : null}>
       <ul className="modes">
         {PX4_MODES.map((mode) => (
           <li key={mode.name} className="mode">
@@ -1604,32 +1925,29 @@ function ModesCard({ px4, extMode }) {
 }
 
 function DriveCard({ canDrive }) {
+  const scope = useScope();
   const [enabled, setEnabled] = useState(false);
   const [speed, setSpeed] = useState(0);
   const [steering, setSteering] = useState(0);
   const intervalRef = useRef(null);
   const speedRef = useRef(0);
   const steeringRef = useRef(0);
-  const wasEnabledRef = useRef(false);
   const canDriveRef = useRef(canDrive);
+  // The drive loop's binding (rover.js driveStep): the rover captured when drive
+  // was enabled. Every drive message names that rover, and a switch of rover
+  // ends drive with one last zero to it.
+  const driveRef = useRef(DRIVE_IDLE);
 
   useEffect(() => { speedRef.current = speed; }, [speed]);
   useEffect(() => { steeringRef.current = steering; }, [steering]);
   useEffect(() => { canDriveRef.current = canDrive; }, [canDrive]);
 
   // Drive commands are high-rate and fire-and-forget: no toasts, no log entries.
-  const sendDrive = async (s, st) => {
-    try {
-      await fetch('/api/command', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          cmd_type: 'drive',
-          params: { speed_ms: s, steering: st },
-          issued_by: 'dashboard',
-        }),
-      });
-    } catch { /* fire-and-forget */ }
+  const step = (event) => {
+    const { state, sends } = driveStep(driveRef.current, event);
+    driveRef.current = state;
+    for (const { target, body } of sends) postCommand(target, body).catch(() => { /* fire-and-forget */ });
+    return state;
   };
 
   // The safety gate rejects drive commands unless the rover is armed, so stop
@@ -1643,9 +1961,12 @@ function DriveCard({ canDrive }) {
   // When disabled: stop publishing.
   useEffect(() => {
     if (enabled) {
-      wasEnabledRef.current = true;
+      if (!step({ type: 'enable', scope }).enabled) {
+        setEnabled(false);
+        return undefined;
+      }
       intervalRef.current = setInterval(() => {
-        sendDrive(speedRef.current, steeringRef.current);
+        step({ type: 'tick', speed: speedRef.current, steering: steeringRef.current });
       }, 200);
     } else {
       if (intervalRef.current) {
@@ -1655,10 +1976,7 @@ function DriveCard({ canDrive }) {
       // Reset the sliders and send one final zero after an active drive session.
       setSpeed(0);
       setSteering(0);
-      if (wasEnabledRef.current) {
-        if (canDriveRef.current) sendDrive(0, 0);
-        wasEnabledRef.current = false;
-      }
+      step({ type: 'disable', canDrive: canDriveRef.current });
     }
     return () => {
       if (intervalRef.current) {
@@ -1668,8 +1986,15 @@ function DriveCard({ canDrive }) {
     };
   }, [enabled]);
 
+  // The page shows another rover: drive ends with a zero to the rover driven.
+  // A switch of rover remounts the page, so in practice 'end' below does it.
+  useEffect(() => { step({ type: 'select', scope }); }, [scope]);
+  // The card goes away while driving (the page switched rover): stop, and one
+  // last zero drive to the rover that was driven, not to the one now shown.
+  useEffect(() => () => { step({ type: 'end' }); }, []);
+
   return (
-    <Card title="Manual drive" tag={enabled ? 'SENDING 5 HZ' : null} tagTone={enabled ? 'warn' : null}>
+    <Card title="Manual drive" acts tag={enabled ? 'SENDING 5 HZ' : null} tagTone={enabled ? 'warn' : null}>
       <label className={`switch ${canDrive ? '' : 'is-disabled'}`}>
         <input
           id="drive-enable"
@@ -1719,7 +2044,7 @@ function DriveCard({ canDrive }) {
             onClick={() => {
               setSpeed(0);
               setSteering(0);
-              if (enabled) sendDrive(0, 0);
+              step({ type: 'zero' });
             }}
           >
             Zero speed and steering
@@ -1738,7 +2063,7 @@ function DriveCard({ canDrive }) {
 function RecordingCard({ diskFreeGb }) {
   const { send } = useCommands();
   return (
-    <Card title="Recording">
+    <Card title="Recording" acts>
       <div className="btn-row">
         <button type="button" className="btn btn-danger" onClick={() => send('record', { action: 'start' })}>
           ● Start segment
@@ -1779,15 +2104,18 @@ function ackTone(status) {
 }
 
 function CommandLogCard({ ackData }) {
+  const scope = useScope();
   const [log, setLog] = useState([]);
 
   useEffect(() => {
-    fetch('/api/command/history')
+    serverFetch(scope, '/api/command/history')
       .then((r) => r.json())
-      .then((entries) => (Array.isArray(entries) ? entries.map(normalizeCommandLogEntry).filter(Boolean) : []))
+      .then((entries) => (Array.isArray(entries)
+        ? entries.filter((entry) => belongsToScope(entry, scope)).map(normalizeCommandLogEntry).filter(Boolean)
+        : []))
       .then(setLog)
       .catch(() => {});
-  }, []);
+  }, [scope]);
 
   useEffect(() => {
     if (!ackData) return;
@@ -1832,16 +2160,225 @@ function CommandLogCard({ ackData }) {
 // The rover answers Disarm and E-STOP once PX4 itself reports disarmed (it
 // repeats the disarm until then), or with a failure after about 3 s.
 const DISARM_COMMANDS = { disarm: 'Disarm', estop: 'E-STOP' };
+// The rover answers a restart once it has handed it to its supervisor, or
+// refuses it with the reason (no supervisor, paused, already restarting, ...).
+const RESTART_ANSWER = 'restart';
 
-export default function App() {
+// The rover answers a change of the colour exposure with the values the camera
+// took, or refuses it with the reason (armed, camera driver not running, ...).
+const EXPOSURE_ANSWER = 'set_camera_exposure';
+
+// ── Rover bar (multi-rover mode) ─────────────────────────────────────
+
+// One chip per listed rover (rover.js fleetChips): its name and state from
+// /ws/fleet, a button that selects it, and an E-STOP for that rover only.
+function RoverBar({ chips, unknown, onSelect, onEstop }) {
+  return (
+    <nav className="roverbar" aria-label="Rovers">
+      <div className="roverbar-inner">
+        <span className="label">Rovers</span>
+        {chips.map((chip) => (
+          <div key={chip.id} className={`rover-chip tone-${chip.state.tone}${chip.selected ? ' is-selected' : ''}`}>
+            <button
+              type="button"
+              className="rover-chip-select"
+              aria-pressed={chip.selected}
+              onClick={() => onSelect(chip.id)}
+              title={chip.selected ? `This page shows ${chip.name}` : `Show ${chip.name} on this page`}
+            >
+              <span className={`dot tone-${chip.state.tone}`} />
+              <span className="rover-chip-name">{chip.name}</span>
+              <span className="rover-chip-state">{chip.state.text}</span>
+            </button>
+            <button
+              type="button"
+              className="estop estop-chip"
+              onClick={() => onEstop(chip)}
+              title={`Emergency stop for ${chip.name} only: always allowed`}
+            >
+              E-STOP
+            </button>
+          </div>
+        ))}
+        {unknown && (
+          <span className="note tone-warn">
+            The address names a rover &quot;{unknown}&quot; that this Control Center does not know. Choose a rover.
+          </span>
+        )}
+      </div>
+    </nav>
+  );
+}
+
+// A page without a rover: the Control Center is not answering yet, or no rover
+// is chosen. Nothing about a rover is sent from it.
+function ShellPage({ roverBar = null, theme, cycleTheme, title, text, tone = 'idle' }) {
+  return (
+    <>
+      <header className="topbar">
+        {roverBar}
+        <div className="topbar-inner">
+          <div className="brand">
+            <span className="brand-name">Rover Control Center</span>
+          </div>
+          <div className="topbar-actions">
+            {cycleTheme && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={cycleTheme} title="Switch between automatic, light and dark">
+                Theme: {theme}
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+      <main className="page">
+        <Card title={title} wide>
+          <p className={`note tone-${tone}`}>{text}</p>
+        </Card>
+      </main>
+    </>
+  );
+}
+
+// The page for several rovers: the rover bar, and the selected rover's page
+// under a key of its id. A switch of rover therefore unmounts the whole rover
+// page: its sockets close, its state (open confirmations, a pending goal, the
+// drive loop) is dropped, and the new rover's page starts with no data.
+function MultiRoverApp({ rovers, theme, cycleTheme, notify }) {
+  // The fleet summary is not about one rover: it stays open across switches.
+  // While it is closed the chips show no state from before (dropOnClose);
+  // retried every 5 s at most, so the bar comes back soon after the Control
+  // Center does (one small socket: no load).
+  const fleet = useWebSocket('/ws/fleet', null, { dropOnClose: true, maxBackoffMs: 5000 });
+  // The selection lives in the address (?rover=<id>): each tab has its own,
+  // and a reload keeps it.
+  const [search, setSearch] = useState(() => window.location.search);
+  useEffect(() => {
+    const onPop = () => setSearch(window.location.search);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  const { rover, unknown } = selectionFromSearch(search, rovers);
+  const selectedId = rover?.id ?? null;
+  const chips = fleetChips(rovers, fleet, selectedId, { linkUp: fleet !== null });
+
+  const select = useCallback((id) => {
+    if (id === selectedId) return;
+    const next = searchSelecting(window.location.search, id);
+    window.history.pushState(null, '', `${window.location.pathname}${next}${window.location.hash}`);
+    setSearch(next);
+  }, [selectedId]);
+
+  // Answers of disarms and E-STOPs still awaited; stopped when this goes away.
+  const stopPolls = useRef({ stopped: false, timers: new Set() });
+  useEffect(() => {
+    const polls = stopPolls.current;
+    polls.stopped = false;
+    return () => {
+      polls.stopped = true;
+      polls.timers.forEach(clearTimeout);
+      polls.timers.clear();
+    };
+  }, []);
+
+  // The answer to every disarm and E-STOP of the page, for any rover, the
+  // selected one included: read from that rover's command history until it is
+  // answered or the wait is over (rover.js stopAnswerOutcome). This lives
+  // here, above the rover's page, so a switch of rover does not lose it; the
+  // rover's page shows no answer toast of its own in multi-rover mode, so
+  // each command gets exactly one.
+  const watchStop = useCallback((target, cmdType, cmdId) => {
+    const polls = stopPolls.current;
+    const sentAtMs = Date.now();
+    const notifyRover = (text, ...rest) => notify(`${target.name}: ${text}`, ...rest);
+    const poll = async () => {
+      let history = null;
+      try {
+        const res = await serverFetch(target, '/api/command/history');
+        history = res.ok ? await res.json() : null;
+      } catch {
+        history = null;
+      }
+      if (polls.stopped) return;
+      const outcome = stopAnswerOutcome({ cmdType, history, cmdId, rover: target.rover, nowMs: Date.now(), sentAtMs });
+      if (outcome.state === 'confirmed') {
+        notifyRover(outcome.text, 'ok');
+      } else if (outcome.state === 'failed') {
+        notifyRover(outcome.text, 'crit', true);
+      } else {
+        const timer = setTimeout(() => { polls.timers.delete(timer); poll(); }, STOP_ANSWER_POLL_MS);
+        polls.timers.add(timer);
+      }
+    };
+    poll();
+  }, [notify]);
+
+  // The chip's E-STOP names the chip's rover and leaves the selection alone.
+  const estop = useCallback(async (chip) => {
+    const target = roverScope(chip.id, chip.name);
+    const notifyRover = (text, ...rest) => notify(`${chip.name}: ${text}`, ...rest);
+    const answer = await sendCommandAnswer(target, 'estop', {}, notifyRover);
+    if (!answer) return;
+    notifyRover('E-STOP sent: zero speed, waiting for the rover to confirm the disarm', 'warn');
+    if (answer.cmd_id) watchStop(target, 'estop', answer.cmd_id);
+  }, [notify, watchStop]);
+
+  const scope = useMemo(() => (rover ? roverScope(rover.id, rover.name) : null), [rover?.id, rover?.name]);
+  const bar = <RoverBar chips={chips} unknown={unknown} onSelect={select} onEstop={estop} />;
+
+  if (!scope) {
+    return (
+      <ShellPage
+        roverBar={bar}
+        theme={theme}
+        cycleTheme={cycleTheme}
+        title="Choose a rover"
+        text={NO_ROVER}
+        tone="warn"
+      />
+    );
+  }
+  return (
+    <RoverPage
+      key={scope.rover}
+      scope={scope}
+      roverBar={bar}
+      theme={theme}
+      cycleTheme={cycleTheme}
+      notify={notify}
+      onStopSent={watchStop}
+    />
+  );
+}
+
+function RoverPage({ scope, ...props }) {
+  return (
+    <ScopeContext.Provider value={scope}>
+      <RoverView {...props} />
+    </ScopeContext.Provider>
+  );
+}
+
+// The page of one rover: everything here concerns the rover of the scope.
+// onStopSent(scope, cmdType, cmdId): multi-rover mode, a disarm or an E-STOP
+// was sent; its answer is followed above this page (MultiRoverApp).
+function RoverView({ roverBar = null, theme, cycleTheme, notify: notifyAll, onStopSent = null }) {
+  const scope = useScope();
+  // In multi-rover mode a toast names its rover: toasts outlive a switch.
+  const notify = useMemo(
+    () => (scope.multi ? (text, ...rest) => notifyAll(`${scope.name}: ${text}`, ...rest) : notifyAll),
+    [scope, notifyAll],
+  );
   const health = useWebSocket('/ws/health', '/api/health/history');
-  const ackData = useWebSocket('/ws/cmd_ack');
+  const ackMessage = useWebSocket('/ws/cmd_ack');
+  // In multi-rover mode an ACK names its rover; one of another rover is not shown.
+  const ackData = belongsToScope(ackMessage, scope) ? ackMessage : null;
   const link = useLinkState(health);
-  const [theme, cycleTheme] = useTheme();
-  const { toasts, notify, dismiss } = useToasts();
   const [hwMode, setHwMode] = useState({});
 
+  // Single-rover mode: the answer to a disarm or an E-STOP from the ACK stream.
+  // In multi-rover mode MultiRoverApp follows it (onStopSent), past a switch.
   useEffect(() => {
+    if (scope.multi) return;
     const entry = normalizeCommandLogEntry(ackData);
     const name = entry && DISARM_COMMANDS[entry.cmdType];
     if (!name) return;
@@ -1851,11 +2388,37 @@ export default function App() {
       const why = entry.message === 'ACK timeout' ? 'no answer from the rover' : entry.message;
       notify(`${name} NOT confirmed: ${why}. If the motor may still be live, cut its power.`, 'crit', true);
     }
+  }, [ackData, notify, scope.multi]);
+
+  useEffect(() => {
+    const entry = normalizeCommandLogEntry(ackData);
+    if (!entry || entry.cmdType !== RESTART_ANSWER) return;
+    if (entry.ackStatus === 'ACK_ACCEPTED') {
+      notify(entry.message || 'The rover restarts.', 'ok');
+    } else if (/REJECTED|FAILED/.test(entry.ackStatus)
+      // The backend's own refusal: send() has shown it already.
+      && !entry.message.startsWith('Safety gate rejected')) {
+      const why = entry.message === 'ACK timeout' ? 'no answer from the rover' : entry.message;
+      notify(`Restart refused: ${why}`, 'warn');
+    }
+  }, [ackData, notify]);
+
+  useEffect(() => {
+    const entry = normalizeCommandLogEntry(ackData);
+    if (!entry || entry.cmdType !== EXPOSURE_ANSWER) return;
+    if (entry.ackStatus === 'ACK_ACCEPTED') {
+      notify(entry.message || 'Colour camera set.', 'ok');
+    } else if (/REJECTED|FAILED/.test(entry.ackStatus)
+      // The backend's own refusal: send() has shown it already.
+      && !entry.message.startsWith('Safety gate rejected')) {
+      const why = entry.message === 'ACK timeout' ? 'no answer from the rover' : entry.message;
+      notify(`Camera exposure not set: ${why}`, 'warn');
+    }
   }, [ackData, notify]);
 
   useEffect(() => {
     const fetchHwMode = () => {
-      fetch('/api/hw_mode')
+      serverFetch(scope, '/api/hw_mode')
         .then((r) => r.json())
         .then(setHwMode)
         .catch(() => {});
@@ -1863,35 +2426,26 @@ export default function App() {
     fetchHwMode();
     const interval = setInterval(fetchHwMode, 10000);
     return () => clearInterval(interval);
-  }, []);
+  }, [scope]);
 
   const send = useCallback(async (cmdType, params = {}) => {
-    try {
-      const res = await fetch('/api/command', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cmd_type: cmdType, params, issued_by: 'dashboard' }),
-      });
-      const data = await res.json();
-      if (data.error) {
-        notify(`${cmdType} rejected: ${String(data.error).replace(/^Safety gate rejected: /, '')}`);
-        return false;
-      }
-      return true;
-    } catch (e) {
-      notify(`${cmdType} not sent: ${e.message}`);
-      return false;
-    }
-  }, [notify]);
+    if (!scope.multi) return sendCommand(scope, cmdType, params, notify);
+    const answer = await sendCommandAnswer(scope, cmdType, params, notify);
+    if (answer && answer.cmd_id && STOP_COMMANDS[cmdType] && onStopSent) onStopSent(scope, cmdType, answer.cmd_id);
+    return answer !== null;
+  }, [scope, notify, onStopSent]);
 
   const px4 = health?.px4 || {};
   const extMode = isExternalMode(px4);
   const armed = !!px4.armed;
+  // A rover of several that has sent nothing yet (the server answers {}).
+  const noData = scope.multi && hasNoData(health);
   // Telemetry cards show the last values received when the link is down.
-  const stale = !link.live && health != null;
+  const stale = !link.live && health != null && !noData;
   const readinessView = buildReadinessView({ health, link });
   // null for a rover that does not report its network: no card.
   const networkView = buildNetworkView({ health, link });
+  const restartView = buildRestartView({ health, link });
   // /api/ego answers {} before the rover sent anything.
   const egoMessage = useWebSocket('/ws/ego', '/api/ego');
   const ego = egoMessage && typeof egoMessage.seq === 'number' ? egoMessage : null;
@@ -1903,8 +2457,15 @@ export default function App() {
 
   return (
     <CommandContext.Provider value={{ send, notify }}>
-      <TopBar link={link} health={health} px4={px4} extMode={extMode} theme={theme} cycleTheme={cycleTheme} />
+      <TopBar link={link} health={health} px4={px4} extMode={extMode} theme={theme} cycleTheme={cycleTheme} roverBar={roverBar} />
       <main className="page">
+        {noData && (
+          <Card title={`No data from ${scope.name} yet`} wide tag="NO DATA">
+            <p className="note">
+              {scope.name} has not sent anything to this Control Center yet. Its values appear here as soon as it does.
+            </p>
+          </Card>
+        )}
         <ReadinessCard view={readinessView} />
         <EgoCard
           view={egoView}
@@ -1922,16 +2483,124 @@ export default function App() {
             {networkView && <NetworkCard view={networkView} stale={stale} />}
           </div>
           <VehicleCard px4={px4} hwMode={hwMode.px4} stale={stale} showRemote={!!getReadiness(health)} />
-          <CamerasCard health={health} hwMode={hwMode.camera} stale={stale} />
+          <CamerasCard health={health} link={link} hwMode={hwMode.camera} stale={stale} />
           <ComputerCard jetson={health?.jetson} hwMode={hwMode.jetson} stale={stale} />
           <ModesCard px4={px4} extMode={extMode} />
           <DriveCard canDrive={armed && link.live} />
           <OriginCard px4={px4} live={link.live} stale={stale} />
           <RecordingCard diskFreeGb={health?.jetson?.diskFreeGb} />
+          <RestartCard view={restartView} />
           <CommandLogCard ackData={ackData} />
         </div>
       </main>
-      <Toasts toasts={toasts} dismiss={dismiss} />
     </CommandContext.Provider>
+  );
+}
+
+// ── App ──────────────────────────────────────────────────────────────
+
+// Between two tries of GET /api/rovers while the Control Center does not
+// answer: often enough that the page comes back soon after the server, rare
+// enough to be no load.
+const ROVERS_RETRY_MS = 3000;
+
+// Between two re-asks of GET /api/rovers while the page shows a mode: an open
+// page follows a changed rover list (single <-> multi, a rover added, removed
+// or renamed) within about 10 s of the Control Center restart that applies it,
+// without a reload; one small GET per open tab every 10 s is no load. A re-ask
+// that waits longer than this is given up and asked again.
+const ROVERS_RECHECK_MS = 10000;
+
+// GET /api/rovers decides the page: one rover as before, or the rover bar. Until
+// it answers, the page shows that and sends nothing about a rover; a failed
+// answer is never taken as single-rover mode.
+// Once the page shows a mode it asks again every ROVERS_RECHECK_MS. Only a
+// valid answer that differs (rover.js roverListChanged) changes the page, in
+// place; a failed or invalid re-ask keeps the page as it is (the page's own
+// link indicators show an outage), and an equal answer changes nothing.
+function useRoverList() {
+  const [answer, setAnswer] = useState({ status: 'loading' });
+  useEffect(() => {
+    let cancelled = false;
+    let timer = null;
+    let shown = null; // the parsed answer the page shows (status ready), or null
+    const ask = async () => {
+      let next;
+      const abort = new AbortController();
+      const giveUp = setTimeout(() => abort.abort(), ROVERS_RECHECK_MS);
+      try {
+        const res = await serverFetch(NOWHERE, '/api/rovers', { signal: abort.signal, cache: 'no-store' });
+        if (!res.ok) {
+          next = { status: 'unreachable', httpStatus: res.status };
+        } else {
+          let parsed = null;
+          try { parsed = parseRoversAnswer(await res.json()); } catch { parsed = null; }
+          next = parsed ? { status: 'ready', ...parsed } : { status: 'invalid' };
+        }
+      } catch {
+        next = { status: 'unreachable' };
+      } finally {
+        clearTimeout(giveUp);
+      }
+      if (cancelled) return;
+      if (shown === null) {
+        // No mode shown yet: show what the server says, the failure included.
+        setAnswer(next);
+        if (next.status === 'ready') shown = { multi: next.multi, rovers: next.rovers };
+      } else if (next.status === 'ready' && roverListChanged(shown, next)) {
+        shown = { multi: next.multi, rovers: next.rovers };
+        setAnswer(next);
+      }
+      timer = setTimeout(ask, shown === null ? ROVERS_RETRY_MS : ROVERS_RECHECK_MS);
+    };
+    ask();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, []);
+  return answer;
+}
+
+export default function App() {
+  const [theme, cycleTheme] = useTheme();
+  const mode = useRoverList();
+  const { toasts, notify, dismiss } = useToasts(mode.status === 'ready' && mode.multi);
+  const retryS = ROVERS_RETRY_MS / 1000;
+
+  let page;
+  if (mode.status === 'loading') {
+    page = <ShellPage theme={theme} cycleTheme={cycleTheme} title="Connecting" text="Connecting to the Control Center…" />;
+  } else if (mode.status === 'unreachable') {
+    page = (
+      <ShellPage
+        theme={theme}
+        cycleTheme={cycleTheme}
+        title="Cannot reach the Control Center"
+        text={`Cannot reach the Control Center${mode.httpStatus ? ` (it answered HTTP ${mode.httpStatus})` : ''}. This page tries again every ${retryS} s and sends nothing until it answers.`}
+        tone="crit"
+      />
+    );
+  } else if (mode.status === 'invalid') {
+    page = (
+      <ShellPage
+        theme={theme}
+        cycleTheme={cycleTheme}
+        title="Cannot reach the Control Center"
+        text={`The Control Center gave an answer this page does not understand: it may run older software than this page. This page tries again every ${retryS} s and sends nothing until then.`}
+        tone="crit"
+      />
+    );
+  } else if (!mode.multi) {
+    page = <RoverPage scope={SINGLE} theme={theme} cycleTheme={cycleTheme} notify={notify} />;
+  } else {
+    page = <MultiRoverApp rovers={mode.rovers} theme={theme} cycleTheme={cycleTheme} notify={notify} />;
+  }
+
+  return (
+    <>
+      {page}
+      <Toasts toasts={toasts} dismiss={dismiss} />
+    </>
   );
 }

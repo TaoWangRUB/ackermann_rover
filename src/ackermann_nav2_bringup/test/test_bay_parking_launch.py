@@ -75,6 +75,7 @@ def test_off_is_todays_stack(course, variant):
     if 'route_graph' in arguments:
         tree = open(off['bt_navigator'][1]['default_nav_to_pose_bt_xml']).read()
         assert 'BayGoal' not in tree and 'ParkPath' not in tree
+        assert 'BayExit' not in tree and 'IsPathValid' not in tree and 'BayPathBlocked' not in tree
         assert 'bay_parking_error_code' not in off['bt_navigator'][1]['error_code_names']
 
 
@@ -115,22 +116,38 @@ def test_on_adds_the_parking_parts_only(course):
         'nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController'
     assert controller['ParkPath.allow_reversing'] is True
     assert controller['ParkPath.desired_linear_vel'] == 0.30
-    assert controller['park_goal_checker.plugin'] == 'nav2_controller::PositionGoalChecker'
+    assert controller['park_goal_checker.plugin'] == \
+        'ackermann_nav2_bringup::StopDistanceGoalChecker'
+    assert controller['park_goal_checker.xy_goal_tolerance'] == 0.018
+    assert controller['park_goal_checker.run_on_s'] == 0.207
+    assert controller['park_goal_checker.stateful'] is True
 
     bt = found['bt_navigator'][1]
     assert bt['error_code_names'][-1] == 'bay_parking_error_code'
     root = ET.parse(bt['default_nav_to_pose_bt_xml']).getroot()
     lane_map = os.path.join(os.path.dirname(course), 'lane_map.json')
-    nodes = {n.tag: n for n in root.iter() if 'lane_map' in n.attrib}
-    assert set(nodes) == {'BayGoal', 'BayParkingPath', 'ParkedInBay'}
-    assert all(n.get('lane_map') == lane_map for n in nodes.values())
+    with_map = [n for n in root.iter() if 'lane_map' in n.attrib]
+    assert {n.tag for n in with_map} == {'BayExit', 'BayGoal', 'BayParkingPath', 'ParkedInBay'}
+    assert all(n.get('lane_map') == lane_map for n in with_map)
     follow = list(root.iter('FollowPath'))
     lane = [n for n in follow if n.get('controller_id') == '{selected_controller}']
     park = [n for n in follow if n.get('controller_id') == 'ParkPath']
-    assert len(lane) == 1 and len(park) == 2
+    # Into the bay: up to two parts (split at the cusp); out of a bay (design D8): the same.
+    assert len(lane) == 1 and len(park) == 4
+    assert len(follow) == 5
     assert lane[0].get('goal_checker_id') == 'lane_goal_checker'
     assert all(n.get('goal_checker_id') == 'park_goal_checker' for n in park)
     assert next(root.iter('ControllerSelector')).get('default_controller') == 'FollowLane'
+    # Every path a ParkPath part drives was checked before against the global costmap (Nav2's
+    # IsPathValid; design D11 item 3), the way in and the way out, each refused with error 94.
+    checks = list(root.iter('IsPathValid'))
+    assert sorted(n.get('path') for n in checks) == ['{exit_path_global}', '{park_path_global}']
+    for fallback in root.iter('Fallback'):
+        kids = list(fallback)
+        if kids and kids[0].tag == 'IsPathValid':
+            assert [k.tag for k in kids] == ['IsPathValid', 'BayPathBlocked']
+            assert kids[1].get('error_code_id') == '{bay_parking_error_code}'
+    assert len([f for f in root.iter('Fallback') if list(f) and list(f)[0].tag == 'IsPathValid']) == 2
 
 
 @pytest.mark.parametrize('extra, needs', [

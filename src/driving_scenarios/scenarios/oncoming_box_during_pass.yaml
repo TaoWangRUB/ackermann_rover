@@ -94,7 +94,7 @@ story:
       goal: succeeded
       stop_error:
         along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
-        across_m: 0.089    # geometry: body between the lane's lines in the 2.0 m curves
+        across_m: 0.068    # geometry: body between the lane's lines in the 2.0 m curves
         yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
       # Lead's own rule, the floor of pass_box_on_arc (designed obstacle stop 0.20 m; beside the
       # box the body 0.15 m from its cells, the footprint and pass_clearance_m); to both
@@ -108,8 +108,9 @@ story:
           # Design "only as far as needed", as pass_box_on_arc: base_link at most 0.45 m (free
           # offset 0.10 + 0.22 + 0.02 = 0.34 -> 0.35 on the 0.05 m grid, 0.40 with the box's
           # cells one cell wider, + lateral_sample_step_m 0.05), the rear left corner on this half
-          # circle 2.2 - hypot(1.75 - 0.087, 0.066) = 0.536 m, rounded up.
-          left_max_m: 0.54
+          # circle 2.2 - hypot(1.75 - 0.108, 0.066) = 0.557 m, rounded up (0.54 with the half
+          # width 0.087 m before 2026-12-17).
+          left_max_m: 0.56
           right_max_m: 0.19   # geometry: the inner face of the lane's right edge line (0.20 - 0.01)
         - lane: {road: loop, lane: forward}
           # The path's last metre (no_borrow_before_path_end_m 1.0 m): from road s 10.57, as

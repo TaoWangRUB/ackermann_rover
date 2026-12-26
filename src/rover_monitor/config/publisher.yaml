@@ -46,3 +46,22 @@
         # Armed or not, rewritten every heartbeat: the service never switches
         # while the rover is armed.
         vehicle_state_file: "/dev/shm/rover_units/vehicle.state"
+      # Restart from the page (rover/cmd/restart, design D8 of
+      # add-appliance-mode). The supervisor on the host takes the request file
+      # within a second and carries the restart out; this node only checks and
+      # hands it over. Without a fresh supervisor state file (simulator, tmux
+      # mode) every request is refused.
+      restart:
+        request_file: "/dev/shm/rover_units/restart.request"
+        supervisor_state_file: "/dev/shm/rover_units/supervisor.state"
+        pause_file: "/dev/shm/rover_units/supervisor.pause"
+      # Colour exposure and gain from the page (rover/cmd/camera_exposure,
+      # camera_exposure.hpp): the camera driver whose parameters are read and
+      # set, the camera id in the health message, and the file the driver
+      # reads when it starts (realsense_camera.launch.py
+      # d435i_rgb_settings_file, the same path). An empty camera_node turns
+      # it off.
+      color_exposure:
+        camera_node: "/d435i"
+        camera_id: "d435i"
+        settings_file: "/dev/shm/rover_units/d435i_color_exposure"

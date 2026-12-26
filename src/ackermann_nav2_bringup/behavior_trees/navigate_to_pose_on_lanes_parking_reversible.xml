@@ -10,7 +10,8 @@
     1. the lane part, unchanged, drives to the bay's hand-over pose on the lane beside the bay
        (1.00 m before a perpendicular bay, 0.90 m past a parallel bay's parked pose) and stops;
     2. a 1 s wait, then BayParkingPath plans a small geometric path from where the rover stands
-       to the bay's parked pose (0.45 m arcs and straights; forward into a perpendicular bay,
+       to the bay's parked pose (0.45 m arcs and straights; forward into a perpendicular bay, or
+       one reverse arc first where forward only does not keep 0.01 m;
        reverse into a parallel bay with a short forward pull after the cusp), refused (error 94)
        when the rover's outline would leave the own lane and the bay;
     3. FollowPath with the controller ParkPath (Regulated Pure Pursuit, allow_reversing) and the
@@ -18,11 +19,25 @@
        only when there is one (has_cusp);
     4. a 1 s wait, then ParkedInBay judges the stack's own pose against the bay's parked pose with
        the limits of the scenarios park_nose_in.yaml and park_parallel.yaml (error 95 outside).
+  Before the rover leaves the lane (2-3), the whole path into the bay is checked against the
+  global costmap with Nav2's IsPathValid (planner_server's is_path_valid: the rover's padded
+  footprint on a lethal cell along the path; design D11 item 3). Blocked, or no answer within
+  1000 ms (bt_navigator's wait_for_service_timeout): error 94, BayPathBlocked names the bay.
   Any other goal is a lane goal exactly as in the lane tree: BayGoal passes the goal through
   (lane_goal) and leaves bay_id empty, so the parking part is skipped (Precondition).
-  The course position guard holds over both parts. No retry of the parking part and no leaving a
-  bay (not in this change). Error codes in bay_parking_error_code / _msg (the launch file adds the
-  name to bt_navigator's error_code_names).
+
+  Leaving a bay (design D8): at the start of each goal BayExit reads where base_link stands.
+    - In a bay and the goal in that same bay: no motion, straight to the 1 s wait and ParkedInBay.
+    - In a bay and the goal elsewhere: the way out first, to the bay's hand-over pose on its
+      lane: the way in from there driven backwards (planBayExit, the same generator and 0.01 m
+      rule; a perpendicular bay is left backing out); checked with IsPathValid like the way in,
+      driven with ParkPath (up to two parts), then the goal as above. No way out, or blocked:
+      error 94. (Design D8's 0.50 m exit pose does not keep 0.01 m with the half width 0.108 m.)
+    - On a lane: the goal as above.
+  A goal changed while the rover drives out is not looked at until the lane part starts.
+  The course position guard holds over all parts. No retry of the parking part. Error codes in
+  bay_parking_error_code / _msg (the launch file adds the name to bt_navigator's
+  error_code_names).
 
   Everything else (route, EndPathAtGoal, FollowLane, the recovery that never clears a costmap) is
   the lane tree's; see its comment.
@@ -32,6 +47,25 @@
     <ReactiveSequence name="LaneGoalNeedsConfirmedCoursePosition">
       <CoursePositionConfirmed status_topic="/course_localizer/status" max_age_s="3.0" error_code_id="{course_position_error_code}" error_msg="{course_position_error_msg}"/>
       <Sequence name="LanesThenBay">
+        <HoldGoalInFrame input_goal="{goal}" frame="{route_frame}" output_goal="{start_goal}"/>
+        <BayExit goal="{start_goal}" lane_map="" leave="{leave_bay}" stay="{stay_in_bay}" start_bay_id="{start_bay_id}" bay_id="{bay_id}" path="{exit_path}" path_after_cusp="{exit_path_after_cusp}" has_cusp="{exit_has_cusp}" global_path="{exit_path_global}" exit_perpendicular_m="1.00" exit_parallel_m="0.90" topic_name="lane_plan" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
+        <Precondition if="leave_bay" else="SUCCESS">
+          <Sequence name="OutOfTheBay">
+            <Fallback>
+              <IsPathValid path="{exit_path_global}" server_timeout="1000"/>
+              <BayPathBlocked bay_id="{start_bay_id}" leaving="true" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
+            </Fallback>
+            <FollowPath path="{exit_path}" controller_id="ParkPath" goal_checker_id="park_goal_checker" progress_checker_id="progress_checker" error_code_id="{follow_path_error_code}"/>
+            <Precondition if="exit_has_cusp" else="SUCCESS">
+              <Sequence name="OutAfterTheCusp">
+                <Wait wait_duration="1.0"/>
+                <FollowPath path="{exit_path_after_cusp}" controller_id="ParkPath" goal_checker_id="park_goal_checker" progress_checker_id="progress_checker" error_code_id="{follow_path_error_code}"/>
+              </Sequence>
+            </Precondition>
+            <Wait wait_duration="1.0"/>
+          </Sequence>
+        </Precondition>
+        <Precondition if="!stay_in_bay" else="SUCCESS">
         <RecoveryNode number_of_retries="6" name="NavigateRecovery">
           <PipelineSequence name="NavigateOnLanes">
             <ControllerSelector selected_controller="{selected_controller}" default_controller="FollowPath" topic_name="controller_selector"/>
@@ -59,6 +93,7 @@
             </ReactiveFallback>
           </Sequence>
         </RecoveryNode>
+        </Precondition>
         <Precondition if="bay_id != ''" else="SUCCESS">
           <!-- A new goal while parking ends this one (no stale success for the old bay): each tick
                checks that the goal now still lies in the bay being parked in. Not Inverter +
@@ -69,8 +104,14 @@
           <BayGoal goal="{goal_now}" lane_map="" lane_goal="{lane_goal_now}" bay_id="{bay_id_now}" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
           <ScriptCondition code="bay_id_now == bay_id"/>
           <Sequence name="IntoTheBay">
+            <Precondition if="!stay_in_bay" else="SUCCESS">
+            <Sequence name="ParkDrive">
             <Wait wait_duration="1.0"/>
-            <BayParkingPath lane_map="" bay_id="{bay_id}" path="{park_path}" path_after_cusp="{park_path_after_cusp}" has_cusp="{park_has_cusp}" topic_name="lane_plan" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
+            <BayParkingPath lane_map="" bay_id="{bay_id}" path="{park_path}" path_after_cusp="{park_path_after_cusp}" has_cusp="{park_has_cusp}" global_path="{park_path_global}" topic_name="lane_plan" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
+            <Fallback>
+              <IsPathValid path="{park_path_global}" server_timeout="1000"/>
+              <BayPathBlocked bay_id="{bay_id}" leaving="false" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
+            </Fallback>
             <FollowPath path="{park_path}" controller_id="ParkPath" goal_checker_id="park_goal_checker" progress_checker_id="progress_checker" error_code_id="{follow_path_error_code}"/>
             <Precondition if="park_has_cusp" else="SUCCESS">
               <Sequence name="AfterTheCusp">
@@ -78,9 +119,12 @@
                 <FollowPath path="{park_path_after_cusp}" controller_id="ParkPath" goal_checker_id="park_goal_checker" progress_checker_id="progress_checker" error_code_id="{follow_path_error_code}"/>
               </Sequence>
             </Precondition>
+            </Sequence>
+            </Precondition>
             <Wait wait_duration="1.0"/>
-            <!-- park_nose_in.yaml and park_parallel.yaml stop_error limits, unchanged. -->
-            <ParkedInBay lane_map="" bay_id="{bay_id}" perpendicular_along_m="0.123" perpendicular_across_m="0.103" perpendicular_yaw_deg="28" parallel_along_m="0.17" parallel_across_m="0.073" parallel_yaw_deg="19" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
+            <!-- park_nose_in.yaml and park_parallel.yaml stop_error limits (for the half width
+                 0.108 m since 2026-12-17; 0.103 / 28 and 0.073 / 19 before). -->
+            <ParkedInBay lane_map="" bay_id="{bay_id}" perpendicular_along_m="0.123" perpendicular_across_m="0.082" perpendicular_yaw_deg="22" parallel_along_m="0.17" parallel_across_m="0.052" parallel_yaw_deg="13" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
           </Sequence>
           </ReactiveSequence>
         </Precondition>

@@ -31,8 +31,8 @@ does not lie on the straight lane piece beside its bay or lies in a junction zon
 #### Scenario: The hall course
 - **WHEN** the lane map of the hall course is generated
 - **THEN** bay A2 SHALL have the hand-over pose (-0.82, 2.20, 180 deg) and the room 0.123 m
-  along and 0.103 m across, bay P1 SHALL have the hand-over pose (-1.09, 2.20, 180 deg) and
-  the room 0.17 m along and 0.073 m across, each within 0.001 m, and no zone SHALL contain a
+  along and 0.082 m across, bay P1 SHALL have the hand-over pose (-1.09, 2.20, 180 deg) and
+  the room 0.17 m along and 0.052 m across, each within 0.001 m, and no zone SHALL contain a
   point with y below 2.0
 
 ### Requirement: A goal inside a bay is a parking goal
@@ -74,7 +74,8 @@ there before a manoeuvre is planned. This phase SHALL be skipped when the rover 
 
 ### Requirement: The parking manoeuvre is planned once, in free space, inside the bay's zone
 From where the rover stands after the hand-over the stack SHALL plan one path to the bay's
-parked pose with SmacPlannerHybrid on the global costmap: with the Dubins model (no reversing)
+parked pose with SmacPlannerHybrid on the global costmap: with the Dubins model (no reversing;
+as built, one reverse arc first where no forward-only path keeps 0.01 m, design D3)
 for a perpendicular bay and with the Reeds-Shepp model for a parallel bay, both with the
 minimum turning radius 0.45 m. The plan SHALL NOT be computed again while it is being driven.
 A plan with a pose outside the bay's zone, or no plan, SHALL end the attempt without motion,
@@ -83,8 +84,8 @@ cause.
 
 #### Scenario: Nose in
 - **WHEN** the rover stands at A2's hand-over pose with A2 and its neighbours empty
-- **THEN** the plan SHALL reach A2's parked pose with no reverse segment and every pose inside
-  A2's zone
+- **THEN** the plan SHALL reach A2's parked pose nose in, with at most one reverse part before
+  the forward part, and every pose inside A2's zone
 
 #### Scenario: Reverse parallel
 - **WHEN** the rover stands at P1's hand-over pose with P1 and P2 empty
@@ -128,12 +129,12 @@ goal's success.
 - **WHEN** the scenario `park_nose_in` is run in PX4's speed and rate mode with the
   simulator's speed profile
 - **THEN** the goal SHALL succeed and Gazebo's pose of base_link SHALL be within 0.123 m
-  along, 0.103 m across and 28 deg of A2's parked pose, with at most 0.02 m driven backward
+  along, 0.082 m across and 22 deg of A2's parked pose, with at most 0.149 m driven backward
 
 #### Scenario: Parked parallel
 - **WHEN** the scenario `park_parallel` is run in the same mode and profile
 - **THEN** the goal SHALL succeed and Gazebo's pose of base_link SHALL be within 0.17 m
-  along, 0.073 m across and 19 deg of P1's parked pose
+  along, 0.052 m across and 13 deg of P1's parked pose
 
 #### Scenario: Stopped beside the bay
 - **WHEN** the manoeuvre ends twice with base_link 0.10 m across from P1's parked pose

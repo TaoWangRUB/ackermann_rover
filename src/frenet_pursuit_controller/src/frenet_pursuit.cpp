@@ -663,6 +663,8 @@ StepResult FrenetPursuit::step(
               corridor, true, in_band);
           again.collision_checks += stats.collision_checks;
           again.band_checks += stats.band_checks;
+          again.fine_fallbacks += stats.fine_fallbacks;
+          again.fine_taken += stats.fine_taken;
           again.own_lane_blocked = true;
           again.first_contact_s = stats.first_contact_s;
           stats = again;
@@ -716,6 +718,8 @@ StepResult FrenetPursuit::step(
             pass_possible = !probe.own_offsets_only;
             stats.collision_checks += probe.collision_checks;
             stats.band_checks += probe.band_checks;
+            stats.fine_fallbacks += probe.fine_fallbacks;
+            stats.fine_taken += probe.fine_taken;
             r.wait_probe = true;
           }
           // A pass looks possible before the confirmation: the approach is capped at the wait

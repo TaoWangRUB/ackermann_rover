@@ -33,6 +33,12 @@ import time
 POLL_S = 0.1           # spin period
 GRAPH_POLL_S = 0.25    # how often the graph is read again
 SERVICE_RETRY_S = 0.5  # lifecycle: time between get_state calls
+# lifecycle: a get_state call without an answer for this long is dropped and asked again. An
+# answer comes within milliseconds; 3 s is long for a loaded start and short against a
+# stage's minutes. (2026-12-26: one answer of bt_navigator's get_state was lost while the
+# stack started under load; the helper sent no second call while the first was pending, and
+# the start failed after 300 s with Nav2 active.)
+SERVICE_ANSWER_S = 3.0
 
 
 def out(line: str) -> None:
@@ -189,6 +195,7 @@ class LifecycleStep:
         self.cli = node.create_client(GetState, f'{name}/get_state')
         self.req = GetState.Request()
         self.future = None
+        self.called = 0.0
         self.next_call = 0.0
         self.last = None
 
@@ -199,8 +206,13 @@ class LifecycleStep:
             self.last = res.current_state.label if res is not None else None
             if self.last == self.state:
                 return True
+        elif self.future is not None and now - self.called >= SERVICE_ANSWER_S:
+            # The request or its answer was lost: this call will never be done. Ask again.
+            self.cli.remove_pending_request(self.future)
+            self.future = None
         if self.future is None and now >= self.next_call and self.cli.service_is_ready():
             self.next_call = now + SERVICE_RETRY_S
+            self.called = now
             self.future = self.cli.call_async(self.req)
         return False
 

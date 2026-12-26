@@ -8,7 +8,11 @@ The lane controller `FollowLane` SHALL pass a blocked lane through the oncoming 
 - **THEN** `lane_borrow` SHALL be false and every earlier closed-loop and plugin test SHALL give the same lane, stop and curvature numbers as before
 
 ### Requirement: End offsets sampled across a lane corridor
-With `lane_borrow` true and the lane geometry known, every plan SHALL sample end offsets k * `lateral_sample_step_m` (0.05 m) for every k whose offset keeps the body outline, parallel to the reference at the rover's station, inside the corridor, each with every horizon from `horizon_min_s` to `horizon_max_s`. The corridor SHALL bound every corner of the body outline (front `outline_front_m`, rear `outline_rear_m`, half width `outline_half_width_m` from base_link) by the inner faces of the painted lines less `line_margin_m`: on the own lane's outer side its edge line, on the oncoming side the centre line, or where borrowing is allowed the oncoming lane's edge line. The corners SHALL be checked at every checked pose of a candidate.
+With `lane_borrow` true and the lane geometry known, every plan SHALL sample end offsets k * `lateral_sample_step_m` (0.05 m) for every k whose offset keeps the body outline, parallel to the reference at the rover's station, inside the corridor, each with every horizon from `horizon_min_s` to `horizon_max_s`. The corridor SHALL bound every corner of the body outline (front `outline_front_m`, rear `outline_rear_m`, half width `outline_half_width_m` from base_link) by the inner faces of the painted lines less `line_margin_m`: on the own lane's outer side its edge line, on the oncoming side the centre line, or where borrowing is allowed the oncoming lane's edge line. The corners SHALL be checked at every checked pose of a candidate. When borrowing is allowed and no grid end offset that ends outside the own lane is valid, the plan SHALL also try end offsets every `lateral_fine_step_m` (0.005 m; 0 turns this off) in the two grid cells beside the outermost grid offset on the oncoming side, with the same checks as the grid's; where a grid move-out is valid the plan SHALL be the grid's.
+
+#### Scenario: A window between grid points
+- **WHEN** the valid end offsets of a move-out lie only between two grid points (the band free from 0.43 m, the corridor up to 0.445 m)
+- **THEN** the plan SHALL move out to an end offset off the grid inside that window, and with `lateral_fine_step_m` 0 it SHALL stop for the obstacle
 
 #### Scenario: Hall lanes on a straight
 - **WHEN** the lanes are 0.40 m wide with 0.02 m lines and the oncoming lane is on the left
@@ -81,7 +85,7 @@ With `lane_borrow` true, every candidate pose SHALL also be checked with the cos
 - **THEN** the pass SHALL be completed without being given up, and neither the costmap's footprint nor the body SHALL touch the grown picture
 
 ### Requirement: One collision shape for the whole stack
-Both costmaps SHALL use the body's outline from base_link (front 0.237 m, rear 0.066 m, half width 0.087 m, the outline `FollowLane`'s corridor uses) as `footprint`, grown by `footprint_padding` (0.05 m) on every side, in every Nav2 parameter file of the stack (`nav2_params.yaml`, `nav2_params_rpp.yaml`), and SHALL set no `robot_radius`. `FollowLane`'s contact and band checks, the collision monitor's footprint approach and the behaviours SHALL take that footprint from the local costmap (directly or through `published_footprint`). `FollowLane` SHALL warn once at configure when the costmap's unpadded footprint is not the outline its corridor uses, or is a circle.
+Both costmaps SHALL use the body's outline from base_link (front 0.237 m, rear 0.066 m, half width 0.108 m since 2026-12-17, 0.087 m before; the outline `FollowLane`'s corridor uses) as `footprint`, grown by `footprint_padding` (0.05 m) on every side, in every Nav2 parameter file of the stack (`nav2_params.yaml`, `nav2_params_rpp.yaml`), and SHALL set no `robot_radius`. `FollowLane`'s contact and band checks, the collision monitor's footprint approach and the behaviours SHALL take that footprint from the local costmap (directly or through `published_footprint`). `FollowLane` SHALL warn once at configure when the costmap's unpadded footprint is not the outline its corridor uses, or is a circle.
 
 #### Scenario: The parameter files
 - **WHEN** the local and the global costmap of both parameter files are read
@@ -271,7 +275,8 @@ With the view rule, a pass SHALL leave the own lane only once the oncoming lane 
 - **THEN** no pass SHALL start and the rover SHALL wait in its lane
 
 #### Scenario: Sight far enough
-- **WHEN** the camera sees the oncoming lane far enough (a 14 m straight, 6 m of view)
+- **WHEN** the camera sees the oncoming lane far enough (a 14 m straight, a box at the kerb, 12 m
+  of view)
 - **THEN** the rover SHALL pass with oncoming traffic possible
 
 #### Scenario: A car seen closing before the pass

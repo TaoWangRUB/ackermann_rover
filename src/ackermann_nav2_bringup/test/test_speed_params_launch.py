@@ -129,8 +129,9 @@ def test_without_speed_params_the_rover_keeps_its_values(arguments):
     found = nodes(arguments)
     controller_sources, controller = found['controller_server']
     smoother_sources, smoother = found['velocity_smoother']
-    # Parameter file (+ the FollowLane file on lanes); smoother: file + the drive limits.
-    assert controller_sources == (2 if 'route_graph' in arguments else 1)
+    # Parameter file + the FollowLane file on lanes, else the free-driving file
+    # (test_free_drive_launch.py); smoother: file + the drive limits.
+    assert controller_sources == 2
     assert smoother_sources == 2
     assert smoother['max_velocity'] == [0.5, 0.0, 2.0]
     assert smoother['min_velocity'] == [-0.3, 0.0, -2.0]
@@ -220,8 +221,9 @@ def test_composed_nodes_get_it_too():
     arguments = {'reversible_drive': 'true', 'use_composition': 'True'}
     without = nodes(arguments)
     found = nodes(dict(arguments, speed_params=SIM_SPEED_FILE))
-    assert without['controller_server'][0] == 1
-    assert found['controller_server'][0] == 2
+    # The parameter file and the free-driving file; the speed profile on top.
+    assert without['controller_server'][0] == 2
+    assert found['controller_server'][0] == 3
     assert found['velocity_smoother'][1]['max_velocity'] == [2.0, 0.0, 2.0]
     assert without['velocity_smoother'][1]['max_velocity'] == [0.5, 0.0, 2.0]
 

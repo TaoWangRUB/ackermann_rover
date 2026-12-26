@@ -374,6 +374,8 @@ h1, h2, h3, p { margin: 0; }
 .ego-seg .btn { border: 0; border-radius: 0; }
 .ego-seg .btn + .btn { border-left: 1px solid var(--line); }
 .ego-svg.is-goal-tool { cursor: crosshair; touch-action: none; }
+/* A mouse drag moves the view (not with the goal tool). */
+.ego-svg.is-panning { cursor: grabbing; }
 .ego-pending-goal circle { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: 4 3; }
 .ego-pending-goal line { stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; }
 .ego-pending-goal polygon { fill: var(--accent); }
@@ -484,6 +486,7 @@ h1, h2, h3, p { margin: 0; }
   color: var(--ink);
 }
 .fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.exposure-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 4px; }
 .slider { display: grid; gap: 4px; }
 .slider-head { display: flex; justify-content: space-between; align-items: baseline; }
 .slider input[type="range"] { width: 100%; accent-color: var(--accent); margin: 0; }
@@ -567,3 +570,48 @@ h1, h2, h3, p { margin: 0; }
 
 /* Last-known telemetry: readable, but visibly not current. */
 .card.is-stale > :not(.card-head) { opacity: 0.55; }
+
+/* ── Rover bar (multi-rover mode only) ──────────────────────── */
+/* One chip per rover: select it (name and state), or stop it with its own E-STOP. */
+.roverbar { border-bottom: 1px solid var(--line); background: var(--panel-2); }
+.roverbar-inner {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 8px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.rover-chip {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--tone, var(--line));
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow: hidden;
+}
+.rover-chip.is-selected { border-color: var(--accent); border-left-color: var(--tone, var(--accent)); box-shadow: 0 0 0 2px var(--accent-soft); }
+.rover-chip-select {
+  font: inherit;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+.rover-chip.is-selected .rover-chip-select { background: var(--accent-soft); }
+.rover-chip-name { font-weight: 700; font-size: 13px; }
+.rover-chip-state { font-family: var(--font-mono); font-size: 11px; color: var(--tone, var(--muted)); white-space: nowrap; }
+.rover-chip.tone-idle .rover-chip-state { color: var(--muted); }
+.estop.estop-chip { font-size: 11px; padding: 4px 10px; border-radius: 0; border-width: 0 0 0 1px; box-shadow: none; }
+/* The rover a command card acts on, in its header. */
+.card-rover { color: var(--accent); }
+
+@media (max-width: 720px) {
+  .roverbar-inner { padding-left: 12px; padding-right: 12px; }
+}

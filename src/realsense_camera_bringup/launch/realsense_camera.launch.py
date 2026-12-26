@@ -112,8 +112,13 @@ def generate_launch_description() -> LaunchDescription:
         ('d435i_depth_height',      '480'),
         ('d435i_depth_fps',         '30'),
         ('d435i_rgb_auto_exposure', 'false'),
+        # Colour exposure in units of 100 us (80 = 8 ms), gain without a unit.
         ('d435i_rgb_exposure',      '80'), #200
         ('d435i_rgb_gain',          '32'), #128
+        # Exposure and gain set on the Control Center page, written by
+        # rover_monitor (publisher.color_exposure.settings_file, the same
+        # path) and used instead of the two above until the next reboot.
+        ('d435i_rgb_settings_file', '/dev/shm/rover_units/d435i_color_exposure'),
         ('d435i_depth_auto_exposure', 'false'),
         ('d435i_depth_exposure',    '7500'),
         ('d435i_depth_gain',        '16'),
@@ -199,6 +204,7 @@ def generate_launch_description() -> LaunchDescription:
         parameters=[params_file, _depth_camera_params('d435i'), {
             'startup_delay_s':      LaunchConfiguration('d435i_startup_delay_s'),
             'enable_hardware_reset': LaunchConfiguration('d435i_enable_hardware_reset'),
+            'rgb_camera.settings_file': LaunchConfiguration('d435i_rgb_settings_file'),
         }],
     )
     ld.add_action(d435i_node)

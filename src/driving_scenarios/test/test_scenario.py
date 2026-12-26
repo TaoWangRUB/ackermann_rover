@@ -75,8 +75,9 @@ def test_the_scenarios_are_there():
         'both_lanes_blocked', 'both_lanes_blocked_then_clear', 'box_ahead_brakes', 'box_appears_after_curve',
         'box_appears_on_curve', 'crossing_box_behind_parked',
         'crossing_box_nearside', 'drive_and_stop', 'follow_slow_box', 'goal_refused_unconfirmed', 'lane_keep_lap',
-        'low_object_in_lane', 'no_pass_in_junction', 'no_pass_near_goal', 'oncoming_box_during_pass', 'park_nose_in',
-        'park_parallel', 'pass_box_at_lane_edge', 'pass_box_on_arc', 'pass_box_on_right_curve', 'pass_box_on_straight',
+        'low_object_in_lane', 'no_pass_in_junction', 'no_pass_near_goal', 'oncoming_box_during_pass',
+        'park_and_leave', 'park_bay_occupied', 'park_beside_parked', 'park_nose_in', 'park_parallel',
+        'park_parallel_beside_parked', 'pass_box_at_lane_edge', 'pass_box_on_arc', 'pass_box_on_right_curve', 'pass_box_on_straight',
         'race_brake_to_place', 'race_lap_monza', 'race_lap_original', 'stop_for_box', 'stop_for_box_abort',
         'stop_on_cancel']
     assert scenario_names(SCENARIO_DIR) == [os.path.basename(f)[:-5] for f in PACKAGE_FILES]
@@ -105,6 +106,9 @@ def test_package_scenario_loads(path):
         assert sc.entities and all(a.expect.get('corner_offset') for a in sc.story)
     assert sc.session.oncoming_traffic == ('false' if sc.name in NO_ONCOMING_TRAFFIC_SCENARIOS else
                                            'true' if sc.name == 'oncoming_box_during_pass' else 'any')
+    # The parking scenarios need a session with bay parking (openspec change add-bay-parking);
+    # the others any.
+    assert sc.session.bay_parking == ('true' if sc.name.startswith('park_') else 'any')
     for act in sc.story:
         if act.action.kind == 'acquire_position':
             assert act.timeout_s is not None

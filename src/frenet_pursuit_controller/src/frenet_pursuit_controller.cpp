@@ -219,6 +219,8 @@ void FrenetPursuitController::loadParameters(const rclcpp_lifecycle::LifecycleNo
   lb.enabled = declareAndGet(node, p + "lane_borrow", false);
   lb.lateral_sample_step_m =
     declareAndGet(node, p + "lateral_sample_step_m", lb.lateral_sample_step_m);
+  lb.lateral_fine_step_m =
+    declareAndGet(node, p + "lateral_fine_step_m", lb.lateral_fine_step_m);
   lb.lane_width_m = declareAndGet(node, p + "lane_width_m", lb.lane_width_m);
   lb.line_width_m = declareAndGet(node, p + "line_width_m", lb.line_width_m);
   lb.line_margin_m = declareAndGet(node, p + "line_margin_m", lb.line_margin_m);
@@ -477,13 +479,13 @@ void FrenetPursuitController::configure(
         "after %.2f s blocked at the same station (+-%.2f m), at %.2f m/s at most, moving out "
         "within %.0f %% of the curvature limit, %s, keeping "
         "%.3f m beyond the footprint where it can: lane %.3f m, lines %.3f m, end offsets every "
-        "%.3f m, body %.3f m inside the lines; not in %zu zones (frame '%s', +%.2f m) nor on the "
+        "%.3f m (none valid: every %.3f m beside the outermost), body %.3f m inside the lines; not in %zu zones (frame '%s', +%.2f m) nor on the "
         "last %.2f m of a path; a pass blocked before the body left the lane is given up; %s",
         plugin_name_.c_str(),
         lb.oncoming_left ? "left" : "right", lb.confirm_s, lb.confirm_station_tolerance_m,
         lb.max_speed_mps, 100.0 * lb.move_out_curvature_share, view, lb.pass_clearance_m,
         lb.lane_width_m, lb.line_width_m,
-        lb.lateral_sample_step_m, lb.line_margin_m, lb.no_borrow_zones.size(),
+        lb.lateral_sample_step_m, lb.lateral_fine_step_m, lb.line_margin_m, lb.no_borrow_zones.size(),
         zones_frame_.c_str(), lb.borrow_zone_margin_m, lb.no_borrow_before_path_end_m, wait);
     }
   }

@@ -68,7 +68,13 @@ markers:
     - {id: 7, x: -1.00, y: 3.05, z: 0.25, facing_deg: -59.9}
     - {id: 8, x: -1.00, y: 1.40, z: 0.25, facing_deg: 57.3}
     - {id: 9, x: -2.75, y: 2.75, z: 0.25, facing_deg: -21.3}
-    - {id: 10, x: -2.75, y: 1.40, z: 0.25, facing_deg: 28.3}
+    # 10 at y 1.30, 0.3 m beyond the top straight's inner edge line (1.40
+    # until 2026-12-19): there its plate left a pass of the 0.216 m wide
+    # rover beside a box on the top straight a 3.4 cm window for the 0.10 m
+    # clearance, which no planned pass fit (add-lane-borrow-pass design,
+    # Finding 22). 9 and 10 are still seen together from the lane, over a
+    # shorter stretch.
+    - {id: 10, x: -2.75, y: 1.30, z: 0.25, facing_deg: 28.3}
     - {id: 11, x: -1.55, y: 3.55, z: 0.25, facing_deg: -90.0}
     - {id: 12, x: -2.15, y: 3.55, z: 0.25, facing_deg: -90.0}
     # West half circle, outside the curve.
@@ -104,9 +110,9 @@ junctions:
 
 parking:
   # Outside the top straight (its right side), west of the junction zone
-  # (x < 0.1). Rover outer size 0.303 x 0.174 m (URDF, see geometry.py).
-  # Parallel bays: 0.65 x 0.32 m (0.17 m each end, 0.073 m each side), from
-  # x = 0.05 to -1.25. Perpendicular bays: 0.38 x 0.55 m (0.103 m each side,
+  # (x < 0.1). Rover outer size 0.303 x 0.216 m (see geometry.py).
+  # Parallel bays: 0.65 x 0.32 m (0.17 m each end, 0.052 m each side), from
+  # x = 0.05 to -1.25. Perpendicular bays: 0.38 x 0.55 m (0.082 m each side,
   # 0.123 m each end), from x = -1.25 to -2.39.
   - {id: P, road: loop, side: right, s: 13.7332, kind: parallel, count: 2, width: 0.65, depth: 0.32}
   - {id: A, road: loop, side: right, s: 15.0332, kind: perpendicular, count: 3, width: 0.38, depth: 0.55}

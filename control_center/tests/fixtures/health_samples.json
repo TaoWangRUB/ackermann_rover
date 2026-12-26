@@ -9,6 +9,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -80,6 +87,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": false,
+      "reason": "Disarm before restarting: the rover restarts nothing while it is armed."
+    },
+    "set_camera_exposure": {
+      "allowed": false,
+      "reason": "Disarm before changing the camera exposure: the rover changes no camera setting while it is armed."
+    },
     "set_network_mode": {
       "allowed": false,
       "reason": "Disarm before changing the Wi-Fi: the page loses its connection while the rover switches."
@@ -95,6 +110,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -166,6 +188,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": false,
+      "reason": "Disarm before restarting: the rover restarts nothing while it is armed."
+    },
+    "set_camera_exposure": {
+      "allowed": false,
+      "reason": "Disarm before changing the camera exposure: the rover changes no camera setting while it is armed."
+    },
     "set_network_mode": {
       "allowed": false,
       "reason": "Disarm before changing the Wi-Fi: the page loses its connection while the rover switches."
@@ -181,6 +211,13 @@
         {
           "brightness": 0.25,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -257,6 +294,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -272,6 +317,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -340,6 +392,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -355,6 +415,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -422,6 +489,14 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
     },
     "set_network_mode": {
       "allowed": true,
@@ -524,6 +599,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": false,
+      "reason": "The rover reports no colour camera settings: the depth camera's driver is not running, or the rover's software is older."
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -539,6 +622,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -610,6 +700,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -625,6 +723,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -693,6 +798,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -708,6 +821,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -778,6 +898,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -793,6 +921,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -863,6 +998,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -878,6 +1021,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -949,6 +1099,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -964,6 +1122,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -1036,6 +1201,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -1104,6 +1277,290 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": false,
+      "reason": "The rover reports no colour camera settings: the depth camera's driver is not running, or the rover's software is older."
+    },
+    "set_network_mode": {
+      "allowed": true,
+      "reason": "Network mode preconditions met"
+    }
+  },
+  "exposure_auto": {
+    "arm": {
+      "allowed": true,
+      "reason": "Arm preconditions met"
+    },
+    "health": {
+      "cameras": [
+        {
+          "brightness": 26.0,
+          "cameraId": "d435i",
+          "colorExposure": {
+            "autoExposure": true,
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
+          "connected": true,
+          "depthFps": 30.0,
+          "depthQualitySampled": 0.75,
+          "frameDeltaMs": 33.0,
+          "imuActive": true,
+          "streamAvailable": true,
+          "streamFps": 30.0
+        },
+        {
+          "brightness": -1.0,
+          "cameraId": "t265",
+          "connected": true,
+          "imuActive": true,
+          "odomActive": true
+        }
+      ],
+      "jetson": {
+        "cpuUsagePct": [
+          25.0,
+          30.0,
+          20.0,
+          35.0,
+          40.0,
+          22.0
+        ],
+        "diskFreeGb": 80.5,
+        "gpuUsagePct": 10.0,
+        "ramTotalMb": 7772,
+        "ramUsedMb": 4200,
+        "tempCpuC": 45.5,
+        "uptimeS": 900
+      },
+      "nav2": {
+        "available": true,
+        "goalStatusLabel": "IDLE"
+      },
+      "overallHealth": "OK",
+      "px4": {
+        "armable": true,
+        "batteryCurrentA": 0.5,
+        "batteryRemainingPct": 80.0,
+        "batteryVoltageV": 11.5,
+        "connected": true,
+        "ekfOriginAltM": 100.0,
+        "ekfOriginLatDeg": 51.4934,
+        "ekfOriginLonDeg": 7.412,
+        "ekfOriginSet": true,
+        "heartbeatAgeMs": 120,
+        "navState": 23,
+        "navStateLabel": "EXTERNAL1"
+      },
+      "readiness": {
+        "driveMode": "RoverManual",
+        "driveModeState": "active",
+        "readyToArm": true,
+        "state": "READY",
+        "supervisorState": "watching"
+      },
+      "seq": 7,
+      "slamLatencyMs": 40.0,
+      "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": false,
+      "reason": "The colour camera runs with auto exposure, which this page does not change."
+    },
+    "set_network_mode": {
+      "allowed": true,
+      "reason": "Network mode preconditions met"
+    }
+  },
+  "exposure_dark_room": {
+    "arm": {
+      "allowed": true,
+      "reason": "Arm preconditions met"
+    },
+    "health": {
+      "cameras": [
+        {
+          "brightness": 14.0,
+          "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 300,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 96,
+            "gainMax": 128
+          },
+          "connected": true,
+          "depthFps": 30.0,
+          "depthQualitySampled": 0.75,
+          "frameDeltaMs": 33.0,
+          "imuActive": true,
+          "streamAvailable": true,
+          "streamFps": 30.0
+        },
+        {
+          "brightness": -1.0,
+          "cameraId": "t265",
+          "connected": true,
+          "imuActive": true,
+          "odomActive": true
+        }
+      ],
+      "jetson": {
+        "cpuUsagePct": [
+          25.0,
+          30.0,
+          20.0,
+          35.0,
+          40.0,
+          22.0
+        ],
+        "diskFreeGb": 80.5,
+        "gpuUsagePct": 10.0,
+        "ramTotalMb": 7772,
+        "ramUsedMb": 4200,
+        "tempCpuC": 45.5,
+        "uptimeS": 900
+      },
+      "nav2": {
+        "available": true,
+        "goalStatusLabel": "IDLE"
+      },
+      "overallHealth": "OK",
+      "px4": {
+        "armable": true,
+        "batteryCurrentA": 0.5,
+        "batteryRemainingPct": 80.0,
+        "batteryVoltageV": 11.5,
+        "connected": true,
+        "ekfOriginAltM": 100.0,
+        "ekfOriginLatDeg": 51.4934,
+        "ekfOriginLonDeg": 7.412,
+        "ekfOriginSet": true,
+        "heartbeatAgeMs": 120,
+        "navState": 23,
+        "navStateLabel": "EXTERNAL1"
+      },
+      "readiness": {
+        "driveMode": "RoverManual",
+        "driveModeState": "active",
+        "readyToArm": true,
+        "state": "READY",
+        "supervisorState": "watching"
+      },
+      "seq": 7,
+      "slamLatencyMs": 40.0,
+      "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
+    "set_network_mode": {
+      "allowed": true,
+      "reason": "Network mode preconditions met"
+    }
+  },
+  "exposure_gain_zero": {
+    "arm": {
+      "allowed": true,
+      "reason": "Arm preconditions met"
+    },
+    "health": {
+      "cameras": [
+        {
+          "brightness": 26.0,
+          "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 40,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gainMax": 128
+          },
+          "connected": true,
+          "depthFps": 30.0,
+          "depthQualitySampled": 0.75,
+          "frameDeltaMs": 33.0,
+          "imuActive": true,
+          "streamAvailable": true,
+          "streamFps": 30.0
+        },
+        {
+          "brightness": -1.0,
+          "cameraId": "t265",
+          "connected": true,
+          "imuActive": true,
+          "odomActive": true
+        }
+      ],
+      "jetson": {
+        "cpuUsagePct": [
+          25.0,
+          30.0,
+          20.0,
+          35.0,
+          40.0,
+          22.0
+        ],
+        "diskFreeGb": 80.5,
+        "gpuUsagePct": 10.0,
+        "ramTotalMb": 7772,
+        "ramUsedMb": 4200,
+        "tempCpuC": 45.5,
+        "uptimeS": 900
+      },
+      "nav2": {
+        "available": true,
+        "goalStatusLabel": "IDLE"
+      },
+      "overallHealth": "OK",
+      "px4": {
+        "armable": true,
+        "batteryCurrentA": 0.5,
+        "batteryRemainingPct": 80.0,
+        "batteryVoltageV": 11.5,
+        "connected": true,
+        "ekfOriginAltM": 100.0,
+        "ekfOriginLatDeg": 51.4934,
+        "ekfOriginLonDeg": 7.412,
+        "ekfOriginSet": true,
+        "heartbeatAgeMs": 120,
+        "navState": 23,
+        "navStateLabel": "EXTERNAL1"
+      },
+      "readiness": {
+        "driveMode": "RoverManual",
+        "driveModeState": "active",
+        "readyToArm": true,
+        "state": "READY",
+        "supervisorState": "watching"
+      },
+      "seq": 7,
+      "slamLatencyMs": 40.0,
+      "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
     },
     "set_network_mode": {
       "allowed": true,
@@ -1174,6 +1631,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": false,
+      "reason": "Disarm before restarting: the rover restarts nothing while it is armed."
+    },
+    "set_camera_exposure": {
+      "allowed": false,
+      "reason": "Disarm before changing the camera exposure: the rover changes no camera setting while it is armed."
+    },
     "set_network_mode": {
       "allowed": false,
       "reason": "Disarm before changing the Wi-Fi: the page loses its connection while the rover switches."
@@ -1240,6 +1705,14 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": false,
+      "reason": "The rover reports no colour camera settings: the depth camera's driver is not running, or the rover's software is older."
     },
     "set_network_mode": {
       "allowed": true,
@@ -1309,6 +1782,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": false,
+      "reason": "The rover reports no colour camera settings: the depth camera's driver is not running, or the rover's software is older."
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -1377,6 +1858,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": false,
+      "reason": "The rover reports no colour camera settings: the depth camera's driver is not running, or the rover's software is older."
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -1392,6 +1881,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -1469,6 +1965,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": false,
+      "reason": "Disarm before restarting: the rover restarts nothing while it is armed."
+    },
+    "set_camera_exposure": {
+      "allowed": false,
+      "reason": "Disarm before changing the camera exposure: the rover changes no camera setting while it is armed."
+    },
     "set_network_mode": {
       "allowed": false,
       "reason": "Disarm before changing the Wi-Fi: the page loses its connection while the rover switches."
@@ -1484,6 +1988,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -1547,6 +2058,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -1562,6 +2081,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -1630,6 +2156,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -1645,6 +2179,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -1713,6 +2254,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -1728,6 +2277,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -1798,6 +2354,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -1813,6 +2377,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -1884,6 +2455,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -1899,6 +2478,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -1967,6 +2553,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -1982,6 +2576,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -2052,6 +2653,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -2067,6 +2676,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -2129,6 +2745,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -2144,6 +2768,13 @@
         {
           "brightness": 0.25,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -2222,6 +2853,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -2237,6 +2876,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -2307,6 +2953,14 @@
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
     },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
+    },
     "set_network_mode": {
       "allowed": true,
       "reason": "Network mode preconditions met"
@@ -2322,6 +2976,13 @@
         {
           "brightness": 26.0,
           "cameraId": "d435i",
+          "colorExposure": {
+            "exposure": 80,
+            "exposureMax": 333,
+            "exposureMin": 1,
+            "gain": 32,
+            "gainMax": 128
+          },
           "connected": true,
           "depthFps": 30.0,
           "depthQualitySampled": 0.75,
@@ -2391,6 +3052,14 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": true,
+      "reason": "Camera exposure preconditions met"
     },
     "set_network_mode": {
       "allowed": true,
@@ -2486,6 +3155,14 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": false,
+      "reason": "The rover reports no colour camera settings: the depth camera's driver is not running, or the rover's software is older."
     },
     "set_network_mode": {
       "allowed": true,
@@ -2594,6 +3271,14 @@
       "seq": 7,
       "slamLatencyMs": 40.0,
       "timestamp": "1795000000000"
+    },
+    "restart": {
+      "allowed": true,
+      "reason": "Restart preconditions met"
+    },
+    "set_camera_exposure": {
+      "allowed": false,
+      "reason": "The rover reports no colour camera settings: the depth camera's driver is not running, or the rover's software is older."
     },
     "set_network_mode": {
       "allowed": true,

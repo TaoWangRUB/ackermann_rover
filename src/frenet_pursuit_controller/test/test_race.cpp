@@ -118,7 +118,9 @@ TEST(RacePlan, HairpinRoverBesideTheLine)
   ASSERT_TRUE(ok);
   EXPECT_GT(info.within_limits, 0);
   EXPECT_FALSE(info.least_violation);
-  EXPECT_EQ(info.candidates, 128);
+  // 8 horizons x (the race line + lround(2 half_room_m / uniform_step_m) + 1 = 13 end offsets):
+  // 112 (128 with half_room_m 0.147 before 2026-12-17).
+  EXPECT_EQ(info.candidates, 112);
   // D12: within the lane border (lane_limit_m) along the whole manoeuvre and a little beyond it,
   // and the manoeuvre ENDS within the band (half_room_m) of the lane centre. In this fixture both
   // bounds hold by the way the candidates are generated (guards on the sampling); the refusal rule
@@ -148,8 +150,9 @@ TEST(RacePlan, SamplesBeyondTheRoomAreInvalid)
   FrenetState st;
   st.s = 7.0;
   st.v = 1.8;
-  // The rover is outside the room: every candidate starts there and is invalid.
-  st.d = 0.20 - path.at(st.s);
+  // The rover is outside the room: every candidate starts there and is invalid. 3 mm past the
+  // border (0.176 + 0.003; 0.20 with the border 0.197 m used until 2026-12-17).
+  st.d = 0.179 - path.at(st.s);
   Trajectory out;
   RacePlanInfo info;
   // No candidate is within the limits: the one of least violation is taken (and it is the same
@@ -157,10 +160,10 @@ TEST(RacePlan, SamplesBeyondTheRoomAreInvalid)
   EXPECT_TRUE(planner.planRace(rp, path, ref, st, 5.0, ref.length(), 0.0, CollisionFn(), &out, &info, true));
   EXPECT_EQ(info.within_limits, 0);
   EXPECT_TRUE(info.least_violation);
-  // D12: the border is the limit (0.20 m is 3 mm past it): the excess over it is small, the reach
-  // violation (1.8 m/s is too fast for the hairpin from a lane offset of 0.20 m) is the larger part (before D12: room).
+  // D12: the border is the limit (0.179 m is 3 mm past it): the excess over it is small, the reach
+  // violation (1.8 m/s is too fast for the hairpin from a lane offset of 0.179 m) is the larger part (before D12: room).
   EXPECT_FALSE(info.least_violation_room);
-  ASSERT_EQ(info.log.size(), 128u);
+  ASSERT_EQ(info.log.size(), 112u);   // the candidates above
   int selected = 0;
   for (const auto & c : info.log) {
     EXPECT_FALSE(c.valid);
@@ -492,7 +495,7 @@ TEST(RacePlan, LeastViolationWhenTheRoverIsOffCentreOrTooFast)
   FrenetState st;
   st.s = 7.0;
   st.v = 1.8;
-  // On a straight, 0.20 m off the lane centre (the border is 0.197 m): the least violation is the
+  // On a straight, 0.20 m off the lane centre (the border is 0.176 m): the least violation is the
   // start offset itself over the border, and the room is its larger part.
   {
     const ReferenceLine sref = lap.ref(1000, 1300);
@@ -580,7 +583,8 @@ double laneExcursion(
 }  // namespace
 
 // In this fixture (rover on the lane centre at hairpin s = 7 m) no candidate reaches the border
-// (all stay within about 0.186 m) and every candidate is beyond reach: a rover too fast for every
+// (with the border 0.197 m and the room 0.147 m used until 2026-12-17 all stayed within about
+// 0.186 m; not measured again with 0.176 / 0.126) and every candidate is beyond reach: a rover too fast for every
 // candidate still gets a plan of least violation that stays within the border. The rule "none that
 // leaves the track while one can stay on it" itself is held by
 // NothingThatLeavesTheTrackIsTakenWhileOneCanStayOnIt.
@@ -625,8 +629,11 @@ TEST(RaceLeastViolation, NothingThatLeavesTheTrackIsTakenWhileOneCanStayOnIt)
   FrenetState st;
   st.s = 7.0;
   st.v = 1.8;
-  st.d = 0.18 - path.at(st.s);   // on the track, outside the room
-  ASSERT_LT(0.18, limit);
+  // On the track, outside the room (0.126 < 0.159 < 0.176; 0.18 with the room 0.147 m and the
+  // border 0.197 m used until 2026-12-17, shifted by the half width's 0.021 m).
+  st.d = 0.159 - path.at(st.s);
+  ASSERT_LT(0.159, limit);
+  ASSERT_GT(0.159, rp.half_room_m);
   // The steepest heading out (of a few) from which a candidate can still stay on the track while
   // another is beyond the limit for at least 0.15 m (three steps of the collision check).
   double s_lo = 0.0, s_hi = 0.0;
@@ -724,9 +731,9 @@ TEST(RaceLeastViolation, RoverThatCannotStayOnTheTrackGetsLessExcursionThanThePl
   // Heading out so that no candidate can stay on the track, and slow enough that seven are within
   // reach (excursions 0.216 to 0.235 m). From 1.6 m/s up none is within reach at this heading.
   st.v = 1.55;
-  st.d = 0.18 - path.at(st.s);
+  st.d = 0.159 - path.at(st.s);   // 0.18 before 2026-12-17 (see the test before)
   st.dd = 0.2;
-  ASSERT_LT(0.18, rp.lane_limit_m);
+  ASSERT_LT(0.159, rp.lane_limit_m);
   Trajectory plan;
   RacePlanInfo info;
   ASSERT_TRUE(planner.planRace(rp, path, ref, st, 5.0, ref.length(), 0.0, CollisionFn(), &plan, &info, true));
@@ -738,7 +745,7 @@ TEST(RaceLeastViolation, RoverThatCannotStayOnTheTrackGetsLessExcursionThanThePl
   const Trajectory plain = planner.plan(ref, st, 5.0, ref.length(), CollisionFn(), &stats);
   ASSERT_TRUE(plain.valid);
   const double plain_exc = laneExcursion(plain, path, st.s, 2.2);
-  std::printf("heading out at 0.18 m: least violation reaches %.3f m, plan() %.3f m\n", least, plain_exc);
+  std::printf("heading out at 0.159 m: least violation reaches %.3f m, plan() %.3f m\n", least, plain_exc);
   EXPECT_LT(least, plain_exc);
 }
 
@@ -759,9 +766,9 @@ TEST(RaceLeastViolation, RoverThatCannotStayOnTheTrackAndIsBeyondEveryReachStill
   FrenetState st;
   st.s = 7.0;
   st.v = 1.8;
-  st.d = 0.18 - path.at(st.s);
+  st.d = 0.159 - path.at(st.s);   // 0.18 before 2026-12-17 (see the tests before)
   st.dd = 0.25;
-  ASSERT_LT(0.18, rp.lane_limit_m);
+  ASSERT_LT(0.159, rp.lane_limit_m);
   Trajectory plan;
   RacePlanInfo info;
   ASSERT_TRUE(planner.planRace(rp, path, ref, st, 5.0, ref.length(), 0.0, CollisionFn(), &plan, &info, true));
@@ -777,7 +784,7 @@ TEST(RaceLeastViolation, RoverThatCannotStayOnTheTrackAndIsBeyondEveryReachStill
   const Trajectory plain = planner.plan(ref, st, 5.0, ref.length(), CollisionFn(), &stats);
   ASSERT_TRUE(plain.valid);
   const double plain_exc = laneExcursion(plain, path, st.s, 2.2);
-  std::printf("heading out at 0.18 m, beyond every reach: least violation reaches %.3f m, plan() %.3f m\n",
+  std::printf("heading out at 0.159 m, beyond every reach: least violation reaches %.3f m, plan() %.3f m\n",
     least, plain_exc);
   EXPECT_LT(least, plain_exc);
 }

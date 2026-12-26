@@ -34,7 +34,7 @@ story:
       goal: succeeded
       stop_error:
         along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
-        across_m: 0.223    # geometry: body between the lines on a straight, 0.325 - 0.015 - 0.087
+        across_m: 0.202    # geometry: body between the lines on a straight, 0.325 - 0.015 - 0.108
         yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
       top_speed:
         # PX4's steady speed error is within 2 % (2026-12-11 tuning). Physically possible at
@@ -47,9 +47,10 @@ story:
 expect:
   lane_deviation:
     # Geometry: lane centre to line centre 0.325 m, line half width 0.015 m, rover half
-    # width 0.087 m, the front swings out 0.026 m in the 1.0 m hairpin
-    # (sqrt(1.087^2 + 0.237^2) - 1.087): 0.197 m.
-    max_m: 0.197
+    # width 0.108 m, the front swings out 0.026 m in the 1.0 m hairpin
+    # (sqrt(1.108^2 + 0.237^2) - 1.108, rounded up): 0.176 m. (0.197 m with the half width
+    # 0.087 m before 2026-12-17.)
+    max_m: 0.176
     # No p95 limit: the user decided on 2026-12-14 that a race need not keep the lane centre (the
     # race line is up to 0.10 m beside it); the room is the track's edge, max_m.
   backward_m: 0.02         # lead's own rule: a forward drive does not reverse

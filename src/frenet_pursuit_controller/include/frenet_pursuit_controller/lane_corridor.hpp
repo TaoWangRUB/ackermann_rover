@@ -41,6 +41,14 @@ struct LaneBorrowParams
   bool enabled{false};
   /// Step of the end offset grid across the corridor.
   double lateral_sample_step_m{0.05};
+  /// Step of the fine fallback's end offsets (endOffsetsFine): only when the oncoming lane is
+  /// allowed and no candidate on the grid above that ends outside the own lane is valid, end
+  /// offsets this far apart are tried between the grid's points beside its outermost one. A step hits every window of valid end
+  /// offsets at least as wide as itself; the window measured where the grid found none was
+  /// 0.008 m wide (2026-12-19, the backward half circle at 0.025 s seed 3: free of the band from
+  /// 0.428 m, inside the corridor up to 0.436 m). 0, or not finer than lateral_sample_step_m:
+  /// no fallback.
+  double lateral_fine_step_m{0.005};
   /// Lane width, line centre to line centre; 0 or less: unknown, no corridor.
   double lane_width_m{0.0};
   double line_width_m{0.0};
@@ -51,7 +59,7 @@ struct LaneBorrowParams
   /// Body outline from base_link: front, rear, half width.
   double outline_front_m{0.237};
   double outline_rear_m{0.066};
-  double outline_half_width_m{0.087};
+  double outline_half_width_m{0.108};
   /// No borrowing on the last this many metres of the path.
   double no_borrow_before_path_end_m{1.0};
   /// The no-borrow zones are widened by this along the reference line at both ends.
@@ -184,6 +192,13 @@ public:
   /// End offsets k * lateral_sample_step_m for which the body parallel to the reference at
   /// station s lies inside the corridor, as (k, offset), k ascending; k = 0 always included.
   std::vector<std::pair<int, double>> endOffsets(const ReferenceLine & ref, double s) const;
+  /// The fine fallback's end offsets: every lateral_fine_step_m in the two grid cells beside the
+  /// outermost offset of endOffsets on the oncoming side (from one grid step inside it to one
+  /// grid step outside it), the grid's own points left out, for which the body parallel to the
+  /// reference at station s lies inside the corridor and outside the own lane; |offset|
+  /// ascending. Empty when the fine step is 0 or not finer than the grid's, or no such offset
+  /// exists (borrowing not allowed at s, or the corridor inactive).
+  std::vector<double> endOffsetsFine(const ReferenceLine & ref, double s) const;
   /// base_link offset range at station s for the body parallel to the reference (bisection).
   std::pair<double, double> baseBounds(
     const ReferenceLine & ref, double s, bool allow_borrow = true) const;

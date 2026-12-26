@@ -51,8 +51,10 @@ probes and for decision O2.
 - Probes: a script and session options for a kept RTAB-Map database; no change to what runs by default.
 - If built: `src/course_map` (a small node, the alignment file), `src/robot_bringup`,
   `src/rtabmap_bringup`, `scripts/start_sim_session.sh`. On the rover, a map of the hall that someone
-  drives and keeps. The units wipe RTAB-Map's database at every start today
-  (`scripts/systemd/units/rover-slam.service.in:21`).
+  drives and keeps. The units begin a new map at the first start after power-on
+  and keep it over later restarts; the map before is moved to `.rtabmap/previous/`
+  (`scripts/rover_units/slam_map.sh`, `ROVER_RTABMAP_DELETE_DB=boot` in
+  `scripts/systemd/units/rover-slam.service.in:24`).
 - Builds on `make-marker-free-start-default`: its course without markers gives the probes a hall
   without marker plates.
 - Not tested on the rover.

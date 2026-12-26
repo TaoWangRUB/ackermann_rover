@@ -14,6 +14,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -49,8 +50,9 @@ constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 // Course geometry (lane width 0.40 m, lines 0.02 m), from the own lane's centre.
 constexpr double kCentreLineFace = 0.19;      // inner face of the centre line
 constexpr double kOncomingEdgeFace = 0.59;    // inner face of the oncoming lane's edge line
-// base_link offset with the body inside its own lane on a straight (0.17 - 0.087).
-constexpr double kOwnLaneBase = 0.083;
+// base_link offset with the body inside its own lane on a straight (0.17 - 0.108; 0.083 with the
+// half width 0.087 m used until 2026-12-17).
+constexpr double kOwnLaneBase = 0.062;
 
 SimConfig measuredPlant(unsigned seed, double period_s)
 {
@@ -259,6 +261,8 @@ struct Pass
   int held_stops{0};                 // plans during a borrow that stopped on the held trajectory
   int way_back_refusals{0};          // ways back refused because they had a pose in the band
   int move_out_band_refusals{0};     // moves out refused because they had a pose in the band
+  int fine_fallbacks{0};             // plans in which the fine fallback's end offsets were tried
+  int fine_taken{0};                 // plans that took one of them
   // Standing still (true speed below 0.01 m/s) during a borrow: for how long, where it first
   // stood, and the smallest clearances to the boxes while it stood.
   double stood_in_borrow_s{0.0};
@@ -963,6 +967,8 @@ Pass drive(Scenario sc, const SimConfig & cfg, World world, double s_box_far = 1
       out.held_stops += r.held_stop ? 1 : 0;
       out.way_back_refusals += r.plan_stats.way_back_band_refusals;
       out.move_out_band_refusals += r.plan_stats.move_out_band_refusals;
+      out.fine_fallbacks += r.plan_stats.fine_fallbacks;
+      out.fine_taken += r.plan_stats.fine_taken;
       out.max_cmd_v = std::max(out.max_cmd_v, r.v);
       out.borrow_starts += r.borrow_started ? 1 : 0;
       out.backs += r.back_in_lane ? 1 : 0;
@@ -1108,6 +1114,11 @@ Pass drive(Scenario sc, const SimConfig & cfg, World world, double s_box_far = 1
       const double dc = signedOffset(truth[nearestTrue(truth, c.x, c.y, h)], c.x, c.y);
       out.end_corner = std::isnan(out.end_corner) ? dc : std::max(out.end_corner, dc);
     }
+  }
+  // Only for runs in which the fine fallback was tried (the run's own lines follow).
+  if (out.fine_fallbacks > 0) {
+    std::printf("[fine fallback] tried in %d plans, taken in %d; d_end max %.3f, end s %.2f\n",
+      out.fine_fallbacks, out.fine_taken, out.max_d_end, out.end_s);
   }
   return out;
 }
@@ -1401,11 +1412,12 @@ BesideCase besideTheLane(const std::string & label, double lane_y, double face_y
 // clears it there), where an offset inside the own lane keeps the band free: passed in the lane,
 // no borrow. (With the 0.22 m circle and its 0.02 m band the cells were 0.21 m right of the
 // centre, touched by the circle from the centre and clear of the band 0.05 m left of it; with the
-// footprint (side 0.137 m) the cells are clear from the centre and inside the band, 0.10 m.)
+// footprint (side 0.158 m; 0.137 m with the half width 0.087 m used until 2026-12-17) the cells
+// are clear from the centre and inside the band, 0.10 m.)
 TEST(LaneBorrow, PassesABoxBesideTheLaneWithinTheLane)
 {
-  // The lethal cells 0.21 m right of the lane centre: the footprint (side 0.137 m) clears them
-  // from the centre, the band (0.237 m) does not; 0.05 m left of the centre the band is free.
+  // The lethal cells 0.21 m right of the lane centre: the footprint (side 0.158 m) clears them
+  // from the centre, the band (0.258 m) does not; 0.05 m left of the centre the band is free.
   const BesideCase c = besideTheLane("beside", 0.01, -0.21);
   ASSERT_DOUBLE_EQ(c.first_free, 0.0);
   ASSERT_DOUBLE_EQ(c.first_band_free, 0.05);
@@ -1432,7 +1444,7 @@ TEST(LaneBorrow, PassesABoxBesideTheLaneWithinTheLane)
 // free.
 TEST(LaneBorrow, BorrowsWhenTheLaneLeavesNoRoomBesideABox)
 {
-  // The lethal cells 0.06 m right of the lane centre: the footprint (side 0.137 m) touches them
+  // The lethal cells 0.06 m right of the lane centre: the footprint (side 0.158 m) touches them
   // from every offset inside the own lane (with the 0.22 m circle: cells 0.16 m right).
   const BesideCase c = besideTheLane("beside, borrow", 0.01, -0.06);
   ASSERT_GT(c.first_free, kOwnLaneBase);
@@ -1455,8 +1467,8 @@ TEST(LaneBorrow, BorrowsWhenTheLaneLeavesNoRoomBesideABox)
 // band, closer to the box than the clearance. Documents what happens.
 TEST(LaneBorrow, PassesInItsLaneInsideTheBandWhenTheLaneIsNotBlocked)
 {
-  // The lethal cells 0.11 m right of the lane centre: the footprint (side 0.137 m) touches them
-  // from the centre and is free 0.05 m left of it, by 0.023 m, inside the band (with the 0.22 m
+  // The lethal cells 0.11 m right of the lane centre: the footprint (side 0.158 m) touches them
+  // from the centre and is free 0.05 m left of it, by 0.002 m (0.023 m with the side 0.137 m), inside the band (with the 0.22 m
   // circle: cells 0.15 m right, lane centre at y 0.03).
   const BesideCase c = besideTheLane("inside the band", 0.01, -0.11);
   ASSERT_DOUBLE_EQ(c.first_free, 0.05);
@@ -1878,11 +1890,13 @@ TEST(LaneBorrow, FootprintAlreadyInContactStaysStopped)
   Scenario sc = straight(8.0);
   sc.t_max = 15.0;
   World world;
-  // The cell x 0.00..0.05, y -0.15..-0.10: the footprint's right side (0.087 m + the padding)
-  // lies in it, the body 0.013 m clear of it (with the 0.22 m circle the cell was y -0.20..-0.15).
-  ASSERT_GT(obstacles::footprint().half_width, 0.10);
-  ASSERT_LT(obstacles::footprint().half_width, 0.15);
-  world.boxes.push_back(obstacles::box(0.025, -0.125, 0.0, 0.04, 0.04));
+  // The cell x 0.00..0.05, y -0.20..-0.15: the footprint's right side (0.108 m + the padding)
+  // lies in it, the body 0.042 m clear of it. (With the half width 0.087 m used until 2026-12-17
+  // the cell was y -0.15..-0.10, the body 0.013 m clear; with the 0.22 m circle y -0.20..-0.15.)
+  ASSERT_GT(obstacles::footprint().half_width, 0.15);
+  ASSERT_LT(obstacles::footprint().half_width, 0.20);
+  ASSERT_LT(obstacles::kHalfWidth, 0.15);
+  world.boxes.push_back(obstacles::box(0.025, -0.175, 0.0, 0.04, 0.04));
   for (const double period : kPeriods) {
     const Pass p = drive(sc, withBorrow(measuredPlant(1, period), {}), world);
     printPass("[in contact] " + periodLabel(period, 1), p);
@@ -2199,7 +2213,9 @@ TEST(LaneBorrow, FallbackStopsBeforeTheRoadsEdge)
   PlannerBench b(cfg);
   FrenetState start;
   start.s = 1.0;
-  start.d = -0.06;
+  // -0.039: the front corner about 0.03 m beyond the corridor, as -0.06 was with the half width
+  // 0.087 m used until 2026-12-17 (shifted by the 0.021 m the body grew).
+  start.d = -0.039;
   start.dd = -0.25;
   start.v = 0.30;
   const double at_start = b.corridor.excess(b.ref, start.s, start.d, start.dd, true);
@@ -3973,6 +3989,17 @@ GiveUpTotals afterTheJ2Turn(
   sc.route = hall::route({"loop/F0", "J1/through_left", "cross/F0", "J2/side_left", "loop/F4"});
   sc.t_max = t_max;
   const double s_turn_end = 2.6 + 1.7279 + 2.2 + 1.7279;
+  // By hand (GIVEUP_MARKERS=1): the plates of the course's markers 7 to 10 (hall.yaml; 0.30 m wide,
+  // facing as given, 0.02 m thick here), which stand beside the top straight in the simulator.
+  std::vector<obstacles::Rect> plates;
+  if (std::getenv("GIVEUP_MARKERS") && std::atoi(std::getenv("GIVEUP_MARKERS")) != 0) {
+    const double deg = M_PI / 180.0;
+    for (const auto & [mx, my, facing] : std::vector<std::array<double, 3>>{
+        {-1.00, 3.05, -59.9}, {-1.00, 1.40, 57.3}, {-2.75, 2.75, -21.3}, {-2.75, 1.30, 28.3}})
+    {
+      plates.push_back(obstacles::box(mx, my, facing * deg, 0.02, 0.30));
+    }
+  }
   GiveUpTotals tot;
   for (const int mode : {0, 1, 2}) {
     const bool known = mode == 0;
@@ -4004,6 +4031,7 @@ GiveUpTotals afterTheJ2Turn(
             world.late_box = box;
             world.appear_at_s = s_near - appear_gap;
           }
+          world.boxes.insert(world.boxes.end(), plates.begin(), plates.end());
           world.diagnose_give_up = true;
           world.label = trace;
           Pass p = drive(sc, withBorrow(config(seed, period)), world, s_near + 0.2);
@@ -4465,8 +4493,12 @@ TEST_F(LaneBorrowSimSpeed, DISABLED_GiveUpLateBoxSweep)
 // 2.4 m after J2's left turn, known from the start and seen by the camera model.
 TEST_F(LaneBorrowSimSpeed, DISABLED_GiveUpAfterTheJ2Turn)
 {
+  const double from = std::getenv("GIVEUP_AFTER_FROM") ?
+    std::atof(std::getenv("GIVEUP_AFTER_FROM")) : 1.8;
+  const double to = std::getenv("GIVEUP_AFTER_TO") ? std::atof(std::getenv("GIVEUP_AFTER_TO")) :
+    2.4;
   expectGiveUpAcceptance(afterTheJ2Turn("sim",
-    [](unsigned seed, double period) {return plantFromEnv(simSpeed(seed, period));}, 1.8, 2.4,
+    [](unsigned seed, double period) {return plantFromEnv(simSpeed(seed, period));}, from, to,
     giveUpSeeds(), 35.0));
 }
 
@@ -5898,18 +5930,30 @@ TEST_F(LaneBorrowSimSpeed, SightForOncomingTrafficWaitsOnTheHallGeometries)
   }
 }
 
-// Where the camera sees far enough the sight lets the pass go: the 14 m straight with the
-// camera's view reaching 6 m (a test camera; the stack's view stays 2.5 m): the rover passes.
+// Where the camera sees far enough the sight lets the pass go: the 14 m straight, a test camera
+// whose view reaches 12 m (the stack's view stays 2.5 m), from where the rover waits that is the
+// straight's end, and the box at the kerb (its right face on the lane's right edge; the 0.20 m
+// beside it are less than the rover's 0.216 m, so the lane stays blocked): the rover passes.
+// Measured 2026-12-19 at the rover's width (0.216 m since 6bbf2b8, 0.174 m before), box x
+// view: a box in the lane's middle hides the far end of the stretch from the commit point (the
+// cells at the oncoming lane's inner edge 5.5-6 m ahead) with a 6 m or a 12 m view, and the rover
+// waits there; at the kerb the stretch reaches 10.3 m along the path, beyond a 6 m view from the
+// commit point (about 3.8 m), and it waits too. Only the kerb box seen to 12 m shows a pass.
 TEST_F(LaneBorrowSimSpeed, SightForOncomingTrafficPassesWhereItSeesFarEnough)
 {
   for (const double period : kPeriods) {
     Scenario sc = straight(14.0);
     sc.t_max = 40.0;
     camera::CameraParams cam;
-    cam.view_max_range_m = 6.0;
+    cam.view_max_range_m = 12.0;
+    // The seen space's window as the plugin sizes it, the costmap's longer side (the model's
+    // x -6..18 m): the default 160 cells (8 m) are shorter than a 12 m view, and cells 8 m apart
+    // would share a slot.
+    cam.window_cells = 480;
     const Pass p = drive(sc, withSight(withBorrow(simSpeed(1, period), {})),
-        cameraWorld({obstacles::box(5.0, 0.0, 0.0, 0.2, 0.2)}, true, cam), 5.1);
-    printOncomingRun("sight 0.5 m/s, view 6 m, 14 m straight " + periodLabel(period, 1), p);
+        cameraWorld({obstacles::box(5.0, -0.10, 0.0, 0.2, 0.2)}, true, cam), 5.1);
+    printOncomingRun("sight 0.5 m/s, view 12 m, kerb box, 14 m straight " +
+      periodLabel(period, 1), p);
     SCOPED_TRACE(period);
     EXPECT_TRUE(p.r.finished);
     EXPECT_FALSE(touches(p));

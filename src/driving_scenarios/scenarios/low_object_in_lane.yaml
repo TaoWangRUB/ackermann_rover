@@ -1,5 +1,5 @@
 # A low object in the lane. A light box 0.30 x 0.30 m, 0.08 m high, lies on the outer lane where
-# the rover drives at its top speed. It is below the depth scan's plane (0.146 m above the floor,
+# the rover drives at its top speed. It is below the depth scan's plane (0.162 m above the floor,
 # /scan) and below the collision monitor's min_height (0.15 m); the simulator profile's local
 # costmap sees it through its low-object layer on the depth camera's point cloud (known-gaps gap
 # 2: low_obstacle_layer in nav2_params_sim_speed.yaml, 0.04 to 0.30 m above the floor). The
@@ -79,7 +79,7 @@ story:
       goal: succeeded
       stop_error:
         along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
-        across_m: 0.089    # geometry: body between the lane's lines in the 2.0 m curves
+        across_m: 0.068    # geometry: body between the lane's lines in the 2.0 m curves
         yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
 expect:
   # Lead's own rule: the rover must stay upright, as on the flat hall floor (the runner's

@@ -605,8 +605,12 @@ private:
     }
     odom_timer_ = create_wall_timer(
       std::chrono::duration<double>(1.0 / std::max(tf_rate_hz, 0.1)), [this]() {on_odom_timer();});
+    // start_mode markers with the markers off is the rover's plain start (the launch passes no
+    // start_mode then): there is no start position, and the log says so instead of naming markers.
+    const std::string start_text = start_mode_ == "markers" && !use_markers_ ?
+      "none (unknown until a place or a pose is given)" : start_mode_;
     RCLCPP_INFO(get_logger(), "position: start_mode %s, markers %s, pose on %s, initial pose on %s, lane status "
-      "%s, pose file %s", start_mode_.c_str(), use_markers_ ? "in use" : "not in use", pose_topic_.c_str(),
+      "%s, pose file %s", start_text.c_str(), use_markers_ ? "in use" : "not in use", pose_topic_.c_str(),
       initial_pose_topic_.empty() ? "(off)" : initial_pose_topic_.c_str(),
       lane_status_topic_.empty() ? "(off)" : lane_status_topic_.c_str(),
       pose_file_.empty() ? "(off)" : pose_file_.c_str());

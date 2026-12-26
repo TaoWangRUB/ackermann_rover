@@ -386,7 +386,7 @@ worst. Whatever happens, the runner cancels the goal, disarms PX4 and removes it
 ### The scenarios
 
 Most scenarios also check, from start to end: the goal is reached within 0.10 m along and
-0.089 m across its target and 20 deg in heading; the rover never drives more than 0.02 m
+0.068 m across its target and 20 deg in heading; the rover never drives more than 0.02 m
 backwards; its course position stays confirmed; roll and pitch stay within 5 deg. The table
 gives the limits particular to each. Distances to the lane centre are taken at the rear axle
 centre (`base_link`); "clearance" is the gap between the rover's body outline and a box;
@@ -399,7 +399,7 @@ NCAP, ISO 23374-1); the files are not those tests.
 | scenario | situation | what must happen |
 |---|---|---|
 | **Lane keeping and goals** (`rover` profile) | | |
-| `lane_keep_lap` | One lap of the loop on its outer lane: start, bays, back to the start. | Within 0.089 m of the lane centre all the time and within 0.05 m for 95 % of the lap; both goals reached. |
+| `lane_keep_lap` | One lap of the loop on its outer lane: start, bays, back to the start. | Within 0.068 m of the lane centre all the time and within 0.04 m for 95 % of the lap; both goals reached. |
 | `drive_and_stop` | Drive to the stop line of junction J2 (left turn at J1), wait 3 s, go on to the bays. | Stops before the line; moves less than 0.01 m while waiting; lane centre as in `lane_keep_lap`. |
 | **Refusals and cancel** (`rover` profile) | | |
 | `goal_refused_unconfirmed` | The localizer gets a start position 40 deg off, so the course position stays unconfirmed; then a lane goal is sent. | The goal is refused within 2 s (error code 91, "course position unconfirmed") and the rover moves less than 0.01 m; the right start position confirms it again. |
@@ -427,8 +427,8 @@ NCAP, ISO 23374-1); the files are not those tests.
 | `crossing_box_nearside` | A walker (0.10 x 0.10 x 0.30 m) crosses from the bays' side at 0.15 m/s, entering the rover's path when the rover is 2 m away at 2.0 m/s. | Stops for it in its lane (corners within 0.19 m) with at least 0.05 m clearance; then reaches its goal. |
 | `crossing_box_behind_parked` | As `crossing_box_nearside`, but the walker steps out from behind a van parked in bay P1. | As `crossing_box_nearside`. |
 | **Parking** | | |
-| `park_nose_in` | A goal in perpendicular bay A2, nose in. | Stands in the bay: within 0.123 m along, 0.103 m across, 28 deg; no reversing. |
-| `park_parallel` | A goal in parallel bay P1. | Stands in the bay: within 0.17 m along, 0.073 m across, 19 deg (reversing allowed). |
+| `park_nose_in` | A goal in perpendicular bay A2, nose in. | Stands in the bay: within 0.123 m along, 0.082 m across, 22 deg; at most 0.149 m driven backward (one reverse arc first). |
+| `park_parallel` | A goal in parallel bay P1. | Stands in the bay: within 0.17 m along, 0.052 m across, 13 deg (reversing allowed). |
 
 Measured results are kept with the design documents, not here:
 [`openspec/changes/add-driving-scenarios/`](openspec/changes/add-driving-scenarios/design.md)

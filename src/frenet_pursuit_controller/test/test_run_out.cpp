@@ -101,7 +101,7 @@ struct Out
   double t_line{-1.0};
   double line_dist{0.0};
   double line_gap{0.0};
-  double t_band{-1.0};          ///< the walker's near face enters the band (0.137 m)
+  double t_band{-1.0};          ///< the walker's near face enters the band (0.158 m)
   double band_dist{0.0};
   double t_cmd_brake{-1.0};     ///< the speed command first falls below 1.95 m/s after t0
   double cmd_brake_dist{0.0};
@@ -486,7 +486,7 @@ TEST_F(RunOutClosedLoop, CrossingWalkerIsStoppedFor)
 namespace
 {
 
-/// The walker as nearside's: 0.42 m from the lane centre (0.233 m outside the band) on its side,
+/// The walker as nearside's: 0.42 m from the lane centre (0.212 m outside the band) on its side,
 /// until base_link is ahead_m before it. box_after_m > 0: a 0.20 m box stands in the own lane, its
 /// centre that far beyond the walker's.
 Crossing borrowCrossing(double side, double ahead_m, double box_after_m = 0.0)

@@ -187,13 +187,27 @@ ARGUMENTS = [
         'depth_camera_info_topic', default_value='/l515/camera_info',
         description='imu topic from sensor'),
 
+    # /scan's own depth input. RTAB-Map needs the depth aligned to the colour image (one pixel
+    # grid for features and depth); depthimage_to_laserscan needs only a depth image and its own
+    # camera_info. On the rover the aligned depth carries the colour frame's time and stalls with
+    # the colour stream (2026-12-17: 25-46 % of aligned depth images carried a stale colour
+    # stamp, up to 23 s old), so robot_bringup gives the scan the camera's own depth image.
+    DeclareLaunchArgument(
+        'scan_depth_image_topic', default_value='',
+        description='Depth image depthimage_to_laserscan makes /scan from. Empty = '
+                    'depth_image_topic (the one RTAB-Map gets).'),
+
+    DeclareLaunchArgument(
+        'scan_depth_camera_info_topic', default_value='',
+        description='camera_info of scan_depth_image_topic. Empty = depth_camera_info_topic.'),
+
     DeclareLaunchArgument(
         'scan_frame', default_value='ackermann/base_link',
         description='frame_id of /scan (depthimage_to_laserscan output_frame). That node takes the '
                     'ranges in the depth camera\'s horizontal image plane and only writes this name '
                     'into the message, so it must be the level body frame of the camera that took '
-                    'the depth image: origin at the camera, x forward (e.g. d435i_depth_frame in '
-                    'simulation, d435i_color_frame on the rover with depth aligned to colour). '
+                    'the depth image: origin at the camera, x forward (e.g. d435i_depth_frame for '
+                    'the camera\'s own depth image, d435i_color_frame for depth aligned to colour). '
                     'robot_bringup derives it from depth_camera. The default ackermann/base_link is '
                     'the old labelling (every scan point drawn as if the camera sat at base_link) '
                     'and stays only for callers that do not pass it.'),
@@ -673,16 +687,29 @@ def generate_launch_description() -> LaunchDescription:
             'use_sim_time': use_sim_time,
         }],
         remappings=[
-            ('depth', LaunchConfiguration('depth_image_topic')),
-            ('depth_camera_info', LaunchConfiguration('depth_camera_info_topic')),
+            ('depth', PythonExpression([
+                '"', LaunchConfiguration('scan_depth_image_topic'), '" or "',
+                LaunchConfiguration('depth_image_topic'), '"'])),
+            ('depth_camera_info', PythonExpression([
+                '"', LaunchConfiguration('scan_depth_camera_info_topic'), '" or "',
+                LaunchConfiguration('depth_camera_info_topic'), '"'])),
             ('scan', '/scan'),
         ],
     )
     
-    # Obstacle detection with the camera for nav2 local costmap.
+    # The depth camera's point cloud (/camera/cloud) and its floor/obstacle split run only with a
+    # simulated clock (the simulator, bag replays). The simulation's speed and race Nav2 settings
+    # mark obstacles from /camera/cloud (nav2_params_sim_speed.yaml, nav2_params_sim_race.yaml);
+    # /camera/obstacles and /camera/ground have no reader anywhere. On the rover nothing reads
+    # either node: Nav2 takes /scan and the blind-zone hold (nav2_params.yaml), RTAB-Map builds its
+    # grid from the RGB-D images it gets itself (Grid/Sensor 1, no cloud subscription). There they
+    # only took CPU from the board, whose saturation stalls the depth camera
+    # (scripts/rover_units/in_container.sh); how much was not measured on the Xavier (on the Nano,
+    # where depth is aligned at about 3/s, each stayed under 9 % of a core).
     # First, we need to convert depth image to a point cloud.
     rgbd_to_points = Node(
         package='rtabmap_util', executable='point_cloud_xyz', output='screen',
+        condition=IfCondition(use_sim_time),
         parameters=[{'decimation': 2,
                      'max_depth': 20.0,
                      'voxel_size': 0.02,
@@ -706,6 +733,7 @@ def generate_launch_description() -> LaunchDescription:
     }
     obstacle_detection = Node(
         package='rtabmap_util', executable='obstacles_detection', output='screen',
+        condition=IfCondition(use_sim_time),
         parameters=[obstacle_parameters],
         remappings=[('obstacles', '/camera/obstacles'),
                     ('ground', '/camera/ground')])

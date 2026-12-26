@@ -36,6 +36,8 @@ Branch: `task/motion-control-tuning`. See `design.md` for the contracts.
 - [x] 5.2 `supervisor_policy.py`: ladder and rules without I/O, unit tests with a fake clock.
 - [x] 5.3 `supervisor.py`, `health_feed.py`, `rover-supervisor.service`; state file; dry-run and pause.
 - [x] 5.4 Installer and `status.sh` know the supervisor and the new settings.
+- [x] 5.5 Tracking camera row "no odometry, not too dark" (45 s, 2 per hour, the T265 group action), counted only after the T265 delivered odometry once since its (re)start; several rows per part in the engine; tests. From the rover's 2026-12-17 stall (odometry stopped in normal light, IMU publisher stayed, a "Cameras" restart cured it).
+- [ ] 5.6 Seen on the rover: the supervisor restarts the T265 group by itself after a stall of its odometry in normal light, and does nothing in a dark room.
 
 ## 6. Away from home
 
@@ -51,6 +53,25 @@ Branch: `task/motion-control-tuning`. See `design.md` for the contracts.
 - [x] 6b.4 rover_monitor: command `rover/cmd/network` (refused while armed), request file, vehicle file, `RoverHealth.network`.
 - [x] 6b.5 Control Center: gate, gateway topic, Network card with confirm step and countdown; mirror bridge carries `rover/cmd/network`.
 - [ ] 6b.6 Rover, disarmed: install in `auto` (stays on home Wi-Fi), switch to the rover network from the page, a phone joins `rover` and opens 10.43.0.1:8080, switch back; revert after 180 s without a device. Done 2026-11-22: installed in `auto`, the rover stayed on PangMi (rule 3), both pages show the network status, a `set_network_mode auto` from the page went page -> rover_monitor (ack 72 ms) -> service (`last_result=ok`). Pending: the phone test (the user does it later), i.e. whether NetworkManager 1.22 runs the access point on the 8265's wlan0.
+
+## 6c. Restart from the page (design D8)
+
+- [x] 6c.1 Contract: `Restart`, `CMD_RESTART` in both protos; request file and scope table in design D8.
+- [x] 6c.2 Supervisor: `RESTART_SCOPES`, `parse_restart_request`, `Policy.request` (refusals, no try used), `restart.request` taken by supervisor.py; tests.
+- [x] 6c.3 rover_monitor: command `rover/cmd/restart` with its refusals (`restart_request.cpp`), `hold` parsed from the state file; tests.
+- [x] 6c.4 Control Center: gate, gateway type and topic, Restart card with confirm step (`restart.js`), the rover's answer as a toast, fixture with the gate's answer; mirror bridge carries `rover/cmd/restart`.
+- [x] 6c.6 Page restarts reset systemd's start rate limit (`reset-failed`) of the units they start, right before the start; the supervisor's own actions keep the limit. From the rover on 2026-12-17 15:10: a navigation restart hit rover-nav2's start limit and left Nav2 down. Tests.
+- [x] 6c.7 The map is kept over a restart and new after power-on, the old one backed up (`slam_map.sh`, design D8 "The map over a restart"); tests.
+- [ ] 6c.8 Seen on the rover: a restart of mapping keeps the map and joins it, a power-on starts a new one. Seen on bulbasaur 2026-12-20 (disarmed, standing): the first start after the update moved the old map to `.rtabmap/previous/` and began a new one; a restart of mapping asked through the supervisor kept the map (1 place before, 2 after). Open: joining the kept map (the rover has to drive for that) and a real power-on.
+- [ ] 6c.5 Tried on the rover, disarmed: each scope from the page (cameras, mapping, navigation), a refusal while armed, the readiness strip during the restart.
+
+## 6d. Colour exposure and gain from the page (design D9)
+
+- [x] 6d.1 Contract: `ColorExposure` in `CamStatus`, `SetCameraExposure`, `CMD_SET_CAMERA_EXPOSURE` in both protos; settings file in design D9.
+- [x] 6d.2 realsense_camera_node: limits from the camera (capped at one frame period), range check in the parameter callback, gain 0 applied, settings file read at start; tests (`color_exposure.hpp`).
+- [x] 6d.3 rover_monitor: reads the driver's parameters for the health message, command `rover/cmd/camera_exposure` with its refusals (`camera_exposure.cpp`), settings file written; tests.
+- [x] 6d.4 Control Center: gate, gateway type and topic, exposure fields on the Cameras card (`camera_exposure.js`), the rover's answer as a toast, fixture with the gate's answer; mirror bridge carries `rover/cmd/camera_exposure`.
+- [ ] 6d.5 Tried on the rover, disarmed: the D435i's reported range and limits, a change from the page in a dim room (brightness on the card follows), a refusal while armed, a restart of the cameras keeps the setting.
 
 ## 7. Verification
 
@@ -85,7 +106,11 @@ Branch: `task/motion-control-tuning`. See `design.md` for the contracts.
   including map and navigation, which do not block.
 - TOO_DARK has no hysteresis; a room near the threshold would flip.
 - The T265 IMU check in cam_probe means "a publisher exists", not "data
-  flows", so the supervisor's tracking camera row rarely triggers.
+  flows", so the supervisor's "no IMU data" row rarely triggers. On
+  2026-12-17 the T265 stopped sending odometry with its IMU publisher still
+  there and the row stayed quiet; the "no odometry" row (5.5) covers that
+  case, from the monitor's odometry flag (data within 0.5 s), not the IMU's.
+  Corrected 2026-12-19 (fix/t265-imu-liveness): the IMU check now means messages arrived within imu_timeout_ms (2500 ms), so the row fires on a T265 that stops sending.
 - A dead dev container is not restarted by the supervisor
   (rover-container is a oneshot unit).
 - Mode node stopped while the PX4 link is down (rover-px4-bringup Requires

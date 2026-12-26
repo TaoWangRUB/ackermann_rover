@@ -268,6 +268,11 @@ std::string format_request(
          "\nrequested=" + std::to_string(requested_epoch_s) + "\n";
 }
 
+std::string one_line(const std::string & text, std::size_t max_bytes)
+{
+  return clean_text(text, max_bytes);
+}
+
 std::string format_vehicle_state(int64_t updated_epoch_s, bool armed, bool px4_connected)
 {
   return "updated=" + std::to_string(updated_epoch_s) +

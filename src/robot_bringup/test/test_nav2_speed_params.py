@@ -1,6 +1,7 @@
 """robot_bringup.launch.py hands nav2_speed_params to Nav2 as speed_params, empty unless given,
 and the rover's boot units do not give it; the same for
-drive_mode (manual unless given; Nav2 and the monitor get it). Nothing is started."""
+drive_mode (manual unless given; Nav2 and the monitor get it) and controller_log_level (empty
+unless given; Nav2 gets it). Nothing is started."""
 
 import glob
 import importlib.util
@@ -127,6 +128,12 @@ def test_drive_mode_is_manual_by_default():
     assert list(argument.choices) == ['manual', 'speed_rate']
     assert nav2_argument({}, 'drive_mode') == 'manual'
     assert monitor_argument({}, 'drive_mode') == 'manual'
+
+
+def test_nav2_gets_the_controller_log_level():
+    # Empty unless given (then the controller server logs at log_level like the rest of Nav2).
+    assert nav2_argument({}, 'controller_log_level') == ''
+    assert nav2_argument({'controller_log_level': 'debug'}, 'controller_log_level') == 'debug'
 
 
 def test_nav2_and_the_monitor_get_the_drive_mode_when_given():

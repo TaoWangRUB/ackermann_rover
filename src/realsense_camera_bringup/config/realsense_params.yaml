@@ -51,7 +51,11 @@ realsense_camera_node:
     # RGB sensor controls
     # =========================================================================
     rgb_camera.enable_auto_exposure: false
-    rgb_camera.exposure: 200       # microseconds (e.g. 200 = 0.2ms)
+    # D400 colour sensor: units of 100 microseconds, not microseconds
+    # (librealsense src/ds5/ds5-color.cpp; include/realsense_camera_bringup/
+    # color_exposure.hpp), e.g. 200 = 20 ms. The depth exposure below is in
+    # microseconds.
+    rgb_camera.exposure: 200
     rgb_camera.gain: 128
 
     # =========================================================================

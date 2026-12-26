@@ -18,6 +18,18 @@ except ImportError:
     logger.warning("influxdb-client not installed — InfluxDB writing disabled")
 
 
+def _point(measurement: str, rover: str | None) -> Any:
+    """A point, tagged with the rover in multi-rover mode.
+
+    The anonymous rover of single-rover mode gets no tag, so the series of a
+    Control Center without a `rovers` list stay the series they are today.
+    """
+    point = Point(measurement)
+    if rover is not None:
+        point.tag("rover", rover)
+    return point
+
+
 class InfluxDBWriter:
     """Writes rover telemetry to InfluxDB 2.x."""
 
@@ -62,11 +74,12 @@ class InfluxDBWriter:
             self._client.close()
         logger.info("InfluxDB writer stopped")
 
-    async def _on_health(self, data: Any = None, **kwargs: Any) -> None:
+    async def _on_health(self, data: Any = None, rover: str | None = None,
+                         **kwargs: Any) -> None:
         if not self._write_api:
             return
         try:
-            p = Point("rover_telemetry")
+            p = _point("rover_telemetry", rover)
             p.tag("source", "aggregator")
 
             # The rover's readiness verdict. Rover software that sends it also
@@ -75,7 +88,7 @@ class InfluxDBWriter:
 
             # Camera fields (one point per camera)
             for cam in data.cameras:
-                cam_p = Point("rover_cam_telemetry")
+                cam_p = _point("rover_cam_telemetry", rover)
                 cam_p.tag("source", "aggregator")
                 cam_p.tag("camera_id", cam.camera_id or "unknown")
                 cam_p.field("cam_connected", cam.connected)
@@ -132,12 +145,13 @@ class InfluxDBWriter:
         except Exception:
             logger.exception("InfluxDB telemetry write failed")
 
-    async def _on_alert(self, data: Any = None, **kwargs: Any) -> None:
+    async def _on_alert(self, data: Any = None, rover: str | None = None,
+                        **kwargs: Any) -> None:
         if not self._write_api:
             return
         try:
             for alert_id in data.active_alerts:
-                p = Point("rover_alerts")
+                p = _point("rover_alerts", rover)
                 p.tag("alert_id", alert_id)
                 p.field("severity", "ERROR" if "CRITICAL" in alert_id or
                         "DISCONNECTED" in alert_id or "LOST" in alert_id
@@ -147,11 +161,12 @@ class InfluxDBWriter:
         except Exception:
             logger.exception("InfluxDB alert write failed")
 
-    async def _on_cmd_ack(self, data: Any = None, **kwargs: Any) -> None:
+    async def _on_cmd_ack(self, data: Any = None, rover: str | None = None,
+                          **kwargs: Any) -> None:
         if not self._write_api:
             return
         try:
-            p = Point("rover_commands")
+            p = _point("rover_commands", rover)
             p.tag("cmd_id", data.cmd_id)
             p.field("cmd_type", data.cmd_type)
             p.field("ack_status", data.status)
@@ -161,11 +176,12 @@ class InfluxDBWriter:
         except Exception:
             logger.exception("InfluxDB command write failed")
 
-    async def _on_px4_hw(self, data: Any = None, **kwargs: Any) -> None:
+    async def _on_px4_hw(self, data: Any = None, rover: str | None = None,
+                         **kwargs: Any) -> None:
         if not self._write_api or not isinstance(data, dict):
             return
         try:
-            p = Point("rover_telemetry")
+            p = _point("rover_telemetry", rover)
             p.tag("source", "px4_hw_monitor")
             if "cpu_load_pct" in data:
                 p.field("px4_cpu_pct", data["cpu_load_pct"])

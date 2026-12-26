@@ -390,6 +390,35 @@ std::vector<std::pair<int, double>> LaneCorridor::endOffsets(
   return out;
 }
 
+std::vector<double> LaneCorridor::endOffsetsFine(const ReferenceLine & ref, double s) const
+{
+  std::vector<double> out;
+  const double step = params_.lateral_sample_step_m;
+  const double fine = params_.lateral_fine_step_m;
+  if (!active_ || fine <= 0.0 || fine >= step - 1e-9) {
+    return out;
+  }
+  // The outermost grid offset on the oncoming side (k = 0 is always one of them).
+  const auto coarse = endOffsets(ref, s);
+  const int k_out = params_.oncoming_left ? coarse.back().first : coarse.front().first;
+  const double side = params_.oncoming_left ? 1.0 : -1.0;
+  const double from = std::max(0.0, (std::abs(k_out) - 1) * step);
+  const double to = (std::abs(k_out) + 1) * step;
+  for (int i = 1; from + i * fine < to - 1e-9; ++i) {
+    const double a = from + i * fine;
+    // The grid's own points are the grid's candidates, not the fallback's.
+    const double on_grid = a / step;
+    if (std::abs(on_grid - std::round(on_grid)) < 1e-6) {
+      continue;
+    }
+    const double d = side * a;
+    if (contains(ref, s, d, 0.0, true) && !contains(ref, s, d, 0.0, false)) {
+      out.push_back(d);
+    }
+  }
+  return out;
+}
+
 std::pair<double, double> LaneCorridor::baseBounds(
   const ReferenceLine & ref, double s, bool allow_borrow) const
 {

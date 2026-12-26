@@ -944,6 +944,8 @@ std::optional<SupervisorState> parse_supervisor_state(const std::string & text)
       state.gave_up = clean_id_list(value);
     } else if (key == "waiting") {
       state.waiting = clean_id_list(value);
+    } else if (key == "hold") {
+      state.hold = clean_id(value);
     }
   }
   if (!have_updated || !is_known_supervisor_state(state.state)) {

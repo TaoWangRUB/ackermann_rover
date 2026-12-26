@@ -4,20 +4,29 @@
   /fake/status (std_msgs/String, reliable, transient local), as the localizer's status is;
 - /fake_lifecycle answers /fake_lifecycle/get_state with "active" (a lifecycle node's service
   without the lifecycle);
+- /fake_slow answers /fake_slow/get_state with "active" too, but holds its first request
+  for FIRST_ANSWER_S (longer than any test waits), as a request whose answer is lost; it runs
+  in a thread of its own so that the requests after the first are answered at once;
 - a static transform course -> map.
 Prints READY once everything is set up.
 """
 
 import sys
+import threading
+import time
 
 import rclpy
 from geometry_msgs.msg import TransformStamped
 from lifecycle_msgs.msg import State
 from lifecycle_msgs.srv import GetState
-from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor, SingleThreadedExecutor
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Int32, String
 from tf2_ros import StaticTransformBroadcaster
+
+# /fake_slow's first request gets its answer only after this long: for the tests, never.
+FIRST_ANSWER_S = 60.0
 
 
 def main():
@@ -42,6 +51,20 @@ def main():
         return res
 
     life.create_service(GetState, '/fake_lifecycle/get_state', get_state)
+
+    slow = rclpy.create_node('fake_slow')
+    first = threading.Lock()
+
+    def get_state_slow(req, res):
+        if first.acquire(blocking=False):   # never released: only the first request waits
+            time.sleep(FIRST_ANSWER_S)
+        return get_state(req, res)
+
+    slow.create_service(GetState, '/fake_slow/get_state', get_state_slow,
+                        callback_group=ReentrantCallbackGroup())
+    slow_ex = MultiThreadedExecutor(num_threads=2)
+    slow_ex.add_node(slow)
+    threading.Thread(target=slow_ex.spin, daemon=True).start()
 
     tf = StaticTransformBroadcaster(talker)
     t = TransformStamped()

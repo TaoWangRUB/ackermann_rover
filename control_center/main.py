@@ -21,6 +21,7 @@ from cc.dashboard_server import DashboardServer
 from cc.cmd_gateway import CommandGateway
 from cc.safety_gate import SafetyGate
 from cc.ack_tracker import AckTracker
+from cc.rovers import RoverRegistry
 
 logger = logging.getLogger("control_center")
 
@@ -28,6 +29,31 @@ logger = logging.getLogger("control_center")
 def load_config(path: str = "config/control_center.yaml") -> dict:
     with open(path) as f:
         return yaml.safe_load(f)
+
+
+def build_components(cfg: dict) -> dict:
+    """Every component, wired to one bus and one rover registry.
+
+    Raises ValueError (RegistryError included) when the configuration cannot
+    be used, for example a bad `rovers` list or a command topic that cannot
+    carry a rover id; the message names what is wrong.
+    """
+    registry = RoverRegistry.from_config(cfg)
+    bus = EventBus()
+    cache = TelemetryCache(bus, cfg.get("telemetry_cache", {}))
+    mqtt_rx = MQTTReceiver(bus, cfg.get("mqtt", {}), registry)
+    influx = InfluxDBWriter(bus, cfg.get("influxdb", {}))
+    notifier = AlertNotifier(bus, cfg.get("notifier", {}), registry)
+    safety = SafetyGate(cache, cfg.get("cmd_gateway", {}), registry)
+    gateway = CommandGateway(bus, mqtt_rx, safety, cfg.get("cmd_gateway", {}), registry)
+    ack_tracker = AckTracker(bus, cfg.get("cmd_gateway", {}))
+    dashboard_cfg = {**cfg.get("dashboard", {}), "ekf_origin": cfg.get("ekf_origin", {})}
+    dashboard = DashboardServer(bus, cache, gateway, ack_tracker, dashboard_cfg, registry)
+    return {
+        "registry": registry, "bus": bus, "cache": cache, "mqtt_rx": mqtt_rx,
+        "influx": influx, "notifier": notifier, "safety": safety, "gateway": gateway,
+        "ack_tracker": ack_tracker, "dashboard": dashboard,
+    }
 
 
 async def main() -> None:
@@ -40,18 +66,17 @@ async def main() -> None:
     cfg = load_config(config_path)
     logger.info("Loaded config from %s", config_path)
 
-    bus = EventBus()
-
     # Build components
-    cache = TelemetryCache(bus, cfg.get("telemetry_cache", {}))
-    mqtt_rx = MQTTReceiver(bus, cfg.get("mqtt", {}))
-    influx = InfluxDBWriter(bus, cfg.get("influxdb", {}))
-    notifier = AlertNotifier(bus, cfg.get("notifier", {}))
-    safety = SafetyGate(cache, cfg.get("cmd_gateway", {}))
-    gateway = CommandGateway(bus, mqtt_rx, safety, cfg.get("cmd_gateway", {}))
-    ack_tracker = AckTracker(bus, cfg.get("cmd_gateway", {}))
-    dashboard_cfg = {**cfg.get("dashboard", {}), "ekf_origin": cfg.get("ekf_origin", {})}
-    dashboard = DashboardServer(bus, cache, gateway, ack_tracker, dashboard_cfg)
+    try:
+        parts = build_components(cfg)
+    except ValueError as exc:
+        logger.error("Cannot start with %s: %s", config_path, exc)
+        sys.exit(2)
+    registry = parts["registry"]
+    mqtt_rx, influx, dashboard = parts["mqtt_rx"], parts["influx"], parts["dashboard"]
+    if registry.multi:
+        logger.info("Multi-rover mode: %s",
+                    ", ".join(f"{r.id} ({r.name})" for r in registry.rovers))
 
     # Graceful shutdown
     loop = asyncio.get_running_loop()

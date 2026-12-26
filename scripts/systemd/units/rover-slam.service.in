@@ -2,7 +2,8 @@
 Description=Rover: RTAB-Map SLAM (launches once odometry and D435i images flow)
 PartOf=rover-stack.target
 # Restarts with the T265 driver: its odometry starts again from zero, which
-# must not land in a running map.
+# must not land in a running map. The new start adds a section to the kept map
+# and joins the two when it recognises the place.
 PartOf=rover-t265.service
 Requires=rover-container.service
 # Wants, not Requires: a camera whose start failed must not fail SLAM for good
@@ -18,7 +19,9 @@ StartLimitBurst=4
 User=@USER@
 Group=@GROUP@
 WorkingDirectory=@REPO@
-Environment=ROVER_RTABMAP_DELETE_DB=true ROVER_REVERSIBLE_DRIVE=true
+# boot: a new map after power-on, kept over every later restart; true: new at
+# every start; false: always kept (scripts/rover_units/slam_map.sh).
+Environment=ROVER_RTABMAP_DELETE_DB=boot ROVER_REVERSIBLE_DRIVE=true
 EnvironmentFile=-/etc/default/rover-stack
 # Wait, with no time limit, until valid odometry and D435i images arrive, and
 # only then launch. Before, SLAM launched right away, waited 150 s for a map
@@ -27,10 +30,15 @@ EnvironmentFile=-/etc/default/rover-stack
 # starts by itself whenever odometry appears; `journalctl -u rover-slam` says
 # what it is waiting for.
 ExecStartPre=@REPO@/scripts/rover_units/unit_gate.sh slam --odom /t265/odom_base --message /d435i/color/camera_info:sensor_msgs/msg/CameraInfo
-ExecStart=@REPO@/scripts/rover_units/unit_exec.sh slam -- ros2 launch robot_bringup robot_bringup.launch.py use_gazebo:=false use_sim_time:=false depth_camera:=d435i hw_enable_t265:=true use_t265_odom:=true hw_cameras:=false hw_base:=false rtabmap:=true localization:=false delete_db_on_start:=${ROVER_RTABMAP_DELETE_DB} nav2:=false rviz:=false rtabmap_viz:=false rtabmap_vis_estimation_type:=1 rtabmap_vis_max_depth:=4.0 rtabmap_vis_min_inliers:=10 rtabmap_kp_detector_strategy:=6 jetson_profile:=true reversible_drive:=${ROVER_REVERSIBLE_DRIVE}
+# Moves the old map to .rtabmap/previous/ when a new one is due; RTAB-Map itself
+# never deletes a map (delete_db_on_start:=false below).
+ExecStartPre=-@REPO@/scripts/rover_units/slam_map.sh prepare
+ExecStart=@REPO@/scripts/rover_units/unit_exec.sh slam -- ros2 launch robot_bringup robot_bringup.launch.py use_gazebo:=false use_sim_time:=false depth_camera:=d435i hw_enable_t265:=true use_t265_odom:=true hw_cameras:=false hw_base:=false rtabmap:=true localization:=false delete_db_on_start:=false nav2:=false rviz:=false rtabmap_viz:=false rtabmap_vis_estimation_type:=1 rtabmap_vis_max_depth:=4.0 rtabmap_vis_min_inliers:=10 rtabmap_kp_detector_strategy:=6 jetson_profile:=true reversible_drive:=${ROVER_REVERSIBLE_DRIVE}
 ExecStartPost=@REPO@/scripts/rover_units/wait_for.sh topic /map nav_msgs/msg/OccupancyGrid --latched --timeout 150
 # ExecStopPost also runs when the start failed (ExecStop= does not).
+ExecStop=-@REPO@/scripts/rover_units/slam_map.sh stopping
 ExecStop=@REPO@/scripts/rover_units/unit_stop.sh slam
+ExecStopPost=-@REPO@/scripts/rover_units/slam_map.sh ended
 ExecStopPost=@REPO@/scripts/rover_units/unit_stop.sh slam
 # Ends an input wait that is still running when the unit is stopped.
 ExecStopPost=@REPO@/scripts/rover_units/unit_stop.sh slam-gate 5

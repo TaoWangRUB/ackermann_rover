@@ -196,14 +196,16 @@ local_costmap:
       # The footprint of every collision check (both costmaps, FollowLane, the collision monitor's
       # FootprintApproach and the behaviours through published_footprint): the body's outline from
       # base_link (the rear axle's centre; course_map/geometry.py from the URDF: front 0.237 m,
-      # rear 0.066 m, half width 0.087 m to the wheels' outer faces), grown by footprint_padding on
+      # rear 0.066 m, half width 0.108 m, the tyres' outer faces 0.107 m in the model and the kit's
+      # 216 mm, measured 2026-12-17; 0.087 m until then), grown by footprint_padding on
       # every side (Nav2's padFootprint). The padding covers the tracking error at the footprint's
-      # corners, the steered front wheels standing out of the side (up to 0.017 m at the curvature
-      # limit) and what Nav2's edge check can miss on the cells (openspec change
-      # add-lane-borrow-pass, design D6). Before 2026-12-11: robot_radius 0.22 with Nav2's default
-      # padding 0.01 (a 16-gon reaching 0.23 m ahead and to the sides, 0.143 m wider than the body).
+      # corners, the steered front wheels standing out of the side (up to 0.014 m at the curvature
+      # limit, inner wheel at 0.447 rad; 0.017 m with the old wheels) and what Nav2's edge check
+      # can miss on the cells (openspec change add-lane-borrow-pass, design D6). Before 2026-12-11:
+      # robot_radius 0.22 with Nav2's default padding 0.01 (a 16-gon reaching 0.23 m ahead and to
+      # the sides, 0.122 m wider than the body on each side).
       # The same outline and padding in the global costmap below.
-      footprint: "[[0.237, 0.087], [0.237, -0.087], [-0.066, -0.087], [-0.066, 0.087]]"
+      footprint: "[[0.237, 0.108], [0.237, -0.108], [-0.066, -0.108], [-0.066, 0.108]]"
       footprint_padding: 0.05
       plugins: ["obstacle_layer", "inflation_layer"]
       inflation_layer:
@@ -256,7 +258,7 @@ global_costmap:
       global_frame: map
       robot_base_frame: ackermann/base_link
       # The outline and padding of the local costmap (see there).
-      footprint: "[[0.237, 0.087], [0.237, -0.087], [-0.066, -0.087], [-0.066, 0.087]]"
+      footprint: "[[0.237, 0.108], [0.237, -0.108], [-0.066, -0.108], [-0.066, 0.108]]"
       footprint_padding: 0.05
       resolution: 0.05
       track_unknown_space: true
@@ -333,7 +335,18 @@ planner_server:
       non_straight_penalty: 1.05
       cost_penalty: 2.0
       retrospective_penalty: 0.015
-      lookup_table_size: 20.0
+      # Side (m) of the window around the goal whose Reeds-Shepp distances are computed in advance
+      # when the planner is configured (size x size/2 cells x angle bins). Outside it the search is
+      # guided by the obstacle heuristic alone (nav2_smac_planner node_hybrid.cpp). With Nav2's
+      # default 20.0 the table took 88 to 155 s to build on the Xavier, the largest part of Nav2's
+      # start (2026-12-17). 10.0 is a quarter of the table: 4.6 s against 17.6 s on the laptop, and
+      # in the simulator's hall the plans did not change (36 of 36 calls for goals 1.5 to 8.6 m
+      # away, paths within 3 cm of the 20.0 ones, planning times alike; log/nav2_lookup_table).
+      # On the Xavier (2026-12-17, two Nav2 starts): 23 s and 35 s against 104 to 106 s with
+      # 20.0, and Nav2 active 100 s after its launch against 165 s. The owner had the rover
+      # switched to 10.0 directly, before any drive with it: plans on the rover itself are not
+      # yet checked.
+      lookup_table_size: 10.0
       cache_obstacle_heuristic: false
       debug_visualizations: false
       smoother:

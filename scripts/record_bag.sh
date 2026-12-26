@@ -165,6 +165,10 @@ else
                 "/${DEPTH_CAMERA}/color/camera_info"
                 "/${DEPTH_CAMERA}/aligned_depth_to_color/image_raw"
                 "/${DEPTH_CAMERA}/aligned_depth_to_color/camera_info"
+                # The camera's own depth: /scan is made from it on the rover (robot_bringup
+                # scan_depth:=raw), so a replay needs it.
+                "/${DEPTH_CAMERA}/depth/image_rect_raw"
+                "/${DEPTH_CAMERA}/depth/camera_info"
                 "/${DEPTH_CAMERA}/imu"
             )
             ;;

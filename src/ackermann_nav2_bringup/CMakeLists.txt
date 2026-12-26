@@ -22,6 +22,7 @@ find_package(behaviortree_cpp REQUIRED)
 find_package(nav2_behavior_tree REQUIRED)
 find_package(nav2_bt_navigator REQUIRED)
 find_package(nav2_core REQUIRED)
+find_package(nav2_costmap_2d REQUIRED)
 find_package(nav2_util REQUIRED)
 find_package(pluginlib REQUIRED)
 find_package(rclcpp_components REQUIRED)
@@ -65,6 +66,16 @@ ament_target_dependencies(ackermann_navigate_to_pose_navigator
   nav2_util nav2_msgs pluginlib)
 pluginlib_export_plugin_description_file(nav2_core navigator_plugins.xml)
 
+# The bay parking goal checker (stop_distance_goal_checker.hpp): reached within the tolerance plus
+# the run-on at the odometry speed (controller_server goal_checker_plugins: park_goal_checker).
+add_library(ackermann_stop_distance_goal_checker SHARED src/stop_distance_goal_checker.cpp)
+target_include_directories(ackermann_stop_distance_goal_checker PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+ament_target_dependencies(ackermann_stop_distance_goal_checker
+  rclcpp rclcpp_lifecycle geometry_msgs nav2_core nav2_costmap_2d nav2_util pluginlib)
+pluginlib_export_plugin_description_file(nav2_core goal_checker_plugins.xml)
+
 # The collision monitor's steering adapter (monitor_steering_adapter.hpp): the monitor sees the
 # true yaw rate and limits the speed only. A component (composed Nav2) and an executable.
 add_library(ackermann_monitor_steering_adapter SHARED src/monitor_steering_adapter.cpp)
@@ -93,7 +104,8 @@ rclcpp_components_register_node(ackermann_blind_zone_hold
   EXECUTABLE blind_zone_hold)
 
 install(TARGETS ${PROJECT_NAME}_lane_goal ackermann_lane_goal_bt_nodes
-  ackermann_navigate_to_pose_navigator ackermann_monitor_steering_adapter
+  ackermann_navigate_to_pose_navigator ackermann_stop_distance_goal_checker
+  ackermann_monitor_steering_adapter
   ${PROJECT_NAME}_blind_zone_hold_rule ackermann_blind_zone_hold
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -139,6 +151,28 @@ if(BUILD_TESTING)
       LANE_GOAL_BT_NODES_LIB="$<TARGET_FILE:ackermann_lane_goal_bt_nodes>"
       TREE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/behavior_trees"
       HALL_LANE_MAP="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/lane_map_hall.json")
+  endif()
+
+  # The bay parking goal checker: the rule with poses and speeds set by hand and its parameters
+  # read from a lifecycle node; and, without linking the library, the class loaded by name through
+  # pluginlib from the installed plugin description (install space on the path even when it is not
+  # sourced). Both on a ROS domain of their own (74, this machine only); nothing is published.
+  ament_add_gtest(test_stop_distance_goal_checker test/test_stop_distance_goal_checker.cpp
+    TIMEOUT 60
+    ENV ROS_DOMAIN_ID=74 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS=)
+  if(TARGET test_stop_distance_goal_checker)
+    target_link_libraries(test_stop_distance_goal_checker ackermann_stop_distance_goal_checker)
+    ament_target_dependencies(test_stop_distance_goal_checker
+      rclcpp rclcpp_lifecycle geometry_msgs nav2_core nav2_costmap_2d)
+  endif()
+  ament_add_gtest(test_stop_distance_goal_checker_plugin
+    test/test_stop_distance_goal_checker_plugin.cpp
+    TIMEOUT 60
+    APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
+    ENV ROS_DOMAIN_ID=74 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS=)
+  if(TARGET test_stop_distance_goal_checker_plugin)
+    ament_target_dependencies(test_stop_distance_goal_checker_plugin
+      rclcpp rclcpp_lifecycle geometry_msgs nav2_core nav2_costmap_2d pluginlib)
   endif()
 
   # The adapter's two mappings (no ROS graph), and the node between a stand-in monitor that
@@ -206,6 +240,20 @@ if(BUILD_TESTING)
   # Bay parking (bay_parking): off = the same nodes, parameters and trees as without it; on = the
   # parking tree with the lane map, ParkPath and its goal checker; refused without what it needs.
   ament_add_pytest_test(test_bay_parking_launch test/test_bay_parking_launch.py
+    APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
+    TIMEOUT 120
+  )
+
+  # The controller server's own log level (controller_log_level): empty = as before; set = only
+  # the controller server gets the extra --log-level.
+  ament_add_pytest_test(test_controller_log_level_launch test/test_controller_log_level_launch.py
+    APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
+    TIMEOUT 120
+  )
+
+  # Free driving (no lanes): marks beside the rover are erased only where the body stands, the
+  # margin is a cost, the controller checks the body; who gets that overlay.
+  ament_add_pytest_test(test_free_drive_launch test/test_free_drive_launch.py
     APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
     TIMEOUT 120
   )

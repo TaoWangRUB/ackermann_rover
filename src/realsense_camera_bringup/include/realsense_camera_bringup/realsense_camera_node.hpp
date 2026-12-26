@@ -10,6 +10,7 @@
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <tf2_ros/transform_broadcaster.h>
 #include <librealsense2/rs.hpp>
+#include <optional>
 #include <thread>
 #include <mutex>
 #include <condition_variable>
@@ -19,6 +20,8 @@
 #ifdef HAVE_CUDA
 #include "realsense_camera_bringup/cuda_align.hpp"
 #endif
+
+#include "realsense_camera_bringup/color_exposure.hpp"
 
 namespace realsense_camera_bringup
 {
@@ -40,6 +43,10 @@ private:
   void on_frame(rs2::frame frame);
   void apply_sensor_options(rs2::pipeline_profile & profile);
   void apply_rgb_sensor_options(rs2::sensor & sensor, bool auto_exposure, int exposure, int gain);
+  // Colour exposure and gain set on the Control Center page (color_exposure.hpp).
+  void load_rgb_settings_file();
+  void read_rgb_ranges(rs2::sensor & sensor, rs2::pipeline_profile & profile);
+  void publish_rgb_limits();
   rcl_interfaces::msg::SetParametersResult handle_runtime_parameters(
     const std::vector<rclcpp::Parameter> & parameters);
   void align_worker();
@@ -90,6 +97,14 @@ private:
   std::string rgb_color_profile_;
   int rgb_exposure_, rgb_gain_;
   bool rgb_auto_exposure_;
+  int launch_rgb_exposure_{0}, launch_rgb_gain_{0};
+  std::string rgb_settings_file_;
+  bool rgb_from_settings_file_{false};
+  // Under sensor_options_mutex_: the camera's ranges, the page's limits, and
+  // whether kept values were replaced by the launch values.
+  std::optional<color_exposure::Range> rgb_exposure_range_, rgb_gain_range_;
+  std::optional<color_exposure::Limits> rgb_limits_;
+  bool rgb_parameters_reverted_{false};
 
   // Parameters — depth sensor controls
   std::string depth_profile_str_;

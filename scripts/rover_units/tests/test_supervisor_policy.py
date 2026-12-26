@@ -1176,14 +1176,243 @@ class StateFile(PolicyCase):
                     self.assertNotIn(word, text)
 
 
+T265_GROUP = 'rover-t265.service rover-d435i.service rover-slam.service rover-nav2.service'
+T265_STEPS = ['stop ' + T265_GROUP, 'wait 20 s', 'start --no-block ' + T265_GROUP]
+
+
+class TrackingCameraOdometry(PolicyCase):
+    """The T265 runs, its IMU publisher stays, and it sends no odometry
+    (the rover, 2026-12-17 14:41: cured by the group restart)."""
+
+    def stalled(self, **kwargs):
+        """A rover whose T265 delivered odometry, then stopped."""
+        rover = Rover(**kwargs)
+        rover.run(10)                       # odometry arrives
+        rover.set('cams.t265.odom', False)  # and stops; the IMU flag stays true
+        return rover
+
+    def test_no_odometry_45s_is_the_t265_group_action(self):
+        rover = self.stalled()
+        action = self.assert_acts_after(rover, 45, 'tracking_camera', T265_STEPS)
+        self.assertEqual(action.text, 'restarting the tracking camera (try 1 of 2)')
+        self.assertEqual(action.affects, ('depth_camera', 'slam', 'navigation'))
+        self.assertEqual(action.settle_s, 480.0)
+        self.assertIn('no odometry, not too dark', action.why)
+        self.assertTrue(any('tracking_camera: no odometry, not too dark' in line
+                            for line in rover.logs), rover.logs)
+
+    def test_less_than_45s_is_nothing(self):
+        rover = self.stalled()
+        rover.run(44)
+        rover.set('cams.t265.odom', True)
+        self.assert_quiet(rover, 600)
+        self.assertTrue(any('"no odometry, not too dark" ended after' in line
+                            for line in rover.logs), rover.logs)
+
+    def test_too_dark_is_nothing(self):
+        rover = self.stalled()
+        rover.set('readiness.codes', ['TOO_DARK', 'TRACKING_CAMERA'])
+        self.assert_quiet(rover, 3600)
+        self.assertEqual(state_of(rover.last), 'watching')
+
+    def test_dark_in_passing_starts_the_time_again(self):
+        rover = self.stalled()
+        rover.run(40)
+        rover.set('readiness.codes', ['TOO_DARK'])
+        rover.tick()
+        rover.set('readiness.codes', [])
+        self.assert_acts_after(rover, 45, 'tracking_camera', T265_STEPS)
+
+    def test_armed_is_nothing(self):
+        rover = self.stalled()
+        rover.set('px4.armed', True)
+        self.assert_quiet(rover, 1800)
+        self.assertEqual(rover.last.state.hold, 'armed')
+        rover.set('px4.armed', False)       # after disarming: its full time again
+        self.assert_acts_after(rover, 45, 'tracking_camera', T265_STEPS)
+
+    def test_was_armed_is_nothing(self):
+        rover = Rover()
+        rover.set('px4.armed', True)
+        rover.run(10)
+        rover.set('px4.connected', False)
+        rover.set('px4.armed', False)
+        rover.set('cams.t265.odom', False)
+        self.assert_quiet(rover, 1800)
+        self.assertEqual(rover.last.state.hold, 'was_armed')
+
+    def test_odometry_flowing_is_nothing(self):
+        rover = Rover()
+        rover.set('readiness.codes', ['TOO_DARK'])      # dark, and still a pose
+        self.assert_quiet(rover, 1800)
+        rover.set('readiness.codes', [])
+        self.assert_quiet(rover, 1800)
+        self.assertEqual(rover.actions, [])
+
+    def test_missing_field_is_nothing(self):
+        rover = self.stalled()
+        del rover.line['cams']['t265']['odom']
+        self.assert_quiet(rover, 1800)
+
+    def test_readiness_codes_unknown_is_nothing(self):
+        # Without the codes, a dark room cannot be told from a stall.
+        for readiness in (None, {}, {'codes': 'TOO_DARK'}, {'codes': None}):
+            rover = self.stalled()
+            rover.set('readiness', readiness)
+            self.assert_quiet(rover, 600)
+
+    def test_stale_health_is_nothing(self):
+        rover = self.stalled()
+        rover.set('health_age', 500.0)
+        rover.run(600)
+        self.assertTrue(all(a.part == 'monitor' for _, a in rover.actions), rover.logs)
+
+    def test_dry_run_decides_but_does_nothing(self):
+        rover = self.stalled(mode='dry-run')
+        rover.run(46)
+        self.assertEqual(rover.actions, [])
+        self.assertEqual([a.part for _, a in rover.intents], ['tracking_camera'])
+
+    def test_pause_file_is_nothing(self):
+        rover = self.stalled()
+        rover.paused = True
+        self.assert_quiet(rover, 1800)
+        self.assertEqual(state_of(rover.last), 'paused')
+
+    def test_two_tries_an_hour_then_gave_up(self):
+        """Each restart brings odometry back for a moment, then it stops again."""
+        rover = self.stalled()
+        stall_at = []
+
+        def cure_for_a_moment(action):
+            stall_at.append(rover.now + 60.0)
+        rover.on_action = cure_for_a_moment
+        for _ in range(3000):
+            if stall_at and rover.now >= stall_at[-1] - 5.0:
+                rover.set('cams.t265.odom', rover.now < stall_at[-1])
+            if stall_at and rover.now >= stall_at[-1]:
+                stall_at.pop()
+            rover.tick()
+        self.assertEqual([a.text for _, a in rover.actions],
+                         ['restarting the tracking camera (try 1 of 2)',
+                          'restarting the tracking camera (try 2 of 2)'])
+        first, second = [t for t, _ in rover.actions]
+        # 20 s pause, 480 s settle; the new stall has lasted its 45 s by then.
+        self.assertGreaterEqual(second - first, 500.0)
+        self.assertEqual(state_of(rover.last), 'gave_up')
+        self.assertEqual(rover.last.state.gave_up, ('tracking_camera',))
+        self.assertTrue(any('gave up' in line for line in rover.logs))
+
+    def test_no_imu_and_no_odometry_share_one_count(self):
+        rover = self.stalled()
+        rover.run(46)                                   # try 1: no odometry
+        rover.set('cams.t265.imu', False)
+        rover.run(600)                                  # try 2: no IMU
+        self.assertEqual([a.text for _, a in rover.actions],
+                         ['restarting the tracking camera (try 1 of 2)',
+                          'restarting the tracking camera (try 2 of 2)'])
+        self.assertIn('no odometry', rover.actions[0][1].why)
+        self.assertIn('no IMU data', rover.actions[1][1].why)
+        rover.run(1800)
+        self.assertEqual(len(rover.actions), 2)
+        self.assertEqual(rover.last.state.gave_up, ('tracking_camera',))
+
+    def test_no_imu_comes_first_when_both_stop(self):
+        rover = Rover()
+        rover.run(10)
+        rover.set('cams.t265.imu', False)
+        rover.set('cams.t265.odom', False)
+        self.assert_acts_after(rover, 45, 'tracking_camera', T265_STEPS)
+        self.assertIn('no IMU data', rover.actions[-1][1].why)
+
+    def test_slam_and_navigation_are_not_restarted_for_it(self):
+        rover = self.stalled()
+        rover.set('tf_age_ms', -1.0)
+        rover.set('nav2.available', False)
+        rover.run(600)
+        self.assertEqual([a.part for _, a in rover.actions], ['tracking_camera'])
+
+    def test_part_is_not_good_without_odometry_in_the_light(self):
+        rover = self.stalled()
+        rover.tick()
+        self.assertIs(rover.policy._last_obs['tracking_camera'].good, False)
+        rover.set('readiness.codes', ['TOO_DARK'])
+        rover.tick()
+        self.assertIs(rover.policy._last_obs['tracking_camera'].good, True)
+
+
+class TrackingCameraOdometryAfterAStart(PolicyCase):
+    """No action before the T265 delivered odometry once after its (re)start."""
+
+    def test_boot_without_a_pose_yet_is_nothing(self):
+        # rover-t265 is active once its IMU arrives (ExecStartPost); the pose
+        # may come later, in the dark only with the D435i's projector.
+        rover = Rover()
+        rover.set('cams.t265.odom', False)
+        self.assert_quiet(rover, 3600)
+        rover.set('cams.t265.odom', True)       # the first pose
+        rover.tick()
+        rover.set('cams.t265.odom', False)
+        self.assert_acts_after(rover, 45, 'tracking_camera', T265_STEPS)
+
+    def test_after_its_own_restart_it_waits_for_the_first_pose(self):
+        rover = TrackingCameraOdometry().stalled()
+        rover.run(46)
+        self.assertEqual(len(rover.actions), 1)
+        rover.run(3000)                         # no pose after the restart
+        self.assertEqual(len(rover.actions), 1)
+        self.assertNotIn('tracking_camera', rover.last.state.gave_up)
+
+    def test_after_a_restart_by_systemd_it_waits_for_the_first_pose(self):
+        rover = Rover()
+        rover.run(10)
+        rover.unit(T265, active='activating', sub='auto-restart')
+        rover.set('cams.t265.odom', False)
+        rover.run(20)
+        rover.unit(T265)                        # active again, no pose yet
+        self.assert_quiet(rover, 1800)
+        rover.set('cams.t265.odom', True)
+        rover.run(3)
+        rover.set('cams.t265.odom', False)
+        self.assert_acts_after(rover, 45, 'tracking_camera', T265_STEPS)
+
+    def test_after_a_restart_from_the_page_it_waits_for_the_first_pose(self):
+        rover = Rover()
+        rover.run(10)
+        d = rover.policy.request(rover.now - 1.0, sp.RestartRequest('cmd-1', 'tracking_camera', 1.0))
+        self.assertIsNotNone(d.action)
+        rover.busy_until = rover.now + 20.5
+        rover.set('cams.t265.odom', False)
+        self.assert_quiet(rover, 1800)
+
+    def test_after_a_gap_between_decisions_it_waits_for_the_first_pose(self):
+        rover = Rover()
+        rover.run(10)
+        rover.now += 60.0                       # the T265 may have restarted meanwhile
+        rover.set('cams.t265.odom', False)
+        self.assert_quiet(rover, 1800)
+
+    def test_after_a_restart_of_the_supervisor_it_waits_for_the_first_pose(self):
+        rover = Rover()
+        rover.run(10)
+        again = Rover(history=rover.policy.history())
+        again.set('cams.t265.odom', False)
+        self.assert_quiet(again, 1800)
+
+
 class Tables(unittest.TestCase):
     def test_the_ladder_as_designed(self):
         """design.md D4, row by row: time and tries per hour."""
         self.assertEqual(
             [(r.part, r.for_s, r.limit) for r in sp.LADDER],
             [('monitor', 30.0, 3), ('px4_link', 30.0, 3), ('drive_mode', 60.0, 2),
-             ('depth_camera', 45.0, 2), ('tracking_camera', 45.0, 2), ('slam', 90.0, 2),
-             ('navigation', 180.0, 2)])
+             ('depth_camera', 45.0, 2), ('tracking_camera', 45.0, 2),
+             ('tracking_camera', 45.0, 2), ('slam', 90.0, 2), ('navigation', 180.0, 2)])
+        self.assertEqual([(r.part, r.what) for r in sp.LADDER if r.part == 'tracking_camera'],
+                         [('tracking_camera', 'no IMU data'),
+                          ('tracking_camera', 'no odometry, not too dark')])
+        self.assertEqual([r.part for r in sp.LADDER if r.once is not None],
+                         ['tracking_camera'])
         self.assertEqual([(r.state, r.for_s, r.limit) for r in sp.UNIT_ROWS],
                          [('failed', 10.0, 3), ('inactive', 30.0, 3)])
 

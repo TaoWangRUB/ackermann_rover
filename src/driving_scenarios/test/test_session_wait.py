@@ -74,6 +74,16 @@ def test_wrong_lifecycle_state_says_what_it_is(graph):
     assert 'FAIL lifecycle:/fake_lifecycle=inactive: /fake_lifecycle is active' in lines
 
 
+def test_a_lifecycle_answer_that_never_comes_is_asked_for_again(graph):
+    # /fake_slow keeps its first get_state request without an answer, as bt_navigator's answer
+    # was lost on 2026-12-26 while the stack started under load. The helper then waited on that
+    # one call until the stage's 300 s were over, with Nav2 active.
+    code, lines, took = wait('--timeout', '12', 'lifecycle:/fake_slow=active')
+    assert code == 0, lines
+    assert lines[-1].startswith('OK lifecycle:/fake_slow=active'), lines
+    assert took < 12.0
+
+
 def test_text_that_does_not_match(graph):
     code, lines, _ = wait('--timeout', '3', 'text:/fake/status:position=unknown')
     assert code == 1

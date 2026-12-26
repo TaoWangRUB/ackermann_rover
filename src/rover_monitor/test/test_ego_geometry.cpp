@@ -20,10 +20,12 @@ using rover_monitor::ego::thin_path;
 namespace
 {
 
-// The rover's URDF (description_robot/models/ackermann_rover/ackermann_rover.urdf)
-// as xacro expands it, cut down to the links the outline reads: wheelbase and
-// track 0.174 m, wheel diameter 0.077 m, collision cylinders 0.03 m wide and
-// moved 0.015 m inwards, steering limits +-0.6 rad, body box 0.3 x 0.09 m.
+// A sample rover cut down to the links the outline reads, taken from the rover's
+// URDF (description_robot/models/ackermann_rover/ackermann_rover.urdf) as it was
+// before 2026-12-17: wheelbase and track 0.174 m, wheel diameter 0.077 m,
+// collision cylinders 0.03 m wide and moved 0.015 m inwards (the URDF has 0.040 m
+// wide cylinders centred on the wheel joints since), steering limits +-0.6 rad,
+// body box 0.3 x 0.09 m.
 std::string wheel_link(const std::string & name, double collision_y)
 {
   return "<link name=\"ackermann/" + name + "\">"

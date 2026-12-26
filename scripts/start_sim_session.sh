@@ -15,9 +15,22 @@
 #   ./scripts/start_sim_session.sh --lane-borrow         # pass a blocked lane through the oncoming one
 #   ./scripts/start_sim_session.sh --lane-borrow --no-oncoming-traffic   # the course has no oncoming traffic
 #   ./scripts/start_sim_session.sh --domain 79           # another ROS domain
+#   ./scripts/start_sim_session.sh --publisher-config /workspace/path/to/publisher.yaml
+#                                                        # rover_monitor publishes to another broker
 #   ./scripts/stop_sim_session.sh [--domain N]           # stops it again
 #
 # Options:
+#   --publisher-config FILE
+#                       rover_monitor's publisher configuration, as a path inside the
+#                       dev container (/workspace/...). Default:
+#                       /workspace/src/rover_monitor/config/publisher.localhost.yaml,
+#                       which publishes to the MQTT broker on this machine (port 1883:
+#                       the laptop's Control Center, which a real rover reaches too).
+#                       A proof run of the multi-rover Control Center gives a file for
+#                       a private broker on another port. With a Control Center that
+#                       lists several rovers, set CC_URL to its page and CC_ROVER to
+#                       the id this simulator has there: the waits below then read
+#                       /api/status?rover=<id>.
 #   --course NAME|PATH  course of course_map (name in course_map/config/courses
 #                       or a file inside this repository); none = the plain
 #                       warehouse world without course. Default: hall.
@@ -83,6 +96,13 @@
 #                       (robot_bringup bay_parking:=true; openspec change
 #                       add-bay-parking). Default off. Needs a course and
 #                       --lane-controller frenet and --drive-mode speed_rate.
+#   --controller-log-level debug|info|warn|error|fatal
+#                       log level of Nav2's controller server alone, which
+#                       FollowLane logs through (robot_bringup
+#                       controller_log_level); for a diagnosis: FollowLane's
+#                       re-plan lines (corridor, candidates, refused moves out)
+#                       are DEBUG. Default: as the rest of Nav2 (info).
+#                       In session.env as CONTROLLER_LOG_LEVEL.
 #   --course-start markers|place:NAME|pose:X,Y,YAW_DEG|remembered|auto
 #                       where the first course position comes from
 #                       (robot_bringup course_start). Default: the place the
@@ -142,7 +162,7 @@
 #                       yaml, tools/raceline_map.py) is then driven along that line: the route
 #                       graph's nodes lie on it (robot_bringup course_race_line:=true) and
 #                       the frenet controller samples sideways round it (FollowLane.race_sampling,
-#                       race_half_room_m 0.147 in nav2_params_sim_race.yaml). RACE_LINE=true|false
+#                       race_half_room_m 0.126 in nav2_params_sim_race.yaml). RACE_LINE=true|false
 #                       in session.env.
 #   --race-combined-accel true|false
 #                       with --race-speed: FollowLane.race_combined_accel of the session's copy
@@ -185,8 +205,8 @@
 # The ROS waits of a stage run as one call of scripts/lib/session_wait.py in
 # the container: one ROS node for all of them, not a ros2 command line call
 # per check. Once ready, the start writes the options it was started with
-# (SPEED_PROFILE=sim, rover or race, MAX_SPEED_MPS, LANE_BORROW, ONCOMING_TRAFFIC and BAY_PARKING=true or false and DRIVE_MODE=speed_rate
-# or manual among them) to
+# (SPEED_PROFILE=sim, rover or race, MAX_SPEED_MPS, LANE_BORROW, ONCOMING_TRAFFIC and BAY_PARKING=true or false, DRIVE_MODE=speed_rate
+# or manual and CONTROLLER_LOG_LEVEL, empty unless given, among them) to
 # ${XDG_RUNTIME_DIR:-/tmp}/sim_session_<domain>/session.env on the host and
 # /tmp/sim_session_<domain>/session.env in the container (run_scenario.sh and
 # the scenario runner read it; stop_sim_session.sh removes the host's).
@@ -263,9 +283,13 @@ LANE_BORROW="false"
 ONCOMING_TRAFFIC="true"
 # Bay parking (--bay-parking): "false" (default) or "true". Written to session.env.
 BAY_PARKING="false"
+# Log level of the controller server alone (--controller-log-level): empty = as the rest of Nav2.
+CONTROLLER_LOG_LEVEL=""
 # PX4 drive mode (--drive-mode, see Drive mode in the header): "speed_rate" (default) or "manual".
 # Written to session.env so that every scenario result names it.
 DRIVE_MODE="speed_rate"
+# rover_monitor's publisher configuration (--publisher-config), a path in the dev container.
+PUBLISHER_CONFIG="/workspace/src/rover_monitor/config/publisher.localhost.yaml"
 MARKERS_FIRST_ONLY="false"
 COURSE_START=""
 COURSE_MARKERS=""   # --course-markers on|off; empty = off, with --race-speed on (set below)
@@ -326,6 +350,10 @@ while [[ $# -gt 0 ]]; do
         --lane-borrow) LANE_BORROW="true"; shift ;;
         --no-oncoming-traffic) ONCOMING_TRAFFIC="false"; shift ;;
         --bay-parking) BAY_PARKING="true"; shift ;;
+        --controller-log-level)   need_value "$@"; CONTROLLER_LOG_LEVEL="$2"; shift 2 ;;
+        --controller-log-level=*) CONTROLLER_LOG_LEVEL="${1#--controller-log-level=}"; shift ;;
+        --publisher-config)   need_value "$@"; PUBLISHER_CONFIG="$2"; shift 2 ;;
+        --publisher-config=*) PUBLISHER_CONFIG="${1#--publisher-config=}"; shift ;;
         --drive-mode)   need_value "$@"; DRIVE_MODE="$2"; shift 2 ;;
         --drive-mode=*) DRIVE_MODE="${1#--drive-mode=}"; shift ;;
         --domain)    need_value "$@"; DOMAIN="$2"; shift 2 ;;
@@ -337,6 +365,8 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 [[ "${DOMAIN}" =~ ^[0-9]+$ && "${DOMAIN}" -le 232 ]] || { echo "ERROR: --domain must be 0..232" >&2; exit 2; }
+[[ "${PUBLISHER_CONFIG}" =~ ^/workspace/[A-Za-z0-9_./-]+\.yaml$ ]] \
+    || { echo "ERROR: --publisher-config must be a .yaml path inside the container, under /workspace/, got '${PUBLISHER_CONFIG}'" >&2; exit 2; }
 [[ "${DOMAIN}" != "0" ]] || { echo "ERROR: domain 0 is the real rover's; pick another" >&2; exit 2; }
 [[ "${STAGE_TIMEOUT}" =~ ^[0-9]+$ ]] || { echo "ERROR: --timeout must be seconds" >&2; exit 2; }
 [[ "${LANE_MARKINGS}" == "true" || "${LANE_MARKINGS}" == "false" ]] \
@@ -384,6 +414,8 @@ if [[ "${BAY_PARKING}" == "true" ]]; then
     [[ "${DRIVE_MODE}" == "speed_rate" ]] \
         || { echo "ERROR: --bay-parking needs --drive-mode speed_rate; not ${DRIVE_MODE}" >&2; exit 2; }
 fi
+[[ -z "${CONTROLLER_LOG_LEVEL}" || "${CONTROLLER_LOG_LEVEL}" =~ ^(debug|info|warn|error|fatal)$ ]] \
+    || { echo "ERROR: --controller-log-level must be debug, info, warn, error or fatal; not ${CONTROLLER_LOG_LEVEL}" >&2; exit 2; }
 [[ -z "${START_POSE_ERROR}" || "${START_POSE_ERROR}" =~ ^${NUM},${NUM},${NUM}$ ]] \
     || { echo "ERROR: --start-pose-error must be ALONG,ACROSS,YAW_DEG, e.g. 0.10,0.08,8" >&2; exit 2; }
 if [[ -n "${RACE_SPEED}" ]]; then
@@ -422,6 +454,10 @@ NAME="sim_session_${DOMAIN}"
 STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/${NAME}"
 CT_DIR="/tmp/${NAME}"                 # in the container: RTAB-Map DB + params
 CC_URL="${CC_URL:-http://localhost:8080}"
+# A Control Center that lists several rovers answers /api/status only for one of
+# them: CC_ROVER is this simulator's id there. Unset (default): the URL as before.
+CC_ROVER="${CC_ROVER:-}"
+CC_ROVER_QS="${CC_ROVER:+?rover=${CC_ROVER}}"
 WORLD="warehouse"                     # Gazebo world name (the hall keeps it too)
 IMU_TOPIC="/world/${WORLD}/model/ackermann/link/base_link/sensor/imu_sensor/imu"
 AGENT_PORT=8888
@@ -867,12 +903,20 @@ fi
 # A build that predates the drive_mode launch argument would refuse it in a launch pane.
 in_ct "grep -q \"'drive_mode'\" /workspace/install/ackermann_nav2_bringup/share/ackermann_nav2_bringup/launch/nav2_bringup.launch.py && grep -q \"'drive_mode'\" /workspace/install/rover_monitor/share/rover_monitor/launch/monitor.launch.py && grep -q \"'drive_mode'\" /workspace/install/robot_bringup/share/robot_bringup/launch/robot_bringup.launch.py" \
     || { echo "ERROR: the installed robot_bringup, ackermann_nav2_bringup or rover_monitor has no drive_mode launch argument (build them)" >&2; exit 2; }
+if [[ -n "${CONTROLLER_LOG_LEVEL}" ]]; then
+    in_ct "grep -q \"'controller_log_level'\" /workspace/install/ackermann_nav2_bringup/share/ackermann_nav2_bringup/launch/nav2_bringup.launch.py && grep -q \"'controller_log_level'\" /workspace/install/robot_bringup/share/robot_bringup/launch/robot_bringup.launch.py" \
+        || { echo "ERROR: the installed robot_bringup or ackermann_nav2_bringup has no controller_log_level launch argument (build them)" >&2; exit 2; }
+fi
+# The publisher configuration is read in the container, at /workspace (the main checkout).
+in_ct "test -f '${PUBLISHER_CONFIG}'" \
+    || { echo "ERROR: ${PUBLISHER_CONFIG} does not exist in the dev container (it reads the main checkout at /workspace, not a worktree)" >&2; exit 2; }
 : > "${STATE_DIR}/stages.txt"
 
 echo "Simulator session ${NAME}"
 echo "  Course:        ${COURSE_LABEL}"
 echo "  Gazebo:        $([[ "${GUI}" == "true" ]] && echo "with window (DISPLAY ${DISPLAY:-:0})" || echo headless)"
 echo "  ROS domain:    ${DOMAIN} (localhost discovery, no static peers)"
+echo "  Telemetry:     ${PUBLISHER_CONFIG##*/}$([[ -n "${CC_ROVER}" ]] && echo ", as rover ${CC_ROVER} of ${CC_URL}")"
 echo "  gz partition:  ${NAME} (GZ_IP=127.0.0.1)"
 echo "  Drive mode:    ${DRIVE_LABEL}"
 echo "  Drive:         reversible ESC, mode selects itself while disarmed"
@@ -944,7 +988,7 @@ tmux new-session -d -s "${NAME}" -n info \
 
 # Control Center check: fresh health (and PX4 connected when $1 = px4).
 cc_health_ok() {
-    curl -sf -m 3 "${CC_URL}/api/status" | python3 -c '
+    curl -sf -m 3 "${CC_URL}/api/status${CC_ROVER_QS}" | python3 -c '
 import json, sys
 d = json.load(sys.stdin).get("health") or {}
 h = d.get("data") or {}
@@ -992,6 +1036,7 @@ SIM_CMD+=" lane_controller:=${LANE_CONTROLLER} drive_mode:=${DRIVE_MODE}"
 [[ "${LANE_BORROW}" != "true" ]] || SIM_CMD+=" lane_borrow:=true"
 [[ "${ONCOMING_TRAFFIC}" != "false" ]] || SIM_CMD+=" oncoming_traffic:=false"
 [[ "${BAY_PARKING}" != "true" ]] || SIM_CMD+=" bay_parking:=true"
+[[ -z "${CONTROLLER_LOG_LEVEL}" ]] || SIM_CMD+=" controller_log_level:=${CONTROLLER_LOG_LEVEL}"
 [[ "${SPEED_PROFILE}" != "sim" && "${SPEED_PROFILE}" != "race" ]] || SIM_CMD+=" nav2_speed_params:=${NAV2_SPEED_FILE}"
 [[ -z "${LANE_FIT_RATE_HZ}" ]] || SIM_CMD+=" lane_fit_rate_hz:=${LANE_FIT_RATE_HZ}"
 [[ -z "${MARKER_FIT_RADIUS_M}" ]] || SIM_CMD+=" marker_fit_radius_m:=${MARKER_FIT_RADIUS_M}"
@@ -1020,7 +1065,7 @@ stage_done "2 Gazebo + rover IMU"
 log "Stage 3: rover_monitor with telemetry to the local MQTT broker"
 MON_CMD="ros2 launch rover_monitor monitor.launch.py use_sim_time:=true use_gazebo:=true"
 MON_CMD+=" depth_camera:=d435i tracking_expect_stream:=false enable_telemetry:=true bench_mode:=false"
-MON_CMD+=" publisher_config_file:=/workspace/src/rover_monitor/config/publisher.localhost.yaml"
+MON_CMD+=" publisher_config_file:=${PUBLISHER_CONFIG}"
 MON_CMD+=" drive_mode:=${DRIVE_MODE}"
 new_window monitor --ct "${MON_CMD}"
 ros_wait "${STAGE_TIMEOUT}" \
@@ -1151,7 +1196,7 @@ fi
 # The rover's own arming verdict as the page shows it (PX4 needs some
 # seconds after the VO bridge starts before its position checks pass). The
 # verdict follows the drive mode rover_monitor was started for (drive_mode).
-curl -sf -m 3 "${CC_URL}/api/status" | python3 -c '
+curl -sf -m 3 "${CC_URL}/api/status${CC_ROVER_QS}" | python3 -c '
 import json, sys
 h = (json.load(sys.stdin).get("health") or {}).get("data") or {}
 r = h.get("readiness") or {}
@@ -1216,6 +1261,7 @@ SESSION_ENV_TEXT="$(
         "ONCOMING_TRAFFIC=${ONCOMING_TRAFFIC}" \
         "BAY_PARKING=${BAY_PARKING}" \
         "DRIVE_MODE=${DRIVE_MODE}" \
+        "CONTROLLER_LOG_LEVEL=${CONTROLLER_LOG_LEVEL}" \
         "LANE_MARKINGS=${LANE_MARKINGS}" \
         "COURSE_MARKERS=${COURSE_MARKERS}" \
         "COURSE_START=${EFFECTIVE_COURSE_START}" \

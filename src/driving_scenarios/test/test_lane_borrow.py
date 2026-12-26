@@ -492,8 +492,8 @@ def test_corner_offsets_on_the_half_circle(write_scenario):
         poses.append((2.5 + 2.2 * math.cos(a), 2.2 * math.sin(a), a + math.pi / 2))
     c = corner_offsets(samples_along(poses), st)
     # Tangent to the lane centre (a left turn): on the inside the rear corner, on the shorter
-    # lever, is the one furthest left, 2.2 - hypot(2.2 - 0.087, 0.066); on the outside the front
-    # corner swings out furthest, hypot(2.2 + 0.087, 0.237) - 2.2.
+    # lever, is the one furthest left, 2.2 - hypot(2.2 - 0.108, 0.066); on the outside the front
+    # corner swings out furthest, hypot(2.2 + 0.108, 0.237) - 2.2.
     assert c['left_m'] == pytest.approx(2.2 - math.hypot(2.2 - ROVER_HALF_WIDTH_M, ROVER_REAR_M), abs=2e-4)
     assert c['right_m'] == pytest.approx(math.hypot(2.2 + ROVER_HALF_WIDTH_M, ROVER_FRONT_M) - 2.2, abs=2e-4)
     assert c['n'] == 3
@@ -507,7 +507,7 @@ def test_corner_offset_verdicts(write_scenario):
     assert [x.key for x in v] == ['corner_offset loop/forward s 0.5..4.5 left',
                                   'corner_offset loop/forward s 0.5..4.5 right']
     assert [x.passed for x in v] == [False, True]
-    assert v[0].measured == pytest.approx(0.437, abs=1e-9)
+    assert v[0].measured == pytest.approx(0.35 + ROVER_HALF_WIDTH_M, abs=1e-9)   # 0.458; 0.437 before 2026-12-17
     assert 'beyond the left line' in v[0].note
     d = v[0].as_dict()
     assert d['beyond_left_line_from_s'] == pytest.approx(2.0) and d['left_line_face_m'] == pytest.approx(0.19)

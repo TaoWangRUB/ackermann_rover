@@ -10,6 +10,10 @@
 //   RSR), ending at the bay's parked pose; for a parallel bay the reverse part may end up to
 //   max_pull_m beyond the parked pose (deeper in the bay), and a forward straight then pulls the
 //   rover to it (one cusp).
+//   For a perpendicular bay where no forward-only path keeps min_clearance_m, one reverse arc
+//   from the start comes first (either way, up to max_reverse_deg), then the forward pieces above
+//   from where it ends (one cusp; still nose in). Where a forward-only path keeps the margin it
+//   is taken as before.
 // Of all these candidates the one whose swept outline keeps the largest distance from the edge
 // of the region "own lane + bay" wins (ties: the shorter one). A candidate whose outline comes
 // closer than min_clearance_m to that edge, or leaves it, is not taken; when none is left the
@@ -76,12 +80,13 @@ bool insidePolygon(const std::vector<Point2> & polygon, double x, double y);
 bool handoverPose(
   const Bay & bay, double perpendicular_m, double parallel_m, Pose2 & out, std::string & error);
 
-/// The rover's outline from base_link (the costmaps' footprint without padding).
+/// The rover's outline from base_link (the costmaps' footprint without padding; half width the
+/// tyres' outer faces, measured 2026-12-17, 0.087 until then).
 struct Outline
 {
   double front_m{0.237};
   double rear_m{0.066};
-  double half_width_m{0.087};
+  double half_width_m{0.108};
 };
 
 struct BayPathParams
@@ -92,6 +97,12 @@ struct BayPathParams
   double max_pull_m{0.30};         ///< parallel bay: longest forward pull after the reverse part
   double pull_step_m{0.01};
   double min_clearance_m{0.01};    ///< closest the outline may come to the edge of lane + bay
+  /// Perpendicular bay, only when no forward-only path keeps min_clearance_m: the reverse arc
+  /// before the forward pieces, 1 deg up to this angle. A quarter turn is far more than the lane
+  /// allows (from the hand-over pose base_link ends 0.45 m across); the outline check, not this
+  /// range, is what limits the arc.
+  double max_reverse_deg{90.0};
+  double reverse_step_deg{1.0};
   double spacing_m{0.02};          ///< distance between path poses
   Outline outline;
 };
@@ -109,9 +120,9 @@ struct BayPathResult
   bool ok{false};
   std::string error;               ///< why there is no path
   std::vector<PathPose2> poses;    ///< first pose = start, last = the bay's parked pose
-  /// With a cusp (parallel bay, forward pull): poses[0..cusp_index] are driven in reverse and
-  /// poses[cusp_index..] forward; the cusp pose belongs to both parts. Without one cusp_index is
-  /// the last index.
+  /// With a cusp (parallel bay with a forward pull, or perpendicular bay with a reverse arc
+  /// first): poses[0..cusp_index] are driven in reverse and poses[cusp_index..] forward; the cusp
+  /// pose belongs to both parts. Without one cusp_index is the last index.
   bool has_cusp{false};
   std::size_t cusp_index{0};
   double clearance_m{0.0};         ///< smallest distance of the swept outline from the region's edge
@@ -147,6 +158,21 @@ std::vector<Point2> outlinePoints(const Outline & o, double x, double y, double 
 
 /// The path from start into the bay (see the file comment).
 BayPathResult planBayPath(const Pose2 & start, const Bay & bay, const BayPathParams & params);
+
+/// The way out of a bay (design D8, as built): from start (base_link in the bay, where the rover
+/// stands) to exit (a pose on the bay's lane centre heading along the lane; BayExit gives the
+/// bay's hand-over pose, where the way in starts). Planned as planBayPath from exit into the bay
+/// ending at start, with the same parameters, and driven backwards in time: the same pieces and
+/// the same outline rule (inside the own lane + the bay by min_clearance_m), at most one cusp. A
+/// perpendicular bay is left backing out (then, when the way in had a reverse arc first, a
+/// forward arc onto the lane); a parallel bay forward (before it a short reverse part, the way
+/// in's pull). poses[0..cusp_index] are driven in the first part's direction (poses[0].direction),
+/// the rest in the other. Not ok: error says why ("no path out of bay ...").
+/// D8's exit pose 0.50 m before a perpendicular bay (one reverse arc straight out) does not keep
+/// 0.01 m with the outline's half width 0.108 m: the arc's inner side sweeps the bay's corner
+/// (best -0.009 m for A2; artifacts/ai/close-open-tasks/bay/geom/exit_probe2_output.txt).
+BayPathResult planBayExit(
+  const Pose2 & start, const Pose2 & exit, const Bay & bay, const BayPathParams & params);
 
 /// Where a pose stands against the bay's parked pose: along and across the parked heading,
 /// heading difference (rad, (-pi, pi]).
