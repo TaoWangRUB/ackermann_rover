@@ -41,6 +41,80 @@ the 8 runs (0.37 to 0.39; laptop on a 43 W charger, CPU clamped); `sim_doctor.sh
 ended without FAIL. With bay parking on, `lane_keep_lap_sim` (acc5) and `pass_box_on_straight`
 PASS once each. Not run: the scenarios of D11 items 3 to 5, `--all`, anything on the rover.
 
+As built (2026-12-26; unit tests, and one simulator run per scenario, listed after this block):
+- D11 item 3, occupied bay. Before the rover leaves the lane, the whole path into the bay
+  (`BayParkingPath`'s new `global_path`, in the global costmap's frame) goes through Nav2's own
+  `IsPathValid` (planner_server `is_path_valid`: the padded footprint on a lethal cell of the
+  global costmap; `server_timeout` 1000 ms). If it fails, `BayPathBlocked` ends the goal with 94:
+  "no manoeuvre into bay X: the path crosses an obstacle on the global costmap ...". No new layer
+  and no run-time parameter. A box the depth scan never marked is not refused here.
+- D8, leaving. At the start of each goal `BayExit` reads base_link:
+  - in a bay, with the goal in that same bay: straight to the judge, no motion;
+  - in a bay, with the goal elsewhere: the way out to the bay's hand-over pose. That is
+    `planBayExit`: the way in from the hand-over pose, ending where the rover stands, driven
+    backwards, under the same 0.01 m rule. It is checked with `IsPathValid` like the way in and
+    driven with ParkPath. Then the goal as before. No way out, or blocked: 94. No pose of
+    base_link in the goal's frame: 94, "cannot tell whether the rover stands in a bay: no pose
+    of base_link in course: ...", nothing driven.
+  - D8's exit pose 0.50 m before a perpendicular bay does not keep 0.01 m with the half width
+    0.108 m: best -0.009 m for A2.
+  - D8 says the way out is driven to `lane_goal_checker`; it is driven to `park_goal_checker`,
+    as every ParkPath part. Each part ends when base_link is within 0.018 m + |v| x 0.207 s of
+    the part's last pose (at most 0.080 m at ParkPath's 0.30 m/s; 0.018 m at standstill), the
+    heading not checked; the run-on after that brings the rover to rest about at the pose (D5).
+    That is enough for what follows: the lane part plans its route and FollowLane's path from
+    wherever base_link stands, as after any other goal, and its own `lane_goal_checker` judges
+    the end of the goal. `lane_goal_checker` (0.10 m, 0.35 rad) would instead end the part
+    0.10 m before the pose at any speed and, with the heading more than 20 deg off, not end it
+    at all: ParkPath does not turn on the spot for it (`use_rotate_to_heading: false`).
+  - Which A2 parked poses have a way out: of the unit tests' offsets, the parked pose,
+    0.02 m short at +15 deg and 0.01 m left at +15 deg have one; 0.02 m deep or 0.01 m right at
+    +15 deg and the two -15 deg offsets have none. The six park_nose_in end poses measured in
+    the simulator (2026-12-12 x5, 2026-12-19 x1: along -0.018..+0.021 m, across <= 0.009 m,
+    yaw +12.7..+14.6 deg) have none (best clearance -0.013 or -0.014 m; unit test
+    `OpenFindingTheRunsParkedPosesHaveNoWayOut`), so `park_and_leave` is expected to stop with
+    94 after its first act.
+  - A grid of parked poses over A2's limits (along +-0.123 m in 0.041 m steps, across +-0.082 m
+    in 11 steps, yaw +-22 deg in 1 deg steps; agent C's harness) finds a way out for 26 of 77
+    positions at some yaw, and at no yaw for all of them: only within about 0.02 m across, and
+    at each depth only from a lowest yaw that falls about 5 deg per 0.041 m deeper (about 1 / 0.45
+    m, the last arc's curvature): yaw 0 to +9 deg at the parked pose itself. At the six end
+    positions the windows are 3 to 13 deg wide (1 deg steps); all six have one only at +2 deg.
+  - P1 has a way out from every pose tested.
+  - Not handled: a way out that fails while driven (ParkPath's FollowPath fails, e.g. no
+    progress) ends the goal with the controller's code and text, which do not name the bay.
+- Scenario key `session: bay_parking` (any | true | false). `run_scenario.sh --fresh` passes
+  `--bay-parking` for true; a misfit is NOT RUN. The runner's lane guard also leaves out the bay
+  base_link stood in when the act started, and in a bay-parking session the bay it stands in
+  when the init drive starts; a refused init drive (94: no way out) makes the run NOT RUN
+  ("init: the drive to ... ended aborted outside the tolerance"). `run_scenario.sh --all` stops
+  the session after every scenario with `bay_parking: true` when more follow, so the next one
+  starts in its own (header item 5a), until a rover can leave a perpendicular bay.
+- New files: `park_bay_occupied`, `park_beside_parked`, `park_parallel_beside_parked`,
+  `park_and_leave`.
+- Notes, probes and evidence: `artifacts/ai/close-open-tasks/bay/` (not in git).
+
+In the simulator (2026-12-26; tree a65e570 with this change, PX4's speed and rate mode, simulator
+speed profile, `--bay-parking`, one run per scenario, each on its own session; the real-time
+factor is the run's own; `artifacts/ai/close-open-tasks/bay/sim/`):
+- D11 item 1, `park_nose_in` PASS: along -0.009 m, across -0.007 m, heading 17.0 deg (limit 22),
+  backward 0.095 m; 0.47 (the doctor's 2 s sample after the run: 0.38, a FAIL line).
+- D11 item 2, `park_parallel` PASS: 0.008 m, 0.000 m, 8.5 deg (limit 13); 0.42.
+- D11 item 3, `park_bay_occupied` PASS: refused with 94 on the lane, 0.70 m from the box; the
+  probe saw the box in both costmaps from the hand-over pose; 0.43.
+- D11 item 4: `park_parallel_beside_parked` PASS (heading 12.6 deg of 13, 0.135 m from the box;
+  0.40). `park_beside_parked` FAIL: ParkPath's own collision check stopped the rover while it
+  turned into A2 between the two boxes (code 104, across the lane, 0.17 m from the nearer box, no
+  contact); 0.37 with the CPU clamped. Open.
+- D11 item 5, `park_and_leave` FAIL: parked in A2 at 15.5 deg, then the goal out of the bay was
+  refused with 94 (best clearance -0.013 m after one reverse arc), nothing moved; 0.50. Open.
+- D11 item 6: not run. Item 7, with `bay_parking` false on the final tree at the rover's speed
+  profile: `drive_and_stop` PASS (0.59), `lane_keep_lap` PASS (0.55), the lane tree in the launch
+  log.
+- D11 item 8: ackermann_nav2_bringup 283 tests, driving_scenarios 545, course_map 342, 0 failures.
+So the change is not done: items 4 (the perpendicular bay) and 5 fail, item 6 is not run. The open
+choices are in tasks.md 7.1.
+
 ## Context
 
 Labels used in this document: **[code]** read from this repository (or the named source tree) on

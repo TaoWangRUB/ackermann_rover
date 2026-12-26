@@ -13,13 +13,29 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       position state and `estimate_error` while the rover stands across the lane and in A2 and P1
       (driven there by `/cmd_vel` in the session's environment); (c) what the costmaps hold of a
       box in A2 and in P2 when the rover stands at the hand-over poses.
+      Note 2026-12-26: (b) and (c) are measured, (a) is not. (b) Every sample of every parking
+      run says `position=confirmed`, in the bays and across the lane (today's six runs, e.g.
+      360 of 360 in `park_nose_in`; the runs of 2026-12-12 and 2026-12-19). (c) From the
+      hand-over pose the costmaps hold the box: in A2 13 lethal cells global and 11 local, in P2
+      16 and 11, in A1 and A3 11 to 12 each (read-only probe beside `park_bay_occupied`,
+      `park_beside_parked`, `park_parallel_beside_parked`; `artifacts/ai/close-open-tasks/bay/sim/R3`, `R4`, `R6`).
+      (a) The reverse probe with a yaw-rate step was not run: no value was tuned (6.2, 6.3). The
+      parked heading found today (7.1) makes it worth running: a scenario run logs neither the
+      commanded twist nor PX4's yaw-rate setpoint.
 
 ## 2. The lane map (0.5 d)
 - [ ] 2.1 `course_map`: style values `park_handover_perpendicular_m` (1.00) and
       `park_handover_parallel_m` (0.90); `handover`, `exit`, `zone` and `room` per bay in
       `lane_map.json`; the generator's checks (design D2, D4, D8).
+      Note 2026-12-26: not built. As built the hand-over pose is computed by `BayGoal` from the
+      bay's polygon and its lane (3.1), the exit pose is that hand-over pose (`BayExit`, 1.00 m
+      and 0.90 m), and there is no `zone` or `room` in `lane_map.json`: the runner's guard uses
+      the bay polygon (5.2), the room is the path generator's 0.01 m rule and `IsPathValid`.
+      Open with it: the generator's checks of D2 and D4.
 - [ ] 2.2 Tests: the hall's values (spec), a course whose hand-over would lie in a junction zone
       is refused, the semantic map still reads the lane map.
+      Note 2026-12-26: the hall's hand-over poses are tested in `test_bay_parking` (3.2). Not
+      there: a course whose hand-over would lie in a junction zone is not refused anywhere.
 
 ## 3. The behaviour tree nodes (1 d)
 - [x] 3.1 As built: `BayGoal` (goal in a bay polygon, hand-over pose computed from the lane map),
@@ -56,12 +72,21 @@ with what differs from the task's text after "As built:". Not ticked = not done.
 - [x] 5.1 As built: `start_sim_session.sh --bay-parking` and `BAY_PARKING` in `session.env` only
       (no scenario key, no `run_scenario.sh` change). Designed: `start_sim_session.sh --bay-parking`, `BAY_PARKING` in `session.env`; `run_scenario.sh`
       and `scenario.py`: `session: bay_parking`; `sim_doctor.sh` if it lists session options.
+      Note 2026-12-26 (agent C, unit tests only, not yet proven in the simulator): the scenario
+      key `session: bay_parking` and its `run_scenario.sh` handling are now built (design "As
+      built" 2026-12-26); the tick above is for the 2026-12-12 round.
 - [x] 5.2 As built: the guard is off inside the polygon of the act's goal bay (no zone); test in
       `test_runner.py`. Designed: Runner: the lane guard inside the bay's zone (design D11); tests.
-- [ ] 5.3 Scenario files: `park_nose_in` and `park_parallel` get `bay_parking: true` and new
+- [x] 5.3 Scenario files: `park_nose_in` and `park_parallel` get `bay_parking: true` and new
       headers (limits unchanged); new `park_bay_occupied`, `park_beside_parked`,
       `park_parallel_beside_parked`, `park_and_leave`, every limit from geometry or a stack
       parameter; README.
+      Done 2026-12-26: `park_nose_in` and `park_parallel` ask for `bay_parking: true` (limits
+      unchanged against 23beeb2); the four new files; README (session key, the table, the rule
+      for `--all`). Each limit names its source (`test_bay_parking.py` and the package's limit
+      check; the review compared the box poses with `hall.yaml`). The scenario key is built
+      with it (scenario.py, runner.py, cli.py, `run_scenario.sh`): driving_scenarios 545 tests,
+      0 failures.
 
 ## 6. Parking in the simulator (1 to 2 d, the uncertain part)
 - [x] 6.1 As built: the session with `--bay-parking` passes the doctor; the paths from the hand-over
@@ -73,6 +98,21 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       attempt: MPPI with `enforce_path_inversion` as `ParkPath`, then the lead.
 - [ ] 6.4 `park_bay_occupied`, `park_beside_parked` and `park_parallel_beside_parked`, three
       runs each.
+      2026-12-26, one run each (not three), tree a65e570 with this change, PX4's speed and rate
+      mode, simulator speed profile, each on its own session (`artifacts/ai/close-open-tasks/bay/sim/`):
+      - `park_bay_occupied` PASS: the goal aborted with 94 "no manoeuvre into bay A2: the path
+        crosses an obstacle on the global costmap ..." before the rover left the lane (0.022 m
+        from its centre, 0.70 m from the box); real-time factor 0.43; doctor without FAIL.
+      - `park_parallel_beside_parked` PASS: 0.000 m, 0.000 m, heading 12.6 deg (limit 13),
+        0.135 m from the box; 0.40; doctor without FAIL.
+      - `park_beside_parked` FAIL: `IsPathValid` let the path through, then ParkPath (Regulated
+        Pure Pursuit's own check on the local costmap) reported "detected collision ahead" seven
+        times while turning into A2 and the controller server ended the goal ("Controller
+        patience exceeded", code 104). The rover stands across the lane at (-1.645, 2.242),
+        heading 139.5 deg, 0.17 m from the nearer box, no contact. Real-time factor 0.37 with
+        the CPU clamped; the doctor after it: FAIL (0.36). Not repeated. Whether the planned
+        clearance (0.116 m to the box in A3, 0.152 m to A1) is too small for that check or the
+        slow run played a part is not known. Open.
 
 - [x] 6.5 `park_nose_in` with the reverse arc first (design D3 as built, 2026-12-19), one run:
       the reverse part is driven (not ended by `park_goal_checker` within a few mm, see Open
@@ -97,11 +137,58 @@ with what differs from the task's text after "As built:". Not ticked = not done.
 
 ## 7. Leaving a bay (0.5 to 1 d)
 - [ ] 7.1 The leave branch against `park_and_leave`, three runs.
+      Note 2026-12-26 (agent C; built with unit tests only, no simulator run yet; design D8 and
+      D11 item 5 stay open): the leave branch is built (`BayExit`, `planBayExit`, design "As
+      built" 2026-12-26), but out of A2 it finds no way out from where the rover parks. Measured
+      with `planBayExit` and the stack's parameters (at most one cusp, radius 0.45 m, 0.01 m inside
+      lane + bay), on a grid over A2's limits (along +-0.123 m in 0.041 m steps, across +-0.082 m in
+      11 steps, yaw +-22 deg in 1 deg steps): at yaw 0 only 10 of 77 positions have a way out,
+      none at |across| >= 0.041 m at any yaw, 26 of 77 at some yaw. The six measured
+      `park_nose_in` end poses (2026-12-12 x5, 2026-12-19 x1, yaw +12.7..+14.6 deg) have none
+      (best clearance -0.013 / -0.014 m); at their positions only +2 deg would give all six one.
+      Files (not in git): `artifacts/ai/close-open-tasks/bay/yaw/exit_grid2_output.txt`,
+      `exit_grid2_summary.txt`, `exit_runs_output.txt`, notes in `bay/notes.md` ("B2", "Why
+      nose-in ends 14 deg off"); unit test `OpenFindingTheRunsParkedPosesHaveNoWayOut`. Out of
+      P1 every parked pose tested has a way out. Until this is settled, `run_scenario.sh --all`
+      stops the session after every bay-parking scenario (its header item 5a). Open choices for
+      the user:
+      (1) a way out with two cusps (a short move inside the bay that turns the heading back
+          first, then this way out; a third ParkPath part in the tree); no such path was found
+          for the yawed poses in a first probe (25 to 105 s per pose);
+      (2) park straighter, so the rover ends inside the window above (the 14.6 deg are about
+          7.0 deg from RPP chasing the path's end point from 2 cm inside the arc and 7.7 deg
+          from the run-on after the goal checker ends the part on the arc); parameter steps for
+          the simulator only, each with a run, in `bay/notes.md` "B3"; even at 0 deg two of the
+          six measured positions would have no way out;
+      (3) a smaller clearance than 0.01 m for the way out only: a relaxed limit.
+      In the simulator, 2026-12-26, one run (`artifacts/ai/close-open-tasks/bay/sim/R2`; speed and rate mode, simulator
+      profile, real-time factor 0.50, doctor without FAIL): `park_and_leave` FAIL. Act 1 parked
+      in A2 (0.015 m, 0.000 m, heading 15.5 deg). Act 2 was refused with 94: "no path out of
+      bay A2 to the exit pose (-0.820, 2.200, 180.0 deg): ... best clearance -0.038 m forward
+      only, -0.013 m after one reverse arc, needs 0.010 m"; nothing moved. Acts 3 and 4 were
+      refused the same way, the rover still in A2. `park_nose_in` of the same round parked at
+      17.0 deg. So the way out of P1 has no simulator run yet.
 
 ## 8. Regression and records (0.5 d)
 - [ ] 8.1 `run_scenario.sh --all --fresh` with the change built; with `bay_parking` false
       `drive_and_stop` and `lane_keep_lap`.
-- [ ] 8.2 Review of the diff by an agent that has not seen the work, against the finish condition
+      2026-12-26: with `bay_parking` false, on the final tree, speed and rate mode, rover
+      profile: `drive_and_stop` PASS (real-time factor 0.59) and `lane_keep_lap` PASS (0.55,
+      lane deviation at most 0.012 m), `session.env` `BAY_PARKING=false`, the lane tree in the
+      launch log, both doctors 12 PASS (`artifacts/ai/close-open-tasks/final/`). Not run:
+      `--all --fresh`. It belongs to the build that closes 6.4 and 7.1; its new rule (a session
+      is stopped after every bay-parking scenario, header item 5a) has unit tests only.
+- [x] 8.2 Review of the diff by an agent that has not seen the work, against the finish condition
       (design D11).
-- [ ] 8.3 Record the round in the add-driving-scenarios design; README scenario table; the user
+      Done 2026-12-26 (`artifacts/ai/close-open-tasks/bay/review.md`): eleven findings, nothing
+      unsafe, off stays off. Fixed: the runner's lane guard aborted a rover that starts a
+      scenario parked in a bay (1, with tests), the test of the measured parked poses asserted
+      nothing (4), no test for a missing pose (5), three wrong texts in scenario files (11);
+      recorded in the design's "As built": the goal checker of the way out (7), a failed way out
+      names no bay (6). For the simulator to show: a removed box left in the map (2), the margin
+      to the box in A3 (3, see 6.4), an unknown cell hiding a lethal one (9). Known pattern: the
+      path search blocks the tree for 1.1 to 1.6 s (8).
+- [x] 8.3 Record the round in the add-driving-scenarios design; README scenario table; the user
       manual only when the lead says so.
+      Done 2026-12-26: add-driving-scenarios design, "Bay parking scenarios (2026-12-26)"; the
+      README table has the four new rows. The user manual is not touched.
