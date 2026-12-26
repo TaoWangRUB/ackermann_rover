@@ -132,6 +132,8 @@ Packages with tests: `ackermann_nav2_bringup`, `course_map`, `driving_scenarios`
 `frenet_pursuit_controller`, `px4_bringup`, `realsense_camera_bringup`, `robot_bringup`,
 `rover_monitor`. `ackermann_control` and `safety` have none. The tests of scripts are in
 `scripts/rover_units/tests/` and `scripts/tests/`; each file's header says how to run it.
+`robot_bringup`'s bring-up test (`test_bringup_launch`) shows as skipped here: it starts the
+simulator only through `./scripts/run_bringup_test.sh` (section 3.2).
 
 All tests must pass.
 
@@ -208,6 +210,32 @@ When all above checks in this section pass:
 `--param NODE:NAME=VALUE` are for experiments; `--help` lists the options and the timing caveats
 (the bag plays at the recorder's receive times). It takes the place of a simulator session:
 it refuses to start while one runs, and stops everything it started at the end.
+
+## 3.2 Bring-up test without PX4
+
+    ./scripts/run_bringup_test.sh           # options: --help
+
+It starts `robot_bringup.launch.py` as the simulator session's stage 2 does, but without PX4
+SITL and without a course (warehouse world, Gazebo headless, no RViz, rover_monitor off),
+through `colcon test` of `robot_bringup` in the checkout the script is in. Build `robot_bringup`
+there first (section 1; in a git worktree the skill's step 3). It is a simulator: it runs only
+when `./scripts/sim_doctor.sh --preflight` shows `simulator_free` and `build_idle` PASS. Do not
+start a session while it runs; `./scripts/sim_doctor.sh --preflight` shows it as a Gazebo
+simulator outside a session (`simulator_free` FAIL). It runs on ROS domain 80 with localhost
+discovery, no static peers and its own Gazebo partition, and gives RTAB-Map a throwaway database.
+The dev container needs `gz_ros2_control` (without PX4 it drives the rover's wheels); without it
+the script says NOT RUN and why.
+
+It passes when the simulation clock runs, the nodes a drive needs without PX4 are in the ROS
+graph, Nav2's `bt_navigator` is active and RTAB-Map publishes, TF `map → odom →
+ackermann/base_link` exists and `/scan` carries data, `/cmd_vel_nav`, `/cmd_vel_smoothed` and
+`/cmd_vel` are `TwistStamped` with a publisher and a subscriber each, and after the stop no
+process ended with an unexpected exit code. The launch's own shutdown leaves the Gazebo server
+running every time; the test stops it and names it in its output. Any process still left after
+that fails the run.
+Exit code 0 PASS, 1 FAIL, 3 NOT RUN; the evidence folder is printed at the end.
+
+It does not check PX4, driving, or ERROR lines in the logs.
 
 ---
 
