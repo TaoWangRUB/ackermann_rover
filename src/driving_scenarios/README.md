@@ -22,8 +22,10 @@ unless the scenario asks for markers, the rover placed and the course start at t
 place, the lane controller the scenario's `session:` block asks for, `--rover-speed` when its
 speed profile is `rover`, `--race-speed 10` when it is `race` (`sim` and `any` get the start
 script's default, the simulator's profile), `--lane-borrow` when its `lane_borrow` is `true` (`false` and `any` get the
-default: the lane controller keeps to its lane), and `--no-oncoming-traffic` when its
-`oncoming_traffic` is `false` (`true` and `any` get the default: oncoming traffic possible)). A
+default: the lane controller keeps to its lane), `--no-oncoming-traffic` when its
+`oncoming_traffic` is `false` (`true` and `any` get the default: oncoming traffic possible), and
+`--bay-parking` when its `bay_parking` is `true` (`false` and `any` get the default: the lane tree
+alone)). A
 session that does not
 fit, or one that is not ready (its start has not finished or failed, or its simulation has ended),
 is not changed: the script says what is wrong and stops; `--fresh` restarts it. A ready session
@@ -37,6 +39,10 @@ failure or a drive that did not respond while armed, or arming refused: `px4_fai
 `result.json`) would leave the rest to fail the same way: the first time the script restarts the
 session as `--fresh` does ("PX4 failure: session restarted") and goes on; the second time it starts
 no further scenario, exits 3 and leaves the session up for a look (stopped with `--stop-after`).
+In `--all`, after a scenario with `bay_parking: true` the script stops the session when more
+follow, and the next scenario starts in one of its own, also without `--fresh`: a rover parked in
+a perpendicular bay cannot be driven out yet (add-bay-parking D8, open), so the next init drive
+would be refused (94, NOT RUN).
 The exit code is the worst verdict (3 also for wrong arguments, no usable session, or a second PX4
 failure). Results are copied to
 `${XDG_RUNTIME_DIR:-/tmp}/sim_session_<domain>/scenarios/` on the host, which a new session start
@@ -75,8 +81,9 @@ backtrace was refused, `scripts/run_scenario.sh` takes it as the container's roo
 
 The runner stops a run by itself (cancel the goal, forced disarm, ABORTED) when roll or pitch
 exceeds 15 deg, base_link is more than 0.30 m from every lane centre while driving to a position
-(not while it is inside the bay that position lies in: bay parking, `start_sim_session.sh
---bay-parking`), an act's `timeout_s` runs out, the pose feed is silent for 2 s of wall time, PX4's status or the
+(in a bay-parking session, `start_sim_session.sh --bay-parking`, not while it is inside the bay
+that position lies in, nor inside the bay it stood in when the drive started: an act's or the
+drive to the init position), an act's `timeout_s` runs out, the pose feed is silent for 2 s of wall time, PX4's status or the
 Nav2 action server disappears, or on SIGINT / SIGTERM. The same stops before the first arm command
 give NOT RUN. Whatever happens, the end cancels a running goal, disarms (forced, after a zero
 velocity) and waits until PX4 reports it, removes every box the run added, and checks that the
@@ -152,6 +159,9 @@ session:                        # what the running session must have been starte
                                 # traffic (start_sim_session.sh --no-oncoming-traffic, FollowLane
                                 # borrow_oncoming_speed_mps 0); true = oncoming traffic possible
                                 # (the default: a pass needs the oncoming lane seen far enough)
+  bay_parking: any              # any | true | false, default any: true = the parking tree (a goal
+                                # in a bay parks in it, a goal while parked leaves the bay
+                                # first; start_sim_session.sh --bay-parking); not with mppi
 entities:                       # optional: boxes on the course
   - id: box1
     box: {length_m: 0.20, width_m: 0.20, height_m: 0.30}
@@ -358,7 +368,7 @@ running controller's `borrow_oncoming_speed_mps` (0 for `false`), and records th
 
 ## Scenarios with other road users, low objects and parking
 
-Thirteen scenario files (twelve cases), all at the simulator's speed profile (`speed_profile:
+Seventeen scenario files (fifteen cases), all at the simulator's speed profile (`speed_profile:
 sim`), on the hall course, every other road user a box. Each is taken from a public test or
 scenario catalogue; the files are not those tests. Speeds of other road users are divided by 9
 (the hall course is about 1:9 of a road, times kept equal: the rover's 2.0 m/s stands for about
@@ -379,6 +389,22 @@ has its geometry and designed numbers.
 | `crossing_box_nearside` | check_one_b | outer lane | a walker crosses from the bays' side | Euro NCAP CPNA | false |
 | `crossing_box_behind_parked` | check_one_b | outer lane | a walker steps out from behind a van in bay P1 | Euro NCAP CPNCO, CARLA 18 (pedestrian behind a parked vehicle) | false |
 | `park_nose_in`, `park_parallel` | start | J1 left, cross road, J2 left, top straight | a goal in bay A2 (nose in) and in bay P1 (parallel) | ISO 23374-1 (automated valet parking; not checked in detail) | any |
+| `park_bay_occupied` | start | as `park_nose_in` | a box of the rover's size stands in A2; the goal must be refused (error 94) while the rover is still on the lane | ISO 23374-1 (as above) | any |
+| `park_beside_parked`, `park_parallel_beside_parked` | start | as `park_nose_in`, `park_parallel` | park in A2 between boxes in A1 and A3, and in P1 with a box in P2, without touching them | ISO 23374-1 (as above) | any |
+| `park_and_leave` | start | A2, back to the start, P1, back to the start | park, leave the bay, park, leave the bay: each drive away from a bay starts with the way out of it | ISO 23374-1 (as above) | any |
+
+The six `park_*` files need `bay_parking: true`: `run_scenario.sh` starts their session with
+`--bay-parking` (which needs the frenet lane controller and PX4's speed and rate mode), and a
+running session without it is a misfit (NOT RUN with the reason). With it, a goal inside a bay of
+the course's lane map drives the lanes to the bay's hand-over pose, plans a small geometric path
+into the bay there, checks that path against the global costmap (Nav2's IsPathValid: a box in the
+bay ends the goal with error 94 before the rover leaves the lane) and parks with the ParkPath
+controller, judged against the bay's parked pose (error 95 outside the limits of `park_nose_in`
+and `park_parallel`). A goal while parked first drives out of the bay to the bay's lane, along a
+path checked the same way. The runner's lane guard leaves out the goal's bay and the bay base_link
+stood in when the drive started (an act's, or the drive to the init position). A run whose init
+drive starts in a bay the stack cannot leave (error 94) ends NOT RUN ("init: the drive to ... ended
+aborted outside the tolerance").
 
 From the start place the shortest route to the top straight west of J2 is the cross road, not the
 east half circle; scenarios that need the rover to come round the half circle at speed start on

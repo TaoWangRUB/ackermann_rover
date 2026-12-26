@@ -255,6 +255,55 @@ def test_the_goal_bay_is_not_leaving_the_lanes(tmp_path):
     assert 'base_link left the lanes' in r['reason']
 
 
+INIT_BAY = {'id': 'B1', 'polygon': [[0.5, 0.25], [2.5, 0.25], [2.5, 0.9], [0.5, 0.9]]}
+
+
+def test_the_init_drive_out_of_a_bay_is_not_leaving_the_lanes(tmp_path):
+    # Bay parking: a run that starts with the rover parked in a bay (0.6 m from the lane centre,
+    # beyond the guard's 0.30 m) drives to its init place first. In a bay-parking session the
+    # guard leaves out the bay base_link stands in when that drive starts, as for an act; once out
+    # of it the guard holds again, and after the drive no bay is left out. (The fake rover turns
+    # to the way it drives: the init heading is the one it arrives with from (1.5, 0.6).)
+    sc = scenario(tmp_path, init={'position': course(0.0, 0.0, math.degrees(math.atan2(-0.6, -1.5)))})
+    runner, sim, rover, world, lines = make_runner(sc, sim=FakeSim(x=1.5, y=0.6),
+                                                   session=dict(SESSION, BAY_PARKING='true'), bays=[INIT_BAY])
+    r = runner.run()
+    assert r['verdict'] == 'PASS', r['reason']
+    assert r['init']['drove'] and r['init']['drive']['goal']['status'] == 'succeeded'
+    assert runner.samples[0].y > 0.5
+    assert runner._guard_bays == []
+
+
+def test_the_init_drive_guard_still_holds_without_bay_parking(tmp_path):
+    # Without bay parking in the session (BAY_PARKING false or missing), or without the bay in
+    # the lane map, the same init drive is stopped at once.
+    for session, bays in ((dict(SESSION, BAY_PARKING='false'), [INIT_BAY]),
+                          ({k: v for k, v in SESSION.items() if k != 'BAY_PARKING'}, [INIT_BAY]),
+                          (dict(SESSION, BAY_PARKING='true'), [])):
+        sc = scenario(tmp_path)
+        runner, sim, rover, world, lines = make_runner(sc, sim=FakeSim(x=1.5, y=0.6), session=session, bays=bays)
+        r = runner.run()
+        assert r['verdict'] == 'ABORTED' and 'base_link left the lanes' in r['reason'], (session, bays, r['reason'])
+        stopped_and_disarmed(rover, r)
+
+
+def test_an_init_drive_the_stack_refuses_is_not_run(tmp_path):
+    # The stack refuses the way out of the bay (bay parking's 94, before any motion): the init
+    # drive ends aborted where it started, outside the init tolerance: NOT RUN with the reason.
+    sc = scenario(tmp_path)
+    rover_sim = FakeSim(x=1.5, y=0.6)
+    rover = FakeRover(rover_sim)
+    rover.refuse_goals = (94, 'no path out of bay B1 to the exit pose (0.000, 0.000, 0.0 deg): ...')
+    runner, sim, rover, world, lines = make_runner(sc, sim=rover_sim, rover=rover,
+                                                   session=dict(SESSION, BAY_PARKING='true'), bays=[INIT_BAY])
+    r = runner.run()
+    assert r['verdict'] == 'NOT RUN'
+    assert r['reason'].startswith('init: the drive to ') and 'ended aborted outside the tolerance' in r['reason']
+    assert r['init']['drive']['goal']['error_code'] == 94
+    assert r['acts'] == []
+    stopped_and_disarmed(rover, r)
+
+
 def test_an_exception_inside_an_act_still_cancels_and_disarms(tmp_path):
     sc = scenario(tmp_path)
     runner, sim, rover, world, lines = make_runner(sc)

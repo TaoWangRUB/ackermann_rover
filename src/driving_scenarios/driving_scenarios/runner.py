@@ -177,6 +177,9 @@ def session_misfits(sc: Scenario, session: Dict[str, str], environ: Dict[str, st
     lb = session.get('LANE_BORROW', '')
     if sc.session.lane_borrow != 'any' and lb != sc.session.lane_borrow:
         out.append(f'lane borrow: the scenario needs {sc.session.lane_borrow}, the session runs {lb or "?"}')
+    bp = session.get('BAY_PARKING', '')
+    if sc.session.bay_parking != 'any' and bp != sc.session.bay_parking:
+        out.append(f'bay parking: the scenario needs {sc.session.bay_parking}, the session runs {bp or "?"}')
     # Race wheels (start_sim_session.sh --race-wheels, implied by --race-speed) belong to the race
     # profile: a session runs them if and only if the scenario's profile is race. A scenario with
     # profile any fits no race-wheels session.
@@ -274,10 +277,13 @@ class Runner:
         self._next_sample_t = -math.inf
         self._act_label = 'connect'
         self._lane_guard = False
-        # The lane map's bays ({'id', 'polygon', ...}); the lane guard does not apply inside the
-        # bay the act's goal lies in (a parking goal drives base_link into it).
+        # The lane map's bays ({'id', 'polygon', ...}); in a bay-parking session the lane guard does
+        # not apply inside the bay a drive's goal lies in (a parking goal drives base_link into it)
+        # nor inside the bay base_link stood in when the drive started (a goal while parked drives
+        # out of it first; design D8): for the acts and for the drive to the init position
+        # (_bays_left_out).
         self.bays = bays or []
-        self._guard_bay: Optional[Dict[str, Any]] = None
+        self._guard_bays: List[Dict[str, Any]] = []
         self._guards = False                 # tilt, PX4 and action server stops (after the preconditions)
         self._may_move = False               # an arm command went out: stops are ABORTED, not NOT RUN
         self._arm_tried = False
@@ -412,7 +418,7 @@ class Runner:
                                               'still_s': self._drive.still_s}
                 self._stop(reason)
         if check and self._lane_guard and (loc is None or loc['distance'] > LANE_ABORT_M) and not (
-                self._guard_bay and inside_polygon(self._guard_bay['polygon'], st.x, st.y)):
+                any(inside_polygon(b['polygon'], st.x, st.y) for b in self._guard_bays)):
             near = self.lanes.locate(st.x, st.y)
             if near is None or near['distance'] > LANE_ABORT_M:
                 self._stop(f'base_link left the lanes: {near["distance"] if near else math.inf:.2f} m from the '
@@ -648,8 +654,38 @@ class Runner:
         self._wait_confirmed('to drive to the init position')
         self._arm()
         rec['drove'] = True
-        self._lane_guard = True
         p = ini.position.pose
+        self._lane_guard = True
+        self._guard_bays = self._bays_left_out(p)
+        try:
+            reached, g = self._drive_to_init(ini, p, rec)
+        finally:
+            self._lane_guard = False
+            self._guard_bays = []
+        if not reached:
+            self._end_goal()
+            raise NotRun(f'init: the drive to {ini.position.label} did not end within {ini.timeout_s:g} s')
+        ok, text = self._within_init()
+        rec['offset_after'] = text
+        if not ok:
+            raise NotRun(f'init: the drive to {ini.position.label} ended {g.status if g else "?"} outside the '
+                         f'tolerance: {text}')
+        self.log(f'init: reached {ini.position.label}: {text}')
+
+    def _bays_left_out(self, goal) -> List[Dict[str, Any]]:
+        """The bays the lane guard leaves out for a drive to goal: in a bay-parking session
+        (start_sim_session.sh --bay-parking) the goal's bay (a parking goal drives base_link into
+        it) and the bay base_link stands in when the drive starts (a goal while parked drives out
+        of it first; design D8). None in any other session."""
+        if self.session.get('BAY_PARKING') != 'true':
+            return []
+        here = self._last
+        return [b for b in self.bays if inside_polygon(b['polygon'], goal.x, goal.y) or (
+            here is not None and inside_polygon(b['polygon'], here.x, here.y))]
+
+    def _drive_to_init(self, ini, p, rec):
+        """The goal to the init position until it has ended and the rover stood 1 s (or the
+        init's timeout); returns (reached, the goal's last state)."""
         self.rover.clear_goal()
         self.rover.send_goal(p.x, p.y, p.yaw)
         still = StandStillClock(self._now)
@@ -665,18 +701,9 @@ class Runner:
             return g is not None and g.done and self._now - still.since >= 1.0
 
         reached = self._wait('the init position', ini.timeout_s, arrived)
-        self._lane_guard = False
         g = self.rover.goal()
         rec['drive'] = {'goal': g.as_dict() if g else None, 'duration_s': self._now - t0}
-        if not reached:
-            self._end_goal()
-            raise NotRun(f'init: the drive to {ini.position.label} did not end within {ini.timeout_s:g} s')
-        ok, text = self._within_init()
-        rec['offset_after'] = text
-        if not ok:
-            raise NotRun(f'init: the drive to {ini.position.label} ended {g.status if g else "?"} outside the '
-                         f'tolerance: {text}')
-        self.log(f'init: reached {ini.position.label}: {text}')
+        return reached, g
 
     def _spawn_initial_boxes(self):
         self._act_label = 'init'
@@ -777,11 +804,7 @@ class Runner:
         self.rover.clear_goal()
         has_goal = a.kind == 'acquire_position'
         self._lane_guard = has_goal
-        self._guard_bay = None
-        if has_goal and self.session.get('BAY_PARKING') == 'true':
-            # Only a bay-parking session drives into a bay; without it the guard stays everywhere.
-            p = a.position.pose
-            self._guard_bay = next((b for b in self.bays if inside_polygon(b['polygon'], p.x, p.y)), None)
+        self._guard_bays = self._bays_left_out(a.position.pose) if has_goal else []
         try:
             # A sample where the act starts (moved_m and the event measures count from it).
             self._next_sample_t = -math.inf
@@ -824,7 +847,7 @@ class Runner:
                                f'(stop trigger {trigger_text(act.stop_trigger)} did not hold)')
         finally:
             self._lane_guard = False
-            self._guard_bay = None
+            self._guard_bays = []
             rec['end_t'] = self._now
             rec['duration_s'] = self._now - t0
             rec['real_time_factor'] = self._rtf(t0, w0)

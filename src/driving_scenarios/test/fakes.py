@@ -149,6 +149,9 @@ class FakeRover:
         self.cmd_wall = None
         self.cmd_count = 0
         self.publishing = True     # False: no /cmd_vel comes any more (the last one ages)
+        # (code, message): the stack refuses every goal with it before moving (bay parking's 94
+        # for a way out of a bay that does not keep the margin); None: goals are driven
+        self.refuse_goals = None
         # The stack's parameters as the simulator ran them at the start of this change
         # (nav2_params.yaml, the lane overlay, the reversible launch values).
         self.params = {
@@ -171,6 +174,10 @@ class FakeRover:
             if self.position != 'confirmed':
                 g.status, g.error_code = 'aborted', 91
                 g.error_msg = f'course position {self.position}: lane goals need a confirmed position'
+                g.result_wall = self.sim.wall
+            elif self.refuse_goals is not None:
+                g.status, g.error_code = 'aborted', self.refuse_goals[0]
+                g.error_msg = self.refuse_goals[1]
                 g.result_wall = self.sim.wall
             else:
                 g.status = 'active'

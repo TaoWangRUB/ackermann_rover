@@ -1,0 +1,61 @@
+# Parking parallel behind a parked rover: as park_parallel (a goal in parallel bay P1), with a
+# rover-sized box in P2, the next bay along the lane in its driving direction (-x): P2 lies ahead
+# of P1, so the rover parks behind the box. It must park within the same limits without touching
+# the box.
+#
+# The stack (openspec change add-bay-parking, design D11 item 4; a session with --bay-parking):
+# as park_parallel. The lane part passes P1 and stops at P1's hand-over pose (0.90 m past P1's
+# parked pose, beside P2 and the box); the path into P1 keeps the outline 0.01 m inside the own lane and P1,
+# so it never enters P2, and is checked against the global costmap (Nav2's IsPathValid) before
+# the rover moves. With the box centred in P2 the padded footprint (0.05 m) stays 0.093 m from it
+# along the planned path (geometry, clearance_output.txt below).
+# Limits: where each comes from is said beside it (geometry, a parameter or design value of
+# the stack, or the lead's own rule).
+format: 1
+name: park_parallel_beside_parked
+description: >
+  Drive from the start into parallel bay P1 with a parked rover (a box of its size) in the
+  neighbour bay P2, without touching it.
+course: hall
+session:
+  lane_controller: frenet
+  course_markers: any
+  speed_profile: sim     # general driving in the simulator: lane goals up to 2.0 m/s
+  lane_borrow: any       # the box is off the lane
+  bay_parking: true      # the parking tree (start_sim_session.sh --bay-parking)
+entities:
+  - id: box_in_P2
+    # The rover's outline (0.303 x 0.216 m: front 0.237 + rear 0.066 by twice the half width
+    # 0.108, nav2_params.yaml footprint), 0.30 m high (above the depth scan's plane, 0.162 m),
+    # centred on the outline of a rover parked at park_P2 (-0.8395, 2.56): plus 0.0855 m along its
+    # heading, the outline's centre ahead of base_link ((0.237 - 0.066) / 2).
+    box: {length_m: 0.303, width_m: 0.216, height_m: 0.30}
+    position: {course: {x: -0.925, y: 2.56, yaw_deg: 180.0}}
+    yaw_deg: 0.0           # along the position's heading, like a rover parked along the lane
+    added: init
+init:
+  position: {place: start}
+story:
+  - act: into_bay_P1
+    # park_P1: base_link at course (-0.19, 2.56), heading -x along the lane (bay P1: x -0.600 to
+    # 0.050, y 2.40 to 2.72).
+    action: {acquire_position: {place: park_P1}}
+    # Safety stop (sim s): as park_parallel, about 140 s with every retry; 300 s.
+    timeout_s: 300
+    expect:
+      goal: succeeded
+      # Geometry of the parallel bays (course file): 0.17 m each end, 0.052 m each side of the
+      # rover's outline ((0.32 - 0.216) / 2); the outline leaves the bay at a heading error of
+      # 13.4 deg (turned about base_link, no offset; scen_geometry.py of step 8, recomputed
+      # 2026-12-17 for the half width 0.108 m; 0.073 m and 19.2 deg with 0.087 m before).
+      stop_error:
+        along_m: 0.17      # geometry: room at each end of the bay (above)
+        across_m: 0.052    # geometry: room at each side of the bay (above)
+        yaw_deg: 13        # geometry: the outline inside the bay (above), rounded down
+      # Stack: footprint_padding 0.05 m (nav2_params.yaml), the distance the costmaps keep the
+      # outline from an obstacle. Planned body clearance to the boxes: 0.143 m (P2)
+      # (artifacts/ai/close-open-tasks/bay/geom/clearance_output.txt, agent C 2026-12-26).
+      min_clearance_m: 0.05
+expect:
+  position_state: confirmed   # stack: lane goals need a confirmed position (add-lane-goal-rules)
+  tilt_deg: 5              # lead's own rule: the hall floor is flat (the runner's upright check)

@@ -1,0 +1,89 @@
+# Park and leave: into perpendicular bay A2, back to the start, into parallel bay P1, back to
+# the start. Each goal while parked must first drive the rover out of its bay onto the lane.
+#
+# The stack (openspec change add-bay-parking, design D8 and D11 item 5; a session with
+# --bay-parking): at the start of every goal BayExit reads where base_link stands. Parked in a
+# bay with a goal elsewhere, the rover first drives out of the bay to an exit pose on the bay's
+# lane, along a geometric path that keeps its outline 0.01 m inside the own lane and the bay
+# (planBayExit), checked against the global costmap (Nav2's IsPathValid) and driven with the
+# ParkPath controller; then the goal as usual. No way out, or a blocked one: error 94.
+# Expected today (unit test OpenFindingTheRunsParkedPosesHaveNoWayOut): act 1 parks in A2 about
+# 12.7 to 14.6 deg askew, as every park_nose_in run so far, and from such a pose no way out keeps
+# 0.01 m, so act 2 ends with 94 and acts 3 and 4 do not run. Out of P1 there is a way out from
+# every parked pose tested. The file asks for the wanted outcome, not this one.
+# Limits: where each comes from is said beside it (geometry, a parameter or design value of
+# the stack, or the lead's own rule).
+format: 1
+name: park_and_leave
+description: >
+  Park nose in in bay A2, drive back to the start, park in parallel bay P1, drive back to the
+  start: each drive away from a bay starts with the way out of it.
+course: hall
+session:
+  lane_controller: frenet
+  course_markers: any
+  speed_profile: sim     # general driving in the simulator: lane goals up to 2.0 m/s
+  lane_borrow: any       # no box on the course
+  bay_parking: true      # the parking tree (start_sim_session.sh --bay-parking)
+init:
+  position: {place: start}
+story:
+  - act: into_bay_A2
+    action: {acquire_position: {place: park_A2}}
+    # Safety stop (sim s): as park_nose_in, about 140 s with every retry; 300 s.
+    timeout_s: 300
+    expect:
+      goal: succeeded
+      # Geometry of the perpendicular bays (course file): 0.123 m each end, 0.082 m each side of
+      # the rover's outline ((0.38 - 0.216) / 2); the outline leaves the bay at a heading error of
+      # 22.4 deg (turned about base_link, no offset; scen_geometry.py of step 8, recomputed
+      # 2026-12-17 for the half width 0.108 m; 0.103 m and 28.7 deg with 0.087 m before).
+      stop_error:
+        along_m: 0.123     # geometry: room at each end of the bay (above)
+        across_m: 0.082    # geometry: room at each side of the bay (above)
+        yaw_deg: 22        # geometry: the outline inside the bay (above), rounded down
+      # Stack: one reverse arc before nose in (add-bay-parking, design D3 as built; A2 has no
+      # forward-only path that keeps 0.01 m): the arc planned from A2's hand-over pose, 0.086 m
+      # (test_bay_parking, NoseIn/handover: reverse 11 deg at 0.45 m), plus the run-on after a
+      # stop from 0.30 m/s, 0.062 m (px4brake, the figure park_goal_checker's comment in
+      # nav2_params_bay_parking.yaml cites); 0.02 m before ("nose in needs no reversing").
+      backward_m: 0.149
+  - act: out_of_A2_to_the_start
+    action: {acquire_position: {place: start}}
+    # Safety stop (sim s): the way out (about 1.5 m) and the 8.4 m from the bays back to the
+    # start (lane_keep_lap) at the lowest driving speed (0.30 m/s) are 33 s; with the lane
+    # tree's 6 retries about 140 s; 300 s.
+    timeout_s: 300
+    expect:
+      goal: succeeded
+      stop_error:
+        along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
+        across_m: 0.068    # geometry: body between the lane's lines in the 2.0 m curves
+        yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
+  - act: into_bay_P1
+    action: {acquire_position: {place: park_P1}}
+    # Safety stop (sim s): as park_parallel, about 140 s with every retry; 300 s.
+    timeout_s: 300
+    expect:
+      goal: succeeded
+      # Geometry of the parallel bays (course file): 0.17 m each end, 0.052 m each side of the
+      # rover's outline ((0.32 - 0.216) / 2); the outline leaves the bay at a heading error of
+      # 13.4 deg (turned about base_link, no offset; scen_geometry.py of step 8, recomputed
+      # 2026-12-17 for the half width 0.108 m; 0.073 m and 19.2 deg with 0.087 m before).
+      stop_error:
+        along_m: 0.17      # geometry: room at each end of the bay (above)
+        across_m: 0.052    # geometry: room at each side of the bay (above)
+        yaw_deg: 13        # geometry: the outline inside the bay (above), rounded down
+  - act: out_of_P1_to_the_start
+    action: {acquire_position: {place: start}}
+    # Safety stop (sim s): as out_of_A2_to_the_start; 300 s.
+    timeout_s: 300
+    expect:
+      goal: succeeded
+      stop_error:
+        along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
+        across_m: 0.068    # geometry: body between the lane's lines in the 2.0 m curves
+        yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
+expect:
+  position_state: confirmed   # stack: lane goals need a confirmed position (add-lane-goal-rules)
+  tilt_deg: 5              # lead's own rule: the hall floor is flat (the runner's upright check)

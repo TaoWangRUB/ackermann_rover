@@ -81,7 +81,8 @@ def test_describe_says_what_a_session_needs():
     assert cli.describe(load('goal_refused_unconfirmed')) == [
         'SCENARIO_NAME=goal_refused_unconfirmed', 'SCENARIO_COURSE=hall', 'SCENARIO_INIT_PLACE=start',
         'SCENARIO_START_PLACE=start', 'SCENARIO_LANE_CONTROLLER=frenet', 'SCENARIO_COURSE_MARKERS=off',
-        'SCENARIO_SPEED_PROFILE=rover', 'SCENARIO_LANE_BORROW=any', 'SCENARIO_ONCOMING_TRAFFIC=any']
+        'SCENARIO_SPEED_PROFILE=rover', 'SCENARIO_LANE_BORROW=any', 'SCENARIO_ONCOMING_TRAFFIC=any',
+        'SCENARIO_BAY_PARKING=any']
     assert 'SCENARIO_COURSE_MARKERS=any' in cli.describe(load('lane_keep_lap'))
     # An init place on the half circle: the session still starts at the course's start.
     lines = cli.describe(load('follow_slow_box'))
@@ -154,6 +155,42 @@ def test_a_restart_that_fails_starts_nothing_more():
     out = run_px4_policy('after_px4_failure health stop_for_box true', START_RC='1')
     assert 'LOG PX4 failure: the session could not be restarted' in out
     assert out.splitlines()[-1] == 'STATE failures=1 stop=false start_failed=true'
+
+
+# -- run_scenario.sh --all after a scenario with bay parking (header item 5a) ---------------
+# Until a rover can leave a perpendicular bay (add-bay-parking D8, open), a scenario that needs
+# bay parking may leave the rover in a bay the next scenario's init drive cannot leave (94).
+
+def test_after_bay_parking_the_session_is_stopped_for_the_next_scenario():
+    out = run_px4_policy('after_bay_parking park_and_leave true')
+    assert out.splitlines() == [
+        'LOG park_and_leave needs bay parking and may have left the rover in a bay: stopping the '
+        'session; the next scenario starts its own', 'STOP',
+        'STATE failures=0 stop=false start_failed=false']
+    assert 'START' not in out.split()   # the next scenario's ensure_session starts one that fits
+
+
+def test_after_bay_parking_in_the_last_scenario_the_session_stays():
+    assert run_px4_policy('after_bay_parking park_parallel false').splitlines() == [
+        'STATE failures=0 stop=false start_failed=false']
+
+
+def test_a_bay_parking_stop_that_fails_starts_nothing_more():
+    out = run_px4_policy('after_bay_parking park_nose_in true', STOP_RC='1')
+    assert 'LOG bay parking: the session could not be stopped' in out
+    assert out.splitlines()[-1] == 'STATE failures=0 stop=false start_failed=true'
+
+
+def test_all_applies_the_bay_parking_rule_after_every_bay_parking_scenario():
+    # The --all loop: item 5a for every scenario whose session need is bay_parking true, whether
+    # a result came back or not, unless a PX4 failure restarted the session already.
+    text = open(os.path.join(REPO, 'scripts', 'run_scenario.sh')).read()
+    loop = text[text.index('# ── main'):]
+    call = loop.index('after_bay_parking "${SCENARIO_NAME}" "${more}"')
+    guard = loop.rindex('if ${ALL} && [[ -z "${INTERRUPTED}" ]]; then', 0, call)
+    assert '[[ -z "${px4_kind}" && "${SCENARIO_BAY_PARKING}" == "true" ]]' in loop[guard:call]
+    assert '-n "${where}"' not in loop[guard:call]
+    assert '5a. With --all, after a scenario that needs bay parking' in text
 
 
 # -- run_scenario.sh: the thread backtrace as the container's root ---------------------------

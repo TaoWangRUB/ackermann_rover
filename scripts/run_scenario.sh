@@ -19,7 +19,7 @@
 #
 # Per scenario:
 #   1. What it needs from a session (course, init place, lane controller,
-#      markers, speed profile, lane borrow): run_scenario --describe in the
+#      markers, speed profile, lane borrow, bay parking): run_scenario --describe in the
 #      container.
 #   2. The session on the domain, from the session.env that
 #      start_sim_session.sh writes once the session is ready:
@@ -31,7 +31,9 @@
 #        [--lane-borrow when the scenario's lane_borrow is true; the start
 #        script's default, no lane borrowing, for false and any]
 #        [--no-oncoming-traffic when its oncoming_traffic is false (with lane
-#        borrowing); the default, oncoming traffic possible, for true and any],
+#        borrowing); the default, oncoming traffic possible, for true and any]
+#        [--bay-parking when its bay_parking is true; the default, the lane
+#        tree alone, for false and any],
 #        where P is the scenario's init place (the course's start place when
 #        the init names none);
 #      - one that does not fit the scenario's session: block: say what
@@ -55,6 +57,13 @@
 #      refused) would leave the rest to fail the same way: the first time the
 #      session is restarted as --fresh does; the second time the run stops
 #      (exit 3) and the session stays up for a look, unless --stop-after.
+#   5a. With --all, after a scenario that needs bay parking (bay_parking: true;
+#      it may leave the rover parked in a bay) the session is stopped when more
+#      scenarios follow, and the next one starts in a session of its own as in
+#      2 ("none runs"), also without --fresh. A rover parked in a perpendicular
+#      bay cannot be driven out of it yet (add-bay-parking design D8, open:
+#      the next scenario's init drive would be refused with 94, NOT RUN). This
+#      item is there until it can. If the stop fails, no further scenario starts.
 #   6. After a run a PX4 watch stopped, when the runner could not take PX4's
 #      thread backtrace itself (the kernel refuses ptrace to the container's
 #      user), gdb takes it as the container's root into the result folder
@@ -125,7 +134,7 @@ session_pids() {
 # ── the scenario ───────────────────────────────────────────────────────
 SCENARIO_KEYS="SCENARIO_NAME SCENARIO_COURSE SCENARIO_INIT_PLACE SCENARIO_START_PLACE"
 SCENARIO_KEYS+=" SCENARIO_LANE_CONTROLLER SCENARIO_COURSE_MARKERS SCENARIO_SPEED_PROFILE"
-SCENARIO_KEYS+=" SCENARIO_LANE_BORROW SCENARIO_ONCOMING_TRAFFIC"
+SCENARIO_KEYS+=" SCENARIO_LANE_BORROW SCENARIO_ONCOMING_TRAFFIC SCENARIO_BAY_PARKING"
 # What the scenario needs from a session (the SCENARIO_* variables, from the
 # runner's --describe) and its name or file as the container sees it
 # (CT_TARGET).
@@ -159,7 +168,7 @@ describe_scenario() {
     log "scenario ${SCENARIO_NAME}: course ${SCENARIO_COURSE}, init place ${SCENARIO_INIT_PLACE:-none}," \
         "lane controller ${SCENARIO_LANE_CONTROLLER}, markers ${SCENARIO_COURSE_MARKERS}," \
         "speed profile ${SCENARIO_SPEED_PROFILE:-any}, lane borrow ${SCENARIO_LANE_BORROW:-any}," \
-        "oncoming traffic ${SCENARIO_ONCOMING_TRAFFIC:-any}"
+        "oncoming traffic ${SCENARIO_ONCOMING_TRAFFIC:-any}, bay parking ${SCENARIO_BAY_PARKING:-any}"
 }
 
 # ── the session ────────────────────────────────────────────────────────
@@ -253,6 +262,13 @@ session_misfits() {
         echo "oncoming traffic: the scenario assumes ${SCENARIO_ONCOMING_TRAFFIC}," \
              "the session runs ${SESS_ONCOMING_TRAFFIC:-true}"
     fi
+    # A session.env without BAY_PARKING (written before the option existed) fits
+    # only a scenario that does not care.
+    if [[ "${SCENARIO_BAY_PARKING:-any}" != "any" \
+            && "${SESS_BAY_PARKING:-}" != "${SCENARIO_BAY_PARKING}" ]]; then
+        echo "bay parking: the scenario needs ${SCENARIO_BAY_PARKING}," \
+             "the session runs ${SESS_BAY_PARKING:-?}"
+    fi
 }
 START_FAILED=false
 start_session() {
@@ -297,6 +313,17 @@ start_session() {
         true|any)  ;;
         *)
             log "cannot start a session for ${SCENARIO_NAME}: unknown oncoming traffic ${SCENARIO_ONCOMING_TRAFFIC}"
+            START_FAILED=true
+            return 1 ;;
+    esac
+    # Bay parking: true = --bay-parking (the parking tree; the start script needs the
+    # frenet lane controller and speed and rate mode for it); false and any = the
+    # start script's default (the lane tree alone).
+    case "${SCENARIO_BAY_PARKING:-any}" in
+        true)      args+=(--bay-parking) ;;
+        false|any) ;;
+        *)
+            log "cannot start a session for ${SCENARIO_NAME}: unknown bay parking ${SCENARIO_BAY_PARKING}"
             START_FAILED=true
             return 1 ;;
     esac
@@ -483,6 +510,17 @@ root_backtrace() {
         log "PX4 evidence: the thread backtrace as the container's root failed too: ${out}"
     fi
 }
+# A scenario that needs bay parking ran, in --all ($1: the scenario, $2: true
+# when more scenarios follow): header item 5a. The next scenario's ensure_session
+# then finds no session and starts one that fits it.
+after_bay_parking() {
+    [[ "${2}" == "true" ]] || return 0
+    log "${1} needs bay parking and may have left the rover in a bay: stopping the session; the next scenario starts its own"
+    if ! stop_session; then
+        log "bay parking: the session could not be stopped"
+        START_FAILED=true
+    fi
+}
 # ── end of the PX4 failure policy ──────────────────────────────────────
 # PID of the session's PX4: the process named px4 with the session's marker.
 session_px4_pid() {
@@ -556,11 +594,16 @@ for target in "${TARGETS[@]}"; do
             fi
             log "${SCENARIO_NAME}: ${verdict}; result: ${where:-not copied (container: ${CT_RESULTS}/${RESULT_NAME})}"
             [[ -z "${where}" ]] || root_backtrace "${where}"
-            if ${ALL} && [[ -z "${INTERRUPTED}" && -n "${where}" ]]; then
-                px4_kind="$(px4_failure_of "${where}/result.json")"
+            if ${ALL} && [[ -z "${INTERRUPTED}" ]]; then
+                px4_kind=""
+                [[ -z "${where}" ]] || px4_kind="$(px4_failure_of "${where}/result.json")"
                 more=false
                 (( done_count >= ${#TARGETS[@]} )) || more=true
                 [[ -z "${px4_kind}" ]] || after_px4_failure "${px4_kind}" "${SCENARIO_NAME}" "${more}"
+                # Item 5a, with or without a result; after a PX4 restart the rover is at its start.
+                if [[ -z "${px4_kind}" && "${SCENARIO_BAY_PARKING}" == "true" ]]; then
+                    after_bay_parking "${SCENARIO_NAME}" "${more}"
+                fi
             fi
         fi
     fi

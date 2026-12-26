@@ -38,6 +38,10 @@ LANE_BORROW = ('any', 'true', 'false')
 # --no-oncoming-traffic, FollowLane borrow_oncoming_speed_mps 0); true: oncoming traffic possible
 # (the default of every session: a pass needs the oncoming lane seen clear far enough)
 ONCOMING_TRAFFIC = ('any', 'true', 'false')
+# true: the parking tree (start_sim_session.sh --bay-parking: a goal in a bay of the lane map parks
+# in it, a goal while parked leaves the bay first; openspec change add-bay-parking); false: the
+# lane tree alone (the default of every session)
+BAY_PARKING = ('any', 'true', 'false')
 
 ACTIONS = ('acquire_position', 'wait', 'cancel_goal', 'set_position', 'add_entity', 'delete_entity', 'move_entity')
 # An act's action is what the rover does (move_entity moves a box, so it is an event's).
@@ -252,6 +256,7 @@ class SessionNeeds:
     speed_profile: str = 'any'
     lane_borrow: str = 'any'
     oncoming_traffic: str = 'any'
+    bay_parking: str = 'any'
 
 
 @dataclass(frozen=True)
@@ -457,7 +462,7 @@ def load_scenario(path: str, course_dir: Optional[str] = None) -> Scenario:
     if 'session' in data:
         s = _mapping(ctx, 'session', data['session'],
                      ('lane_controller', 'course_markers', 'speed_profile', 'lane_borrow',
-                      'oncoming_traffic'))
+                      'oncoming_traffic', 'bay_parking'))
         if 'lane_controller' in s:
             session.lane_controller = _text(ctx, 'session.lane_controller', s['lane_controller'],
                                             LANE_CONTROLLERS)
@@ -483,6 +488,14 @@ def load_scenario(path: str, course_dir: Optional[str] = None) -> Scenario:
             if session.oncoming_traffic != 'any' and session.lane_borrow != 'true':
                 ctx.fail('session.oncoming_traffic', 'oncoming traffic is a setting of lane borrowing '
                                                      '(lane_borrow true)')
+        if 'bay_parking' in s:
+            v = s['bay_parking']
+            v = {True: 'true', False: 'false'}.get(v, v) if isinstance(v, bool) else v
+            session.bay_parking = _text(ctx, 'session.bay_parking', v, BAY_PARKING)
+            if session.bay_parking == 'true' and session.lane_controller == 'mppi':
+                ctx.fail('session.bay_parking', 'bay parking runs with the frenet lane controller '
+                                                '(lane_controller frenet or any; start_sim_session.sh '
+                                                '--bay-parking refuses mppi)')
 
     resolver = _Resolver(ctx, course, layout)
     entities = _entities(ctx, data.get('entities', []), resolver)
