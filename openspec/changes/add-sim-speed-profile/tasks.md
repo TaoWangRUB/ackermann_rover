@@ -46,12 +46,26 @@ Worktree `.worktrees/step7`, branch `wip/step7-sim-speed` (uncommitted, for revi
 - [x] 2.2 Control period on both clocks during a lane drive; the plugin's estimate against it
   (S14: 100 ms wall = 48-50 ms sim at a real-time factor of 0.5; the plugin's estimate 48/51/100 ms).
 - [x] 2.3 Plant latency (speed and steering) at 1 and 2 m/s; the model's plant updated.
-- [ ] 2.4 Lane camera frame rate and acceptance at 2 m/s; course position confirmed throughout.
-  2026-12-28, part of it: the course position was confirmed in every sample of four runs at
-  2 m/s (the two crossing scenarios, the lap and the junction goal: 313, 315, 389, 346 samples); standing, the lane localizer reported 20 frames in
-  8.6 s of wall time and the colour camera 129 (bag `s2/bag_check`). Open: the acceptance of the
-  lane frames while driving at 2 m/s (no recording during the runs).
-- [ ] 2.5 Collision monitor state on the lanes and before an obstacle at 2 m/s.
+- [x] 2.4 Lane camera frame rate and acceptance at 2 m/s; course position confirmed throughout.
+  2026-12-28, trees 4d62646 and 2482d89 (records only between them), PX4's speed and rate mode,
+  simulator profile, a recording beside one lap and one box stop at 2 m/s (real-time factor
+  0.39 and 0.42): the colour camera delivers 30.3 frames per second of simulation time (12.0
+  per second of wall time); the lane localizer takes every seventh, 4.3 per second of
+  simulation time, and accepted 96 of 97 during the lap and 67 of 68 during the box stop. The
+  one rejected frame of each run asked for a correction of 0.152 m against the 0.150 m gate;
+  after it the search ran as an acquisition with a valid fit (41 of 127 status messages of the
+  lap). The course position was confirmed in every sample of every run at 2 m/s (387 of 387 in
+  this lap; 313, 315, 389, 346 in the runs of 2.7 and the two crossing scenarios). Standing: 15
+  of 15 accepted. Where on the lap the rejected frame fell was not looked at. Evidence:
+  `artifacts/ai/open-tasks-sim/s3/` (`eval_lap.txt`, `eval_box.txt`, the bag; not in git).
+- [x] 2.5 Collision monitor state on the lanes and before an obstacle at 2 m/s.
+  2026-12-28, the same recording (`/collision_monitor_state`; the monitor reports changes of
+  its action only): on the lanes its action was DO_NOTHING but for two approach episodes of
+  0.10 and 0.18 s of wall time (about 0.04 and 0.07 s of simulation time, polygon
+  FootprintApproach) in the lap at up to 1.98 m/s, lane deviation at most 0.020 m. Before the
+  obstacle: an approach of 2.30 s of wall time (0.95 s of simulation time) and a second of
+  0.99 s (0.41 s) later in the same run; the rover stood 0.212 m before the box. No STOP and no
+  SLOWDOWN in either run. Where on the lap the two short episodes fell was not looked at.
 - [x] 2.6 Tracking values from the model with the measured plant; robustness checked. If the
   measured steering response lies outside the window of S4, a change of the pursuit law first.
 - [x] 2.7 Laps and junction goals at 2 m/s: deviation, stops, top speeds, tilt, RTAB-Map, both
