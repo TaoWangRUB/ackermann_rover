@@ -36,6 +36,7 @@
 - [x] 5.10 Three runs in all of every scenario. Reached with the lead's runs: lane_keep_lap 3, drive_and_stop 3, goal_refused_unconfirmed 3, stop_on_cancel 4 PASS. Open: stop_for_box 2 PASS (+1 NOT RUN F7, +1 FAIL in the PX4 SITL stall), stop_for_box_abort 2 PASS.
   - 2026-12-28, the two missing runs, tree 4d62646, PX4's speed and rate mode, rover profile, one run each, the doctor after each without FAIL: `stop_for_box` PASS (stopped 0.092 m before the box, real-time factor 0.47), `stop_for_box_abort` PASS (aborted with 105, 0.085 m, 0.342 m backward, 0.46). Three PASS each now. A further `stop_for_box_abort` PASS of the same day (0.090 m, 0.50) is not counted: its session was stopped before the doctor ran. Evidence: `artifacts/ai/open-tasks-sim/s1/`, `s2/` (not in git).
 - [ ] 5.11 Set `stop_on_cancel`'s `latency_s` from runs at a real-time factor near 1.
+  - 2026-12-28, not possible on the laptop as it is: every session of the day ran at a real-time factor of 0.24 to 0.70 (the doctor's `real_time_factor` and `laptop` lines: 65 W charger, swap full), none near 1. `latency_s` stays 0.34. Open until a session reaches about 0.9 (the 130 W charger, or a lighter session).
 
 ## 6. PX4 watches (after the lead's run of 2026-12-10, F8)
 - [x] 6.1 Health while armed (`px4_watch.health_failures`, `rover.py` failsafe_flags and vehicle_status): `vehicle_status.failsafe`, a disarm by PX4, `battery_unhealthy`, `fd_motor_failure`, `fd_esc_arming_failure`, `fd_critical_failure` end the run: ABORTED "PX4 health failure while armed: FLAGS", then cancel and disarm.
