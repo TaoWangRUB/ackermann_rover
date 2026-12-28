@@ -60,6 +60,16 @@
 //   to road_half_width. It joins touches() as the lines do (a pass into the oncoming lane before a
 //   car that comes towards the rover is blocked; the own lane is not, the strip starts where the
 //   car is) and stays hold_s after its track last qualified.
+// - Crossing objects (add-crossing-object-stop task 4.7; only when the cycle says the oncoming lane's
+//   side): the tracks above end where an object enters the band, a stop line hold_s later, while a
+//   walker needs seconds to cross. So an object whose track came in (the approach test above,
+//   whether or not it set a line) is followed on over the whole road, the band included: in each
+//   scan the group of hits on the road nearest to where it should be by now (within match_m)
+//   carries its place on, and the slope of that place's middle over window_s is its speed across
+//   the lane. While no hit shows it, it is carried on at its last speed. It holds a pass
+//   (crossingAhead()) while it is in the oncoming lane or moving towards it, until its rear has
+//   left the road on the far side or it is behind base_link. One that has not moved across for
+//   hold_s stands: it holds a pass only in the oncoming lane itself.
 #ifndef FRENET_PURSUIT_CONTROLLER__RUN_OUT_WATCH_HPP_
 #define FRENET_PURSUIT_CONTROLLER__RUN_OUT_WATCH_HPP_
 
@@ -152,6 +162,20 @@ struct RunOutLine
   double t_qualified{0.0};
 };
 
+/// An object that came in from beside the band, followed on until it has left the road.
+struct RunOutCrosser
+{
+  int id{0};
+  double s{0.0};              ///< its station
+  double ahead_m{0.0};        ///< from base_link
+  double d_right{0.0};        ///< what is seen of it, from the lane centre (left positive), carried
+  double d_left{0.0};         ///< on to now
+  double speed_mps{0.0};      ///< across the lane (left positive)
+  double t_seen{0.0};         ///< the last scan that showed it
+  double t_moving{0.0};       ///< the last scan that showed it moving across
+  bool holds_pass{false};     ///< in the oncoming lane or moving towards it
+};
+
 /// The lines this cycle set and dropped.
 struct RunOutEvents
 {
@@ -185,6 +209,11 @@ public:
 
   const std::vector<RunOutLine> & lines() const {return lines_;}
   const std::vector<RunOutStrip> & strips() const {return strips_;}
+  /// The crossing objects followed at the last evaluate().
+  const std::vector<RunOutCrosser> & crossers() const {return crossers_;}
+  /// One of them is in the oncoming lane or moving towards it, ahead of base_link: no pass may
+  /// start now.
+  bool crossingAhead() const;
   /// The polygon (costmap frame, vertices in order) touches a stop line or a strip.
   bool touches(const std::vector<Point2> & polygon) const;
   /// Number of tracks kept now (for tests and the cost measure).
@@ -206,6 +235,19 @@ private:
     int id;
     std::deque<Place> places;
   };
+  /// What one scan showed of a crossing object: its right-most and left-most hit (costmap frame).
+  struct Extent
+  {
+    double t;
+    Point2 right;
+    Point2 left;
+  };
+  /// A hit on the road ahead of base_link.
+  struct RoadHit
+  {
+    Point2 p;
+    double d;
+  };
   /// Station and signed lateral offset (left positive) of (x, y) on the cycle's reference; false
   /// beyond its ends.
   bool project(double x, double y, double * s, double * d) const;
@@ -213,6 +255,12 @@ private:
   void pointAt(double s, Point2 * p, Point2 * n) const;
   /// D20: the strip of a track that closes on the rover in the oncoming lane (set or refreshed).
   void oncomingStrip(const Track & tr, double t_now, RunOutEvents * ev);
+  /// A track that comes in at speed_mps (left positive) is a crossing object from now on.
+  void startCrosser(const Place & at, double speed_mps);
+  /// The scan's hits on the road (in the order of its rays) carry the crossing objects' places on.
+  void followCrossers(double t, const std::vector<RoadHit> & hits);
+  /// The crossing objects now: speed, place, whether they hold a pass; the ones that are gone go.
+  void evaluateCrossers(double t_now);
 
   RunOutParams p_;
   RunOutCycle c_;
@@ -223,6 +271,8 @@ private:
   std::vector<Track> tracks_;
   std::vector<RunOutLine> lines_;
   std::vector<RunOutStrip> strips_;
+  std::vector<RunOutCrosser> crossers_;
+  std::vector<std::deque<Extent>> crosser_extents_;   ///< of the last window_s, one per crosser
   int next_id_{1};
   int last_projected_{0};
 };

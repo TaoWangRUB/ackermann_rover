@@ -495,6 +495,7 @@ Pass drive(Scenario sc, const SimConfig & cfg, World world, double s_box_far = 1
                    watch->touches(std::vector<Point2>(v.begin(), v.end()));
           };
       }
+      sc.crossing_ahead = [watch]() {return watch->crossingAhead();};
       auto s_hint = std::make_shared<double>(-1.0);
       auto last = std::make_shared<std::pair<double, Pose2>>(-1.0, Pose2{});
       const auto on_camera = sc.on_cycle;
@@ -5532,6 +5533,90 @@ TEST(LaneBorrowWaitHold, ApproachIsCappedAtTheWaitPointUntilConfirmed)
       EXPECT_NEAR(s_stop, 4.9 - 0.287 - cfg.controller.borrow.wait_gap_m, 0.03);
     } else {
       EXPECT_NEAR(s_stop, 4.9 - 0.287 - cfg.controller.planner.obstacle_stop_margin_m, 0.06);
+    }
+  }
+}
+
+// Which wait points are taken (D18 item 4), direct: both lanes blocked, the first plan made with the
+// nearest station the rover can stop at `past` beyond the wait point. Up to wait_behind_m (a
+// costmap cell) the wait is taken and the rover stops at that station; further on the stop of
+// before (obstacle_stop_margin_m before the contact). At v_min that station is where the rover is,
+// from 0.50 m/s the braking to v_min lies before it. With wait_behind_m 0 only a wait point the
+// rover can still stop at is taken.
+TEST(LaneBorrowWait, WaitPointJustBehindTheNearestStopIsTaken)
+{
+  const SimConfig cfg = withBorrow(measuredPlant(1, 0.1), {});
+  EXPECT_DOUBLE_EQ(cfg.controller.borrow.wait_behind_m, 0.05);
+  obstacles::Grid grid(-6.0, -6.0, 18.0, 6.0);
+  grid.add(obstacles::box(5.0, 0.0, 0.0, 0.2, 0.2));
+  grid.add(obstacles::box(5.0, 0.4, 0.0, 0.2, 0.2));
+  const CollisionFn col = [&grid](double x, double y, double yaw) {
+      return grid.footprintHits(x, y, yaw);
+    };
+  const obstacles::Footprint band = obstacles::footprint(cfg.controller.borrow.pass_clearance_m);
+  const CollisionFn inb = [&grid, band](double x, double y, double yaw) {
+      return grid.footprintHits(x, y, yaw, band);
+    };
+  const auto points = [] {
+      std::vector<Point2> p;
+      for (int i = 0; i <= 200; ++i) {
+        p.push_back({0.05 * i, 0.0});
+      }
+      return p;
+    }();
+  // The contact, from well before it.
+  FrenetPursuit far(cfg.controller);
+  ASSERT_TRUE(far.setPath(points).empty());
+  const StepResult f = far.step({2.7, 0.0, 0.0}, 0.3, 0.0, col, 0.0, inb);
+  ASSERT_TRUE(f.wait_taken);
+  const double contact = f.wait_contact_s;
+  const double s_wait = contact - cfg.controller.borrow.wait_gap_m;
+  EXPECT_NEAR(f.s_wait, s_wait, 1e-9);
+
+  const auto sp = cfg.controller.planner.speed.forObstacle();
+  struct Case
+  {
+    double past;     ///< the nearest stop beyond the wait point
+    double behind;   ///< wait_behind_m
+    bool taken;
+  };
+  for (const double v : {sp.v_min, 0.5}) {
+    const double braking = v <= sp.v_min ? 0.0 :
+      sp.stop_approach_m + (v * v - sp.v_min * sp.v_min) / (2.0 * sp.decel_max);
+    for (const Case & c : {Case{-0.01, 0.05, true}, Case{0.03, 0.05, true}, Case{0.045, 0.05, true},
+        Case{0.055, 0.05, false}, Case{0.10, 0.05, false}, Case{-0.01, 0.0, true},
+        Case{0.03, 0.0, false}})
+    {
+      SimConfig cc = cfg;
+      cc.controller.borrow.wait_behind_m = c.behind;
+      FrenetPursuit ctrl(cc.controller);
+      ASSERT_TRUE(ctrl.setPath(points).empty());
+      const double x = s_wait + c.past - braking;
+      const StepResult r = ctrl.step({x, 0.0, 0.0}, v, 0.0, col, 0.0, inb);
+      const double s_stop = ctrl.trajectory().profile.sStop();
+      std::printf("[wait point behind] %.2f m/s at s %.3f, nearest stop %+.3f m past the wait point "
+        "(contact %.3f), allowed %.2f m: wait %d, stop at s %.3f, %.3f m before the contact\n", v, x,
+        c.past, r.plan_stats.first_contact_s, c.behind, r.wait_taken, s_stop, contact - s_stop);
+      SCOPED_TRACE("v " + num(v) + " past " + num(c.past) + " behind " + num(c.behind));
+      EXPECT_TRUE(r.own_lane_blocked);
+      EXPECT_EQ(r.wait_taken, c.taken);
+      EXPECT_EQ(r.wait_point, c.taken);
+      if (c.taken) {
+        EXPECT_NEAR(s_stop, s_wait + std::max(0.0, c.past), 0.005);
+      } else {
+        // The planner's stop: its first contact lies on its check grid (0.05 m).
+        EXPECT_NEAR(s_stop, contact - cc.controller.planner.obstacle_stop_margin_m, 0.055);
+      }
+      if (c.taken && c.past > 0.0 && v <= sp.v_min) {
+        // Nothing left to drive: zero at once, and it stays (no creeping, no backing up).
+        EXPECT_EQ(r.v, 0.0);
+        for (int i = 1; i <= 30; ++i) {
+          const StepResult h = ctrl.step({x + 0.02, 0.0, 0.0}, 0.0, 0.0, col, 0.1 * i, inb);
+          EXPECT_EQ(h.v, 0.0);
+          EXPECT_TRUE(h.wait_point);
+          EXPECT_FALSE(h.wait_ended);
+        }
+      }
     }
   }
 }

@@ -1573,3 +1573,46 @@ TEST_F(PluginRunOutBorrowTest, OneSubscriptionServesTheViewRuleAndTheWatch)
   ctrl_->activate();
   EXPECT_EQ(node_->count_subscribers(kRunOutTopic), 1u);
 }
+
+// A box blocks the own lane, the oncoming lane is free, and a walker crosses the road between the
+// rover and the box from the right (task 4.7; in the scans only: the costmap knows the box, so
+// neither the walker's cells nor, once it is gone, the stop line keeps the oncoming lane from the
+// planner). The rover stands; the pass starts, but only once the walker's rear has left the road
+// (0.62 m left of the lane centre; less 0.10 s of its walk).
+TEST_F(PluginRunOutBorrowTest, NoPassStartsWhileAWalkerCrossesTheRoad)
+{
+  waitOutTheLogThrottle();
+  ctrl_->setPlan(straightPath(8.0));
+  markCourseRect(costmap_->getCostmap(), 3.0, 3.2, -0.1, 0.1, nav2_costmap_2d::LETHAL_OBSTACLE);
+  RunOutFeeder feed(node_, tf_);
+  LogCapture log;
+  const double u = 0.30;
+  const double y0 = -(obstacles::footprint().half_width + 0.15 + 0.05);
+  const auto t0 = std::chrono::steady_clock::now();
+  double line_gone_y = -1e9;
+  double pass_y = -1e9;
+  for (int k = 0; k < 300 && pass_y < -1e8; ++k) {
+    const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const double y = y0 + u * t;
+    feed(1.2, 0.0, 0.0, {obstacles::box(2.6, y, 0.0, 0.10, 0.10),
+        obstacles::box(3.1, 0.0, 0.0, 0.20, 0.20)});
+    if (k % 3 == 2) {
+      ctrl_->computeVelocityCommands(odomPose(1.2, 0.0, 0.0), geometry_msgs::msg::Twist(), nullptr);
+      if (line_gone_y < -1e8 && log.count("run-out stop line at") > 0) {
+        line_gone_y = y;
+      }
+      if (log.count("passing through the oncoming lane") > 0) {
+        pass_y = y;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  std::printf("[plugin run-out] walker crossing before a box: line gone with the walker at y %.3f "
+    "m, pass started with it at y %.3f m; %d 'crosses the road'\n", line_gone_y, pass_y,
+    log.count("crosses the road"));
+  EXPECT_EQ(log.count("run-out stop line set"), 1);
+  EXPECT_GE(log.count("crosses the road"), 1);
+  EXPECT_GT(line_gone_y, -1e8);
+  EXPECT_LT(line_gone_y, 0.62);   // the line alone would not have held the pass
+  EXPECT_GE(pass_y - 0.05, 0.62 - 0.10 * u);
+}

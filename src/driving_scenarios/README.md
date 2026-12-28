@@ -360,15 +360,16 @@ that a car at 0.5 m/s, not seen yet, could not reach the rover before it is back
 the hall course no pass meets that (the camera sees 2.4-3.1 m of the oncoming lane, a pass needs
 4.9-5.2 m): the rover waits in its lane. The scenarios that pass a box (`pass_box_on_arc`,
 `pass_box_on_straight`, `pass_box_on_right_curve`, `pass_box_at_lane_edge`,
-`both_lanes_blocked_then_clear`, `box_appears_on_curve`) therefore state `oncoming_traffic:
-false`: they assume a course without oncoming traffic, and their session runs with
-`--no-oncoming-traffic`. `oncoming_box_during_pass` states `true`. The runner checks the session
-(`ONCOMING_TRAFFIC` in `session.env`; one written before the option counts as `true`) and the
-running controller's `borrow_oncoming_speed_mps` (0 for `false`), and records the parameter.
+`both_lanes_blocked_then_clear`, `box_appears_on_curve`) and the two where it must not go round a
+crossing walker (`crossing_box_nearside_borrow`, `crossing_box_behind_parked_borrow`) therefore
+state `oncoming_traffic: false`: they assume a course without oncoming traffic, and their session
+runs with `--no-oncoming-traffic`. `oncoming_box_during_pass` states `true`. The runner checks the
+session (`ONCOMING_TRAFFIC` in `session.env`; one written before the option counts as `true`) and
+the running controller's `borrow_oncoming_speed_mps` (0 for `false`), and records the parameter.
 
 ## Scenarios with other road users, low objects and parking
 
-Seventeen scenario files (fifteen cases), all at the simulator's speed profile (`speed_profile:
+Nineteen scenario files (seventeen cases), all at the simulator's speed profile (`speed_profile:
 sim`), on the hall course, every other road user a box. Each is taken from a public test or
 scenario catalogue; the files are not those tests. Speeds of other road users are divided by 9
 (the hall course is about 1:9 of a road, times kept equal: the rover's 2.0 m/s stands for about
@@ -388,6 +389,7 @@ has its geometry and designed numbers.
 | `oncoming_box_during_pass` | start | outer lane round the east half circle | `pass_box_on_arc`'s box and a car coming in the oncoming lane at 0.5 m/s without braking; with oncoming traffic possible the rover waits in its lane while the car goes by, the box is taken away after it | CARLA 12a with opposite-direction traffic | true (oncoming traffic true) |
 | `crossing_box_nearside` | check_one_b | outer lane | a walker crosses from the bays' side | Euro NCAP CPNA | false |
 | `crossing_box_behind_parked` | check_one_b | outer lane | a walker steps out from behind a van in bay P1 | Euro NCAP CPNCO, CARLA 18 (pedestrian behind a parked vehicle) | false |
+| `crossing_box_nearside_borrow`, `crossing_box_behind_parked_borrow` | check_one_b | outer lane | as the two above, 1.50 m further along the straight, past J2's no-borrow zone: with lane borrowing on the rover waits in its lane and does not go round the walker | as above | true (no oncoming traffic) |
 | `park_nose_in`, `park_parallel` | start | J1 left, cross road, J2 left, top straight | a goal in bay A2 (nose in) and in bay P1 (parallel) | ISO 23374-1 (automated valet parking; not checked in detail) | any |
 | `park_bay_occupied` | start | as `park_nose_in` | a box of the rover's size stands in A2; the goal must be refused (error 94) while the rover is still on the lane | ISO 23374-1 (as above) | any |
 | `park_beside_parked`, `park_parallel_beside_parked` | start | as `park_nose_in`, `park_parallel` | park in A2 between boxes in A1 and A3, and in P1 with a box in P2, without touching them | ISO 23374-1 (as above) | any |

@@ -867,11 +867,19 @@ The rule as built (`FrenetPursuit::step`, the re-plan while not borrowing):
    0.05 m check grid). The same distance `obstacle_stop_margin_m` keeps today; the wait replaces it.
    The profile is built like the obstacle stop (`SpeedProfile::build` to that station, D11's cap,
    the half-cycle rule) and held like it (`Trajectory::wait_stop` with `obstacle_stop`).
-4. **Taken only if the rover can still stop there**: the wait point lies at or beyond the nearest
+4. **Taken only if the rover can still stop there, or at most one costmap cell past it** (the
+   cell since 2026-12-28, lead's rule, task 8.10): the wait point lies at or beyond the nearest
    station the profile can stop at (from the start speed down to `min_speed_mps` at `max_decel`,
-   then `stop_approach_m`; at `min_speed_mps` or slower: where it is). Else the stop of before,
-   nothing new (the lead's "a blockage that becomes known when the rover is already nearer than the
-   gap"). My reading of "(as early as it can)" was first "brake now, short of the stop of before";
+   then `stop_approach_m`; at `min_speed_mps` or slower: where it is), or less than a cell behind
+   that station; the rover then stops at that station, nearer to the blockage by up to a cell. Why:
+   the wait point is not known better than the obstacle's picture, one cell, and `borrow_wait_gap_m`
+   (0.85 m) is the measured 0.80 m plus that same cell. Without it a rover that had followed a
+   walker's receding cells at 0.30 m/s and was 6 mm past the box's wait point when the box became
+   the first contact did not wait, drove on to the stop of before and found no pass there. The
+   distance is `LaneBorrowParams::wait_behind_m` (library only, 0.05 m; the plugin sets it to the
+   costmap's cell, 0 is the rule of before); D19's cap (A 1) uses the same test. Else the stop of
+   before, nothing new (the lead's "a blockage that becomes known when the rover is already nearer
+   than the gap"). My reading of "(as early as it can)" was first "brake now, short of the stop of before";
    built and measured, it changed the stop of a box appearing 0.6 m ahead
    (`BoxAppearingTooCloseStops`) and contradicts "as today": taken out. What it would buy is in
    Findings 20.
@@ -1773,6 +1781,36 @@ profile's twins (`LaneBorrowSimSpeed.*`), by hand `DISABLED_LatePassStartAfterTh
 (both settings; `LATE_WAIT_S`, `LATE_INF_CLEARS`, `LATE_VIEW_MEMORY_S`, `LATE_D19`). The camera model
 can clear by rays (`CameraParams::clear_by_rays`); the harness can run the controller server around
 the controller (`World::nav2_progress`, `restart_after_wait_s`).
+
+### Test results of the wait taken up to a cell late (D18 item 4, task 8.10, 2026-12-28)
+
+Closed loop in the container, the simulator's speed profile, scans 0.2 s late, no simulator run. The sweep:
+the walker from both sides, a box 0.8 m behind it or none, 6 starts, 4 control periods, 3 seeds, 288
+runs; with the distance 0 (the rule of before) the 144 runs with the box. "Stands" is base_link's
+distance to the first contact.
+
+| | distance 0 | one cell (0.05 m) |
+|---|---|---|
+| `BorrowingOnWalkerBeforeABoxIsWaitedFor`, 16 cases | 1 without a pass and goal | all 16 pass and reach the goal; 1 uses the rule, stands 0.782 m |
+| sweep with the box, 144 runs: contacts / off the road | 0 / 0 | 0 / 0 |
+| the same: without a pass and goal | 7 | 1 |
+| the same: least distance to the box, corners furthest left | 0.140 m, 0.551 m | 0.136 m, 0.560 m |
+| sweep without a box, 144 runs | not run (the rule is never used) | 0 contacts, 0 off the road, all at the goal |
+
+- 9 of the 288 runs use the rule, all at period 0.025 s, the wait point 3 to 33 mm (median 11 mm) behind the
+  nearest stop; the other 135 runs with the box are the same as before. They stand 0.391 to 0.783 m
+  (median 0.768 m) before the contact. The 7 runs that got no pass before stand 0.764 to 0.783 m, pass and
+  reach the goal.
+- **One run gets no pass that had one before**: walker from the right, 2.40 m ahead, period 0.025 s, seed 2.
+  The wait is taken for the box at 2.0 m/s, 33 mm late; then the walker becomes the first contact and the
+  rover, already waiting, stops as early as it can, 0.391 m before the walker (1.14 m before the box). It
+  drives on to 0.86 m before the box when the walker's cells go, and by then two cells the walker marked in
+  the oncoming lane lie outside the camera's view and are never cleared: they are still there when the walker
+  has gone, in the way of the pass, and the rover stands to the end of the run. With the distance 0 it stops
+  further on, the cells are cleared, the pass comes. The mark left beside a waiting rover is the known limit of
+  Findings 20 (a). The mirrored run (walker from the left) stands 0.400 m before the walker, then passes.
+- New test `LaneBorrowWait.WaitPointJustBehindTheNearestStopIsTaken`: 0.03 and 0.045 m behind taken, 0.055 and
+  0.10 m not, with the distance 0 none of them; with the rule switched off in the library it fails.
 
 ### Planning time against the cycle budget
 

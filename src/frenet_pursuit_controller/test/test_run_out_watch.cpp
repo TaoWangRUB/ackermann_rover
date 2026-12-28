@@ -13,6 +13,8 @@
 #include <functional>
 #include <limits>
 #include <random>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "camera_model.hpp"
@@ -84,6 +86,7 @@ struct Out
   double strip_ahead{0.0};
   int strip_touches_own{-1};
   int strip_touches_oncoming{-1};
+  int crossing_cycles{0};      ///< cycles in which a crossing object holds a pass
   // With Case::tf_reach: scans given to the watch after one with a later stamp, lookups that
   // failed, and scans dropped after their third failed lookup.
   int scans_out_of_order{0};
@@ -205,6 +208,7 @@ Out run(const Case & c)
       if (!watch.lines().empty()) {
         out.t_last_line = t;
       }
+      out.crossing_cycles += watch.crossingAhead() ? 1 : 0;
       out.strips_set += static_cast<int>(ev.strips_set.size());
       if (!ev.strips_set.empty() && out.t_first_strip < 0.0) {
         out.t_first_strip = t;
@@ -585,6 +589,11 @@ struct ByHand
     cy.front = kFp.front;
     cy.rear = kFp.rear;
     cy.half_width = kFp.half_width;
+    if (oncoming) {
+      cy.oncoming = true;
+      cy.oncoming_left = true;
+      cy.road_half_width = 1.5 * 0.40 + 0.02;
+    }
     watch.beginCycle(cy);
     const auto q = ref.at(s);
     for (double ts = next_scan / 30.0; ts <= t + 1e-9 && ts <= scans_until + 1e-9;
@@ -604,6 +613,7 @@ struct ByHand
 
   RunOutWatch watch;
   double scans_until{1e9};
+  bool oncoming{false};   ///< the cycle names the oncoming lane's side (left), as Case::oncoming
   double t_newest_scan{-1.0};
 
 private:
@@ -992,5 +1002,122 @@ TEST(RunOutWatchOncoming, NoStripWithoutAClosingCarInTheOncomingLane)
     EXPECT_EQ(oncomingRun(0.5, car(3.5, 0.5), period).strips_set, 0);
     EXPECT_EQ(oncomingRun(0.5, car(4.2, -0.5, -0.40), period).strips_set, 0);
     EXPECT_EQ(oncomingRun(0.5, car(4.2, -0.5), period, false).strips_set, 0);
+  }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Crossing objects (task 4.7): what holds a pass, and for how long. The rover stands at s 3.0, the
+// oncoming lane on the left, the road's far edge 0.62 m left of the lane centre.
+namespace
+{
+
+/// A walker's 0.10 m box at x, its centre from y0 at u (left positive) until t_stop, then from
+/// t_on on.
+std::function<std::vector<obstacles::Rect>(double)> crossingWalker(
+  double x, double y0, double u, double t_stop = 1e9, double t_on = 1e9)
+{
+  return [=](double t) {
+           const double moved = u * (std::min(t, t_stop) + std::max(0.0, t - t_on));
+           return std::vector<obstacles::Rect>{obstacles::box(x, y0 + moved, 0.0, 0.10, 0.10)};
+         };
+}
+
+/// The times at which a pass is held, cycles every 0.05 s: from the first one to the last one of
+/// every stretch without a break.
+std::vector<std::pair<double, double>> heldStretches(ByHand & h, double t_end)
+{
+  std::vector<std::pair<double, double>> out;
+  bool before = false;
+  for (int n = 0; n * 0.05 <= t_end; ++n) {
+    const double t = n * 0.05;
+    h.cycle(t);
+    const bool now = h.watch.crossingAhead();
+    if (now && !before) {
+      out.push_back({t, t});
+    } else if (now) {
+      out.back().second = t;
+    }
+    before = now;
+  }
+  return out;
+}
+
+void printHeld(const std::string & what, const std::vector<std::pair<double, double>> & held)
+{
+  std::printf("[run-out crossing] %s: held", what.c_str());
+  for (const auto & h : held) {
+    std::printf(" %.2f-%.2f s", h.first, h.second);
+  }
+  std::printf("\n");
+}
+
+}  // namespace
+
+// From the right, 0.15 m/s: held without a break from before it is in the band until its rear has
+// left the road on the far side (y 0.67), 1.2 m ahead (in the camera's view all the way) and 0.6 m
+// ahead (it leaves the view on the left with the rear still in the oncoming lane: carried on at
+// its speed).
+TEST(RunOutWatchCrossing, WalkerFromTheRightHoldsAPassUntilItHasLeftTheRoad)
+{
+  for (const double ahead : {1.2, 0.6}) {
+    ByHand h(3.0, crossingWalker(3.0 + ahead, -0.42, 0.15));
+    h.oncoming = true;
+    const auto held = heldStretches(h, 12.0);
+    printHeld("walker from the right, " + std::to_string(ahead) + " m ahead", held);
+    SCOPED_TRACE(ahead);
+    ASSERT_EQ(held.size(), 1u);
+    const double t_band = (0.42 - 0.05 - kFp.half_width) / 0.15;
+    const double t_left = (0.42 + 0.62 + 0.05) / 0.15;
+    EXPECT_LT(held[0].first, t_band);
+    EXPECT_GE(held[0].second, t_left - 0.10);
+    EXPECT_LE(held[0].second, t_left + 1.0);
+  }
+}
+
+// From the oncoming side: held while a part of it is in the oncoming lane, not once it is in the
+// band of the own lane and walks on to the right.
+TEST(RunOutWatchCrossing, WalkerFromTheLeftHoldsAPassWhileItIsInTheOncomingLane)
+{
+  ByHand h(3.0, crossingWalker(4.2, 0.42, -0.15));
+  h.oncoming = true;
+  const auto held = heldStretches(h, 8.0);
+  printHeld("walker from the left", held);
+  ASSERT_EQ(held.size(), 1u);
+  const double t_out = (0.42 + 0.05 - kFp.half_width) / 0.15;
+  EXPECT_LT(held[0].first, 1.0);
+  EXPECT_NEAR(held[0].second, t_out, 0.15);
+}
+
+// One that stops in the own lane stands there after the hold and holds no pass (the costmap has
+// it); walking on, it holds one again until it has left the road.
+TEST(RunOutWatchCrossing, WalkerThatStopsInTheOwnLaneHoldsNoPassUntilItWalksOn)
+{
+  const double t_stop = 0.42 / 0.15;   // on the lane centre
+  const double t_on = t_stop + 5.0;
+  ByHand h(3.0, crossingWalker(4.2, -0.42, 0.15, t_stop, t_on));
+  h.oncoming = true;
+  const auto held = heldStretches(h, 16.0);
+  printHeld("walker stops in the own lane for 5 s", held);
+  ASSERT_EQ(held.size(), 2u);
+  const RunOutWatch w;
+  EXPECT_GE(held[0].second, t_stop + w.params().hold_s - 0.1);
+  EXPECT_LE(held[0].second, t_stop + w.params().window_s + w.params().hold_s + 0.1);
+  EXPECT_GE(held[1].first, t_on);
+  EXPECT_LE(held[1].first, t_on + w.params().window_s + 0.1);
+  EXPECT_GE(held[1].second, t_on + 0.67 / 0.15 - 0.10);
+}
+
+// Nothing is followed without the oncoming side (lane borrowing off), and nothing for a box that
+// stands beside the band, the rover driving past it or standing.
+TEST(RunOutWatchCrossing, NothingHeldWithoutTheOncomingSideOrForAStandingBox)
+{
+  ByHand off(3.0, crossingWalker(4.2, -0.42, 0.15));
+  EXPECT_TRUE(heldStretches(off, 8.0).empty());
+  EXPECT_TRUE(off.watch.crossers().empty());
+  for (const double v : {0.0, 0.5, 2.0}) {
+    for (const double y : {-0.42, 0.42}) {
+      SCOPED_TRACE(v);
+      EXPECT_EQ(oncomingRun(v, crossingWalker(3.5, y, 0.0), 0.05).crossing_cycles, 0);
+    }
   }
 }

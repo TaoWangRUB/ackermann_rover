@@ -145,6 +145,8 @@ struct LapHooks
   CollisionFn in_band;
   ViewFn in_view;
   ViewFn in_view_recent;
+  /// Lane borrowing with the run-out watch: an object crosses the road ahead; empty: none.
+  std::function<bool()> crossing_ahead;
   /// At every control cycle before the controller: the time, the true pose, the pose and speed
   /// the controller gets.
   std::function<void(double t, const Pose2 & truth, const Pose2 & meas, double v_meas)> on_cycle;
@@ -293,7 +295,7 @@ inline LapResult runLap(
         hooks.on_cycle(t, veh.pose(), meas, v_meas);
       }
       const StepResult r = ctrl.step(meas, v_meas, w_meas, hooks.collides, t, hooks.in_band,
-          hooks.in_view, hooks.in_view_recent);
+          hooks.in_view, hooks.in_view_recent, hooks.crossing_ahead && hooks.crossing_ahead());
       if (hooks.on_result) {
         hooks.on_result(t, r);
       }

@@ -374,11 +374,13 @@ void FrenetPursuitController::configure(
 
   loadParameters(node);
   // A wait point (D18) that moves on by a cell of the obstacle's picture is followed: 0.8 cell
-  // (the refined contact station scatters by a few millimetres).
+  // (the refined contact station scatters by a few millimetres). One that lies up to a cell
+  // behind the nearest stop is still taken.
   {
     const double res = costmap_ros_->getCostmap()->getResolution();
     if (res > 0.0) {
       params_.borrow.wait_follow_m = 0.8 * res;
+      params_.borrow.wait_behind_m = res;
     }
   }
   core_.setParams(params_);
@@ -1192,8 +1194,9 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
   // D20: the sight for oncoming traffic beyond D17's stretch counts only what was seen recently.
   const ViewFn in_view_recent_fn = params_.borrow.oncoming_speed_mps > 0.0 ?
     viewCheck(t_call, params_.borrow.oncoming_view_recent_s) : ViewFn();
+  // An object that crosses the road ahead holds a pass (only followed with lane borrowing).
   const StepResult r = core_.step(p, velocity.linear.x, velocity.angular.z, collides_fn, t_call,
-      in_band_fn, in_view_fn, in_view_recent_fn);
+      in_band_fn, in_view_fn, in_view_recent_fn, watch && run_out_.crossingAhead());
   costmap_lock.reset();
   if (!r.race_error.empty()) {
     RCLCPP_ERROR(logger_, "%s: race sampling: %s", plugin_name_.c_str(), r.race_error.c_str());
@@ -1359,6 +1362,17 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
       "path (back in the lane at about %.2f m), beyond the path's end at %.2f m",
       plugin_name_.c_str(), params_.borrow.oncoming_speed_mps, r.sight_to_s, r.sight_back_s,
       core_.reference().length());
+  }
+  if (r.pass_held_for_crossing) {
+    for (const auto & x : run_out_.crossers()) {
+      if (x.holds_pass) {
+        RCLCPP_INFO_THROTTLE(logger_, *clock_, 2000, "%s: lane blocked, no pass: an object %.2f m "
+          "ahead of base_link crosses the road, %+.2f to %+.2f m from the lane centre (left "
+          "positive) at %+.2f m/s: waiting until it has left the road", plugin_name_.c_str(),
+          x.ahead_m, x.d_right, x.d_left, x.speed_mps);
+        break;
+      }
+    }
   }
   if (r.wait_taken) {
     RCLCPP_INFO(logger_, "%s: lane blocked, no pass possible now: waiting %.2f m before it (at "

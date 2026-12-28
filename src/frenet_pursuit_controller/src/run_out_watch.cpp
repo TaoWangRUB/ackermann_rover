@@ -68,6 +68,8 @@ void RunOutWatch::clear()
   tracks_.clear();
   lines_.clear();
   strips_.clear();
+  crossers_.clear();
+  crosser_extents_.clear();
 }
 
 void RunOutWatch::beginCycle(const RunOutCycle & cycle)
@@ -75,7 +77,8 @@ void RunOutWatch::beginCycle(const RunOutCycle & cycle)
   c_ = cycle;
   // The box around the reference ahead, as wide as the watched strip: the scan's points outside
   // it are dropped before any projection.
-  const double w = c_.half_width + p_.width_m;
+  const double w = c_.oncoming ? std::max(c_.road_half_width, c_.half_width + p_.width_m) :
+    c_.half_width + p_.width_m;
   box_x0_ = box_y0_ = std::numeric_limits<double>::infinity();
   box_x1_ = box_y1_ = -std::numeric_limits<double>::infinity();
   for (const auto & q : c_.reference) {
@@ -192,6 +195,8 @@ void RunOutWatch::addScan(double t, double sx, double sy, double syaw, const Sca
   const double band = c_.half_width;
   const double outer = c_.half_width + p_.width_m;
   const double s_front = c_.s_base + c_.front;
+  const bool follow = !crossers_.empty();
+  std::vector<RoadHit> road_hits;
   for (std::size_t k = 0; k < n; ++k) {
     const double r = static_cast<double>(rays.ranges[k]);
     if (!std::isfinite(r) || r < rays.range_min || r > reach) {
@@ -206,10 +211,16 @@ void RunOutWatch::addScan(double t, double sx, double sy, double syaw, const Sca
     double s = 0.0;
     double d = 0.0;
     ++last_projected_;
-    if (!project(x, y, &s, &d) || s <= s_front) {
+    if (!project(x, y, &s, &d)) {
       continue;
     }
     const double ad = std::fabs(d);
+    if (follow && ad <= c_.road_half_width) {
+      road_hits.push_back(RoadHit{{x, y}, d});
+    }
+    if (s <= s_front) {
+      continue;
+    }
     if (ad < band || ad > outer) {
       continue;
     }
@@ -237,6 +248,9 @@ void RunOutWatch::addScan(double t, double sx, double sy, double syaw, const Sca
     }
   }
   finish();
+  if (follow) {
+    followCrossers(t, road_hits);
+  }
 
   // Each group continues the nearest track not yet continued by this scan, or starts one.
   std::vector<bool> used(tracks_.size(), false);
@@ -342,6 +356,11 @@ RunOutEvents RunOutWatch::evaluate(double t_now)
       if (ahead <= c_.front) {
         continue;
       }
+      if (c_.oncoming) {
+        double s_place = 0.0, d_place = 0.0;
+        project(tr.places.back().x, tr.places.back().y, &s_place, &d_place);
+        startCrosser(tr.places.back(), d_place > 0.0 ? -approach : approach);
+      }
       const double gap_now = std::max(0.0, gm - approach * (t_now - tm));
       const double entry = gap_now / approach;
       const double passing = (ahead + c_.rear + p_.pass_extra_m) / std::max(c_.v, c_.v_min);
@@ -390,7 +409,161 @@ RunOutEvents RunOutWatch::evaluate(double t_now)
       ++it;
     }
   }
+  evaluateCrossers(t_now);
   return ev;
+}
+
+bool RunOutWatch::crossingAhead() const
+{
+  return std::any_of(crossers_.begin(), crossers_.end(),
+           [](const RunOutCrosser & x) {return x.holds_pass;});
+}
+
+void RunOutWatch::startCrosser(const Place & at, double speed_mps)
+{
+  // One followed already: its track qualified again.
+  for (std::size_t i = 0; i < crossers_.size(); ++i) {
+    const Extent & e = crosser_extents_[i].back();
+    if (std::min(std::hypot(at.x - e.right.x, at.y - e.right.y),
+      std::hypot(at.x - e.left.x, at.y - e.left.y)) < p_.match_m)
+    {
+      crossers_[i].t_moving = std::max(crossers_[i].t_moving, at.t);
+      return;
+    }
+  }
+  RunOutCrosser x;
+  x.id = next_id_++;
+  x.speed_mps = speed_mps;
+  x.t_seen = x.t_moving = at.t;
+  crossers_.push_back(x);
+  crosser_extents_.push_back({Extent{at.t, {at.x, at.y}, {at.x, at.y}}});
+}
+
+void RunOutWatch::followCrossers(double t, const std::vector<RoadHit> & hits)
+{
+  for (std::size_t i = 0; i < crossers_.size(); ++i) {
+    auto & extents = crosser_extents_[i];
+    const Extent last = extents.back();
+    if (t <= last.t) {
+      continue;   // a scan given late (retried after a TF failure): newer ones showed it already
+    }
+    // Where it should be by now: the middle of what was last seen, on at its speed.
+    const Point2 mid{0.5 * (last.right.x + last.left.x), 0.5 * (last.right.y + last.left.y)};
+    double s = 0.0, d = 0.0;
+    if (!project(mid.x, mid.y, &s, &d)) {
+      continue;
+    }
+    Point2 p, nrm;
+    pointAt(s, &p, &nrm);
+    const double moved = crossers_[i].speed_mps * (t - last.t);
+    const Point2 at{mid.x + moved * nrm.x, mid.y + moved * nrm.y};
+    // The nearest group of hits (as D2's groups, over the whole road).
+    double best = p_.match_m;
+    Extent seen;
+    bool found = false;
+    for (std::size_t a = 0; a < hits.size(); ) {
+      std::size_t b = a + 1;
+      while (b < hits.size() &&
+        std::hypot(hits[b].p.x - hits[b - 1].p.x, hits[b].p.y - hits[b - 1].p.y) < p_.group_gap_m)
+      {
+        ++b;
+      }
+      if (static_cast<int>(b - a) >= p_.group_min_hits) {
+        double dist = std::numeric_limits<double>::infinity();
+        std::size_t right = a, left = a;
+        for (std::size_t k = a; k < b; ++k) {
+          dist = std::min(dist, std::hypot(hits[k].p.x - at.x, hits[k].p.y - at.y));
+          right = hits[k].d < hits[right].d ? k : right;
+          left = hits[k].d > hits[left].d ? k : left;
+        }
+        if (dist < best) {
+          best = dist;
+          seen = Extent{t, hits[right].p, hits[left].p};
+          found = true;
+        }
+      }
+      a = b;
+    }
+    if (found) {
+      extents.push_back(seen);
+      while (extents.front().t < t - p_.window_s - 1e-9) {
+        extents.pop_front();
+      }
+    }
+  }
+}
+
+void RunOutWatch::evaluateCrossers(double t_now)
+{
+  if (!c_.oncoming || c_.reference.size() < 2) {
+    crossers_.clear();
+    crosser_extents_.clear();
+    return;
+  }
+  const double side = c_.oncoming_left ? 1.0 : -1.0;
+  for (std::size_t i = 0; i < crossers_.size(); ) {
+    RunOutCrosser & x = crossers_[i];
+    const auto & extents = crosser_extents_[i];
+    // Every kept extent with this cycle's reference (as D3).
+    double n = 0.0, st = 0.0, sd = 0.0;
+    std::vector<std::pair<double, double>> td;
+    td.reserve(extents.size());
+    bool on_reference = false;
+    for (const auto & e : extents) {
+      double s0 = 0.0, d0 = 0.0, s1 = 0.0, d1 = 0.0;
+      on_reference = project(e.right.x, e.right.y, &s0, &d0) &&
+        project(e.left.x, e.left.y, &s1, &d1);
+      if (!on_reference) {
+        continue;
+      }
+      td.push_back({e.t, 0.5 * (d0 + d1)});
+      n += 1.0;
+      st += e.t;
+      sd += td.back().second;
+      x.s = 0.5 * (s0 + s1);
+      x.d_right = std::min(d0, d1);
+      x.d_left = std::max(d0, d1);
+    }
+    x.t_seen = extents.back().t;
+    if (static_cast<int>(td.size()) >= p_.min_scans &&
+      td.back().first - td.front().first >= p_.min_time_s - 1e-9)
+    {
+      double num = 0.0, den = 0.0;
+      for (const auto & [t, d] : td) {
+        num += (t - st / n) * (d - sd / n);
+        den += (t - st / n) * (t - st / n);
+      }
+      // Slower than that: its last speed stays for hold_s, then it stands.
+      const double speed = num / std::max(1e-12, den);
+      if (std::fabs(speed) >= p_.min_speed_mps) {
+        x.speed_mps = speed;
+        x.t_moving = std::max(x.t_moving, x.t_seen);
+      }
+    }
+    const bool stands = x.t_seen - x.t_moving > p_.hold_s;
+    if (stands) {
+      x.speed_mps = 0.0;
+    }
+    const double on = x.speed_mps * std::max(0.0, t_now - x.t_seen);
+    x.d_right += on;
+    x.d_left += on;
+    x.ahead_m = x.s - c_.s_base;
+    // Its near and far end and its speed, counted towards the oncoming lane.
+    const double e_near = side > 0.0 ? x.d_right : -x.d_left;
+    const double e_far = side > 0.0 ? x.d_left : -x.d_right;
+    const double v = side * x.speed_mps;
+    const bool left_road = e_near > c_.road_half_width;
+    const bool left_own_lane = e_far < -c_.half_width && v <= 0.0;
+    const bool lost = stands && t_now - x.t_seen > p_.horizon_s;
+    // The reference starts at base_link: what is not on it any more is behind the rover.
+    if (!on_reference || left_road || left_own_lane || lost) {
+      crossers_.erase(crossers_.begin() + static_cast<std::ptrdiff_t>(i));
+      crosser_extents_.erase(crosser_extents_.begin() + static_cast<std::ptrdiff_t>(i));
+      continue;
+    }
+    x.holds_pass = e_far > c_.half_width || v > 0.0;
+    ++i;
+  }
 }
 
 void RunOutWatch::oncomingStrip(const Track & tr, double t_now, RunOutEvents * ev)

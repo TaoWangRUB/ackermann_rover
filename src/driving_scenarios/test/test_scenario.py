@@ -51,18 +51,22 @@ def place_pose(name):
 PACKAGE_FILES = sorted(glob.glob(os.path.join(SCENARIO_DIR, '*.yaml')))
 
 
-LANE_BORROW_SCENARIOS = ('both_lanes_blocked', 'both_lanes_blocked_then_clear', 'box_appears_on_curve', 'no_pass_in_junction',
+LANE_BORROW_SCENARIOS = ('both_lanes_blocked', 'both_lanes_blocked_then_clear', 'box_appears_on_curve',
+                         'crossing_box_behind_parked_borrow', 'crossing_box_nearside_borrow', 'no_pass_in_junction',
                          'no_pass_near_goal', 'oncoming_box_during_pass',
                          'pass_box_at_lane_edge', 'pass_box_on_arc', 'pass_box_on_right_curve', 'pass_box_on_straight')
 # The rover must not pass: following, braking ahead, crossing walkers.
 NO_BORROW_SCENARIOS = ('box_ahead_brakes', 'crossing_box_behind_parked', 'crossing_box_nearside', 'follow_slow_box')
 ON_THE_HALF_CIRCLE = ('box_ahead_brakes', 'box_appears_after_curve', 'crossing_box_behind_parked',
-                      'crossing_box_nearside', 'follow_slow_box')
+                      'crossing_box_behind_parked_borrow', 'crossing_box_nearside', 'crossing_box_nearside_borrow',
+                      'follow_slow_box')
 # The regression set at the real rover's 0.30 m/s; every other scenario drives at the simulator's speed.
 # The scenarios that pass a box assume a course without oncoming traffic (add-lane-borrow-pass
-# D20: with oncoming traffic possible no pass on the hall course has the sight it needs); the one
+# D20: with oncoming traffic possible no pass on the hall course has the sight it needs), and so do
+# the two where the rover must not pass a crossing walker although it may borrow the lane; the one
 # with an oncoming car assumes traffic; the others say nothing.
-NO_ONCOMING_TRAFFIC_SCENARIOS = ('both_lanes_blocked_then_clear', 'box_appears_on_curve', 'pass_box_at_lane_edge',
+NO_ONCOMING_TRAFFIC_SCENARIOS = ('both_lanes_blocked_then_clear', 'box_appears_on_curve', 'crossing_box_behind_parked_borrow',
+                                 'crossing_box_nearside_borrow', 'pass_box_at_lane_edge',
                                  'pass_box_on_arc', 'pass_box_on_right_curve', 'pass_box_on_straight')
 ROVER_SPEED_SCENARIOS = ('drive_and_stop', 'goal_refused_unconfirmed', 'lane_keep_lap', 'stop_for_box',
                          'stop_for_box_abort', 'stop_on_cancel')
@@ -73,8 +77,8 @@ RACE_SCENARIOS = ('race_brake_to_place', 'race_lap_monza', 'race_lap_original')
 def test_the_scenarios_are_there():
     assert [os.path.basename(f)[:-5] for f in PACKAGE_FILES] == [
         'both_lanes_blocked', 'both_lanes_blocked_then_clear', 'box_ahead_brakes', 'box_appears_after_curve',
-        'box_appears_on_curve', 'crossing_box_behind_parked',
-        'crossing_box_nearside', 'drive_and_stop', 'follow_slow_box', 'goal_refused_unconfirmed', 'lane_keep_lap',
+        'box_appears_on_curve', 'crossing_box_behind_parked', 'crossing_box_behind_parked_borrow',
+        'crossing_box_nearside', 'crossing_box_nearside_borrow', 'drive_and_stop', 'follow_slow_box', 'goal_refused_unconfirmed', 'lane_keep_lap',
         'low_object_in_lane', 'no_pass_in_junction', 'no_pass_near_goal', 'oncoming_box_during_pass',
         'park_and_leave', 'park_bay_occupied', 'park_beside_parked', 'park_nose_in', 'park_parallel',
         'park_parallel_beside_parked', 'pass_box_at_lane_edge', 'pass_box_on_arc', 'pass_box_on_right_curve', 'pass_box_on_straight',

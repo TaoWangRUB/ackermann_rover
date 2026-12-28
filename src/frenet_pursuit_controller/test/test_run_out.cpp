@@ -247,6 +247,7 @@ Out runCrossing(
     hooks.in_view_recent = [&](double x, double y, double yaw) {
         return cam->inView(x, y, cycle_t, yaw, lb.oncoming_view_recent_s);
       };
+    hooks.crossing_ahead = [&]() {return watch_on && watch->crossingAhead();};
   }
   hooks.on_cycle = [&](double t, const Pose2 & truth, const Pose2 & meas, double v_meas) {
       (void)truth;
@@ -560,8 +561,7 @@ void borrowRun(const std::string & what, const Crossing & sc, double latency, do
 
 // The walker from the right with nothing else on the road. The scans 0.2 s late, as in
 // CrossingWalkerIsStoppedFor (with that delay the model brakes as the simulator did); with the
-// scans at once the same crossing fails:
-// DISABLED_BorrowingOnGoesRoundTheWalkerOnceTheLineIsGone.
+// scans at once: BorrowingOnGoesRoundTheWalkerOnceTheLineIsGone.
 TEST_F(RunOutClosedLoop, BorrowingOnWalkerFromTheRightIsWaitedFor)
 {
   for (const double ahead : {3.71, 2.7}) {
@@ -613,23 +613,20 @@ TEST_F(RunOutClosedLoop, BorrowingOnWalkerFromTheOncomingSideIsWaitedFor)
   }
 }
 
-// FINDING (2026-12-22, task 4.5; kept as the measure, nothing changed for it): the walker from the
-// right, the scans at once, lane borrowing on and no oncoming traffic assumed
-// (borrow_oncoming_speed_mps 0). The line itself is not gone round (no sample on it), but the
-// rover starts a pass in the cycle the line is gone, to the left, where the walker is going, and
-// touches it. One run (period 0.05 s, trigger 3.71 m, seed 1): line set t0 + 0.85 s, 2.05 m ahead;
-// last qualified as the walker comes to the band (t0 + 1.56 s), gone t0 + 2.35 s with the walker's
-// centre 0.07 m right of the lane centre; in that cycle the own lane counts as blocked for 1.50 s
-// (the line's time included; confirm_s 1.0) and the borrow starts, base_link 0.85 m before the
-// walker, room enough for a move out; contact t0 + 3.96 s at 0.50 m/s, base_link 0.15 m before
-// the walker's centre and 0.26 m left. The walker is across at t0 + 4.05 s.
-// Contact in 22 of 72 runs without the box (triggers 4.00 / 3.71 / 3.40 m: 12 / 8 / 2 of 12 each;
-// 3.0 to 2.4 m: none; periods 0.025 / 0.037 / 0.05 / 0.1 s: 8 / 6 / 5 / 3 of 18 each) and in 5 of
-// 16 with it. None in the same runs with the scans 0.1 or 0.2 s late (why was not traced), with
-// lane borrowing off, with the walker from the left, or with the plugin's default
-// borrow_oncoming_speed_mps (0.5: no sight, no pass). The collision monitor is not modelled.
-// (artifacts/ai/run-out-followups/ros_f4_*, not in git.)
-TEST_F(RunOutClosedLoop, DISABLED_BorrowingOnGoesRoundTheWalkerOnceTheLineIsGone)
+// The walker from the right, the scans at once, lane borrowing on and no oncoming traffic assumed
+// (borrow_oncoming_speed_mps 0): a finding of 2026-12-22 (task 4.7), settled 2026-12-28. The line
+// itself was not gone round (no sample on it), but the rover started a pass in the cycle the line
+// was gone, to the left, where the walker was going, and touched it. One run then (period 0.05 s,
+// trigger 3.71 m, seed 1): line set t0 + 0.85 s, 2.05 m ahead; last qualified as the walker comes
+// to the band (t0 + 1.56 s), gone t0 + 2.35 s with the walker's centre 0.07 m right of the lane
+// centre; in that cycle the own lane counts as blocked for 1.50 s (the line's time included;
+// confirm_s 1.0) and the borrow starts, base_link 0.85 m before the walker, room enough for a move
+// out; contact t0 + 3.96 s at 0.50 m/s. The walker is across at t0 + 4.05 s. Contact in 22 of 72
+// runs without the box and in 5 of 16 with it (artifacts/ai/run-out-followups/ros_f4_*, not in
+// git). Since then the watch follows a crossing object until it has left the road, and no pass
+// starts meanwhile (RunOutWatch::crossingAhead): without the box the rover waits and drives on in
+// its lane, with it the pass comes after the walker. The collision monitor is not modelled.
+TEST_F(RunOutClosedLoop, BorrowingOnGoesRoundTheWalkerOnceTheLineIsGone)
 {
   for (const double box : {0.0, 0.8}) {
     for (const double ahead : {4.0, 3.71}) {
@@ -641,11 +638,12 @@ TEST_F(RunOutClosedLoop, DISABLED_BorrowingOnGoesRoundTheWalkerOnceTheLineIsGone
   }
 }
 
-// The part of the spec that holds in the finding's runs: "SHALL NOT pass a stop line through the
-// oncoming lane". While a line is set no pass starts and the outline does not touch it, though the
-// block is confirmed and there is room for a move out (the pass starts once the line is gone).
-// Not the whole safe outcome: see the finding above. Fails with a line as wide as the own band
-// only, which the other cases here do not notice (2026-12-22).
+// The spec's "SHALL NOT pass a stop line through the oncoming lane" alone, in the same runs: while
+// a line is set no pass starts and the outline does not touch it. Not the whole safe outcome: see
+// the test above. On 2026-12-22 it failed with a line as wide as the own band only, which the
+// other cases here did not notice; at today's half width (0.108 m) it passes with such a line, with
+// and without the crossing object followed (measured 2026-12-28): it does not guard the line's
+// width any more.
 TEST_F(RunOutClosedLoop, BorrowingOnNoPassStartsWhileTheLineIsSet)
 {
   for (const double box : {0.0, 0.8}) {
