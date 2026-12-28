@@ -18,7 +18,8 @@
 - [x] 4.1 `nav2_params_sim_speed.yaml`: the watch on; the launch test that pins the file.
 - [x] 4.2 The two crossing scenarios, three runs each; their headers' numbers corrected for the footprint's band.
 - [x] 4.3 No false stop: three laps, `pass_box_on_straight`, `pass_box_on_arc`, `both_lanes_blocked_then_clear`, `follow_slow_box`, `box_appears_after_curve`.
-- [ ] 4.4 Record the round in add-driving-scenarios design.
+- [x] 4.4 Record the round in add-driving-scenarios design.
+  - 2026-12-28: "Crossing walker round (2026-12-12)" in `openspec/changes/add-driving-scenarios/design.md`, with the later runs of the two scenarios (2026-12-13, 2026-12-28).
 - [x] 4.5 From the review: keep a track's places in time order (scans retried after a TF failure), a test that pins `run_out_hold_s` from below and one for a stale track, a crossing with lane borrowing on, the scan-edge rule's missed cases (lane-side occluder, curve inside).
   - 2026-12-22. Evidence `artifacts/ai/run-out-followups/` (not in git). Ran in a ROS 2 Jazzy environment from RoboStack (gcc 13.4, OpenCV 4.12, Nav2 1.3.11), NOT the repository's container: the package's tests, 277 tests, 0 failures, 42 skipped, all DISABLED (72dbfa3 there: 264 and 38). No session, no scenario, not on the rover.
   - Time order: `addScan` inserts a place by its time. With the plugin's retry modelled in the watch's tests, 2 of 333 TF outages over the walker case set the line one cycle late (1.80 m ahead instead of 1.99 m) on 72dbfa3, none after.
