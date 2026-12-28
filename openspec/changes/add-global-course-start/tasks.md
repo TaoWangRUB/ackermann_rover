@@ -18,6 +18,15 @@ with the command, the drive mode and the speed profile.
       No simulator session has run with it yet.
 - [ ] 1.3 Session options for a kept database and for localization mode in `scripts/start_sim_session.sh`, off by default; a wipe is never combined with a kept database. Proof: `shellcheck`; a session without them ends without `FAILED`, `scripts/sim_doctor.sh` shows no FAIL and `session.env` differs only in new keys; with them RTAB-Map reports `Mem/IncrementalMemory` false and the kept file.
 - [ ] 1.4 The probe script: starts RTAB-Map fresh per trial, records every match (time, matched node, pose, inliers), `map -> odom` and Gazebo's true pose. Proof: its evaluation has a unit test with a made-up trial of a known error.
+  - 2026-12-28, after the independent review of 7868f4a: eight defects in the verdicts of `scripts/global_start/` fixed, each with a test that fails without it (`artifacts/ai/open-tasks-sim/wp4c/mutations.txt`; 149 tests pass, 94 before; not in git). Python and unit tests only: no simulator session has run with the changed tool yet. What a verdict means now, where it differs:
+    - False places (O3; 2.3, 2.4, 2.6): a false place in any trial is a FAIL, also in a trial that is otherwise not counted (RTAB-Map ended, a correction without a match, the simulator failed). Before: only in valid trials. A PASS still needs 60 valid trials.
+    - "Found": the first match within 60 s is inside 0.5 m and 25 deg. Before: a first match at whatever place; that number is now the column "first match anywhere". The bars are unchanged.
+    - `moving` (2.6) takes a pose whose trials were all invalid as not found, and refuses the result of a cold run that ended early.
+    - `map` (2.1, 2.2) keeps a database only when the session's log shows that RTAB-Map wrote it and ended by itself.
+    - `carried` (2.11) counts a run only when the wrong position was given and the scenario was not NOT RUN.
+    - A tool that ends without a verdict, and any error of `run.py`, is NOT RUN (exit 3), not PASS or FAIL.
+    - The probes' simulator has the sessions' Fast DDS profile (it had none: `course_sim_check` removes it).
+    - Left as it is: after Ctrl-C the false places already seen are only in `records.jsonl`; a failed `ros2 param get` reads as FAIL, not NOT RUN.
 
 ## 2. Probes in the simulator
 

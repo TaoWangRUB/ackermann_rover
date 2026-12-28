@@ -17,7 +17,9 @@ RTAB-Map: the launch starts it once in localization mode; its command line and p
 from the process and that process is stopped. Each trial starts the same program with the same
 parameters again, only the database is the trial's own copy (RTAB-Map writes its last position into the
 file). So a trial differs from a session's RTAB-Map in nothing but the file and what a run says
-(--param and the conditions of `before`).
+(--param and the conditions of `before`). Every process here has the sessions' Fast DDS profile
+(config/fastdds_sim_session.xml, without which a third of the camera images are lost);
+rtabmap_command.json says which one RTAB-Map had.
 
 A trial: the rover to the pose, 2 sim s to settle, the truth from Gazebo, a fresh copy of the
 database, RTAB-Map started; from its first /info on every /info is recorded until --after-match sim s
@@ -70,6 +72,26 @@ BEFORE_S = 15.0             # sim s per condition of `before`: 15 updates at the
 # No match can be accepted: more inliers than Vis/MaxFeatures can give, and no proximity search.
 BLOCK_MATCHES = {'Vis/MinInliers': '100000', 'RGBD/ProximityBySpace': 'false'}
 STATS = {'inliers': 'Loop/Visual_inliers/', 'ram_mb': 'Memory/RAM_usage/MB', 'total_ms': 'Timing/Total/ms'}
+
+
+# start_sim_session.sh gives a session's processes this file under both names.
+FASTDDS_PROFILE = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'config', 'fastdds_sim_session.xml')
+PROFILE_KEYS = ('FASTRTPS_DEFAULT_PROFILES_FILE', 'FASTDDS_DEFAULT_PROFILES_FILE')
+
+
+def use_session_profile():
+    """The sessions' Fast DDS profile for this process and its children. Fast DDS says no error for a file it
+    cannot read and goes on with its defaults, so that is checked here, as start_sim_session.sh does."""
+    if not os.path.isfile(FASTDDS_PROFILE) or not os.path.getsize(FASTDDS_PROFILE):
+        raise RuntimeError(f'{FASTDDS_PROFILE} is missing or empty: without it camera images are lost')
+    os.environ.update({k: FASTDDS_PROFILE for k in PROFILE_KEYS})
+
+
+def profiles_of(pid):
+    """The Fast DDS profile variables a process was started with."""
+    with open(f'/proc/{pid}/environ', 'rb') as f:
+        env = dict(e.partition('=')[::2] for e in f.read().decode(errors='replace').split('\0'))
+    return {k: env.get(k) for k in PROFILE_KEYS}
 
 
 def log(text):
@@ -284,6 +306,10 @@ class GazeboHall:
         lib = os.path.join(get_package_prefix('course_map'), 'lib', 'course_map')
         sys.path.insert(0, lib)
         import course_sim_check as csc       # sets this process's ROS domain and Gazebo partition
+        # ... and takes every Fast DDS profile out of the environment, to be rid of the container's own, which
+        # is the rover's. The sessions' profile names no peer and no interface: put in after the import, before
+        # the first ROS node of this process.
+        use_session_profile()
         from course_map.course import load_course
         self.csc = csc
         path = os.path.join(get_package_share_directory('course_map'), 'config', 'courses', course + '.yaml')
@@ -366,6 +392,7 @@ class Probe:
         if pid is None:
             raise RuntimeError("the launch's RTAB-Map process was not found")
         self.command, self.params = split_command(read_command(pid))
+        profiles = profiles_of(pid)
         if str(self.params.get('Mem/IncrementalMemory')).lower() != 'false':
             raise RuntimeError('the launch did not start RTAB-Map in localization mode')
         os.kill(pid, signal.SIGINT)
@@ -376,13 +403,30 @@ class Probe:
                     break
             self.rec.spin_until(lambda: False, 0.2)
         with open(os.path.join(self.out, 'rtabmap_command.json'), 'w', encoding='utf-8') as f:
-            json.dump({'command': self.command, 'params': self.params}, f, indent=2)
+            json.dump({'command': self.command, 'params': self.params, 'fast_dds_profiles': profiles}, f, indent=2)
 
     def trial(self, name, number, pose, db=None, extra=None, window_s=None, keep_db=None, path=None):
-        """One trial; returns its record, also written to records.jsonl."""
+        """One trial; returns its record, also written to records.jsonl. When the simulator fails in it, what
+        RTAB-Map had sent is written all the same, as a trial with an error: a false place stays one."""
+        r = {'pose': name, 'trial': number, 'window_s': window_s or self.window_s, 'updates': [], 'startup_s': None}
+        try:
+            self._trial(r, name, number, pose, db, extra, keep_db, path)
+        except (RuntimeError, OSError) as e:
+            if r['startup_s'] is not None:           # RTAB-Map answered in this trial
+                r['updates'] = r['updates'] or updates_of(self.rec, self.rec.infos[0]['stamp'])
+                r.update(error=f'{type(e).__name__}: {e}', truth_end=r['truth'], tilt_deg=r.get('tilt_deg', 0.0))
+                self.write(r)
+            raise
+        self.write(r)
+        return r
+
+    def write(self, r):
+        self.records.write(json.dumps(r) + '\n')
+        self.records.flush()
+
+    def _trial(self, r, name, number, pose, db, extra, keep_db, path):
         import rclpy
-        window = window_s or self.window_s
-        rec, r = self.rec, {'pose': name, 'trial': number, 'window_s': window, 'updates': [], 'startup_s': None}
+        rec, window = self.rec, r['window_s']
         self.hall.place(pose)
         rec.spin_sim(SETTLE_S)
         r['truth'], tilt = self.hall.truth()
@@ -399,6 +443,8 @@ class Probe:
         rtabmap = Rtabmap(self.command, self.params, copy, self.trial_dir, os.path.join(self.out, 'rtabmap.log'), extra)
         image = None
         moved = [] if path else None
+        if path:
+            r['truth_at'] = moved
         try:
             if not rec.spin_until(lambda: rec.infos or rtabmap.ended(), FIRST_INFO_WALL_S) or rtabmap.ended():
                 r['error'] = 'RTAB-Map ended at its start' if rtabmap.ended() else 'RTAB-Map sent no /info'
@@ -437,8 +483,6 @@ class Probe:
                 r['updates'] = updates_of(rec, t0)
         finally:
             rtabmap.stop()
-        if moved is not None:
-            r['truth_at'] = moved
         r['truth_end'], tilt_end = self.hall.truth()
         r['tilt_deg'] = max(tilt, tilt_end)
         first = next((u for u in r['updates'] if u['loop'] or u['prox']), None)
@@ -448,9 +492,6 @@ class Probe:
                       f'{name} trial {number}: node {node}, {first["inliers"]} inliers, {first["t"]:.1f} s')
         if keep_db:
             shutil.copyfile(copy, keep_db)
-        self.records.write(json.dumps(r) + '\n')
-        self.records.flush()
-        return r
 
 
 def updates_of(rec, t0):
@@ -458,14 +499,14 @@ def updates_of(rec, t0):
 
 
 def say(trial):
+    false = f', {len(trial["false_places"])} FALSE PLACES' if trial['false_places'] else ''
     if not trial['valid']:
-        return f'{trial["pose"]} trial {trial["trial"]}: NOT COUNTED: {trial["why_invalid"]}'
-    if not trial['found']:
-        return f'{trial["pose"]} trial {trial["trial"]}: no match in the window'
+        return f'{trial["pose"]} trial {trial["trial"]}: NOT COUNTED: {trial["why_invalid"]}{false}'
+    if not trial['matched_anywhere']:
+        return f'{trial["pose"]} trial {trial["trial"]}: no match in the window{false}'
     f = trial['first']
     return (f'{trial["pose"]} trial {trial["trial"]}: node {f["node"]} after {f["t"]:.1f} s, {f["inliers"]} inliers, '
-            f'along {f["along_m"]:+.3f} m, across {f["across_m"]:+.3f} m, yaw {f["yaw_deg"]:+.1f} deg'
-            + (f', {len(trial["false_places"])} FALSE PLACES' if trial['false_places'] else ''))
+            f'along {f["along_m"]:+.3f} m, across {f["across_m"]:+.3f} m, yaw {f["yaw_deg"]:+.1f} deg{false}')
 
 
 def finish(out, records, align, wanted, extra=None):
@@ -478,7 +519,8 @@ def finish(out, records, align, wanted, extra=None):
     with open(os.path.join(out, 'table.md'), 'w', encoding='utf-8') as f:
         f.write(ev.table(res) + '\n')
     print(ev.table(res))
-    print(f'found within the window: {res["found"]} of {res["valid"]} trials ({res["invalid"]} not counted)')
+    print(f'found within the window, inside {ev.PLACE_M} m and {ev.PLACE_DEG:.0f} deg: {res["found"]} of {res["valid"]} trials; '
+          f'a first match at whatever place: {res["matched_anywhere"]} ({res["invalid"]} trials not counted)')
     print(f'VERDICT false places: {verdict}: {why}', flush=True)
     return {'PASS': 0, 'FAIL': 1}.get(verdict, 3)
 
@@ -491,17 +533,25 @@ def run_cold(probe, a, align, cfg, lay):
         raise SystemExit(f'unknown poses {unknown} (poses: {", ".join(cfg["poses"])})')
     moving = a.command == 'moving'
     records = []
-    # Round by round over the poses, so that a run that is cut short has every pose.
-    for number in range(1, a.trials + 1):
-        for name in names:
-            spec = cfg['poses'][name]
-            pose = gs_hall.shifted(gs_hall.pose_of(lay, spec), name, 1 if moving else number,
-                                   'park' in str(spec.get('place')))
-            path = gs_hall.path_of(lay, spec, MOVE_M, MOVE_MPS * STEP_S) if moving else None
-            window = len(path) * STEP_S + STAND_AFTER_MOVE_S if moving else None
-            records.append(probe.trial(name, number, pose, path=path, window_s=window))
-            log(say(ev.evaluate_trial(records[-1], ev.transform_of(align))))
-    return finish(probe.out, records, align, a.wanted or len(records), {'set': None if a.poses else a.set, 'moving': moving})
+    wanted, what = a.wanted or a.trials * len(names), {'set': None if a.poses else a.set, 'moving': moving}
+    try:
+        # Round by round over the poses, so that a run that is cut short has every pose.
+        for number in range(1, a.trials + 1):
+            for name in names:
+                spec = cfg['poses'][name]
+                pose = gs_hall.shifted(gs_hall.pose_of(lay, spec), name, 1 if moving else number,
+                                       'park' in str(spec.get('place')))
+                path = gs_hall.path_of(lay, spec, MOVE_M, MOVE_MPS * STEP_S) if moving else None
+                window = len(path) * STEP_S + STAND_AFTER_MOVE_S if moving else None
+                records.append(probe.trial(name, number, pose, path=path, window_s=window))
+                log(say(ev.evaluate_trial(records[-1], ev.transform_of(align))))
+    except (RuntimeError, OSError) as e:
+        # The run ends as NOT RUN (main), but what its trials saw is judged: a false place is a FAIL.
+        seen = ev.read_records(os.path.join(probe.out, 'records.jsonl'))
+        if seen:
+            finish(probe.out, seen, align, wanted, {**what, 'ended_early': f'{type(e).__name__}: {e}'})
+        raise
+    return finish(probe.out, records, align, wanted, what)
 
 
 def observe(hall, rec, name, window_s):

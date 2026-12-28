@@ -26,7 +26,8 @@ also after Ctrl-C or a failure, found by its own marker, nothing else is touched
 through scripts/run_scenario.sh, in the session's own ROS domain, rover profile, speed and rate mode.
 
 Results: artifacts/ai/add-global-course-start/<run>_<time>/ (the run's name is printed first, the VERDICT
-lines last, also in verdict.txt). Exit code: 0 PASS or MEASURED, 1 FAIL, 3 NOT RUN or INCONCLUSIVE.
+lines last, also in verdict.txt). Exit code: 0 PASS or MEASURED, 1 FAIL, 3 NOT RUN or INCONCLUSIVE; an error of
+this tool itself is NOT RUN, its traceback in traceback.txt.
 """
 
 import argparse
@@ -42,6 +43,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.realpath(os.path.join(HERE, '..', '..'))
@@ -64,6 +66,10 @@ COURSE_NAME COURSE_FILE START_PLACE LANE_MAP LANE_CONTROLLER SPEED_PROFILE RACE_
 LANE_BORROW ONCOMING_TRAFFIC BAY_PARKING DRIVE_MODE CONTROLLER_LOG_LEVEL LANE_MARKINGS COURSE_MARKERS COURSE_START
 COURSE_POSE_FILE MARKER_SURVEY_ERROR MARKERS_FIRST_ONLY SIM_ODOM_DRIFT START_POSE_ERROR LANE_FRAME_DUMP GUI'''.split()
 NEW_KEYS = {'MARKER_PLATES': 'on', 'RTABMAP_DB': f'/tmp/{SESSION}/rtabmap.db', 'RTABMAP_LOCALIZATION': 'false'}
+
+
+# A run of nothing but these exits with 0.
+GOOD = {'PASS', 'MEASURED'}
 
 
 class NotRun(Exception):
@@ -155,11 +161,15 @@ class Run:
         return self.tee([os.path.join(ROOT, 'scripts', name), *args], log)
 
     def container(self, tool, *args, log, env=None):
-        """A program of this folder in the dev container, marked as this run's; keeps its VERDICT lines."""
+        """A program of this folder in the dev container, marked as this run's; keeps its VERDICT lines. One that
+        ends without any, or with an error after good ones, did not do its work: that is a NOT RUN line."""
         code, out = self.tee(exec_argv(['python3', '-u', in_container(os.path.join(HERE, tool)), *args], env), log)
-        for line in out.splitlines():
-            if line.startswith('VERDICT'):
-                self.verdict(line[len('VERDICT'):].lstrip(' :'))
+        said = [line[len('VERDICT'):].lstrip(' :') for line in out.splitlines() if line.startswith('VERDICT')]
+        for line in said:
+            self.verdict(line)
+        if not said or (code and {status_of(v) for v in said} <= GOOD):
+            self.verdict(f'{tool} {args[0]}: NOT RUN: ended with exit code {code} {"after its verdict" if said else "and no verdict"} '
+                         f'({self.path(log)})')
         return code, out
 
 
@@ -213,11 +223,12 @@ def session(run, label, options):
     ours = True
     try:
         code, out = run.script('start_sim_session.sh', '--domain', DOMAIN, *options, log=f'{label}/start.txt')
-        if code and 'FAILED' not in out:
+        # The script names the session once every check of its own has passed, before it starts anything.
+        if code and 'FAILED' not in out and f'Simulator session {SESSION}' not in out:
             ours = False        # refused before it started anything: what runs there is not this run's
             raise NotRun(f'{label}: start_sim_session.sh refused: {(out.strip().splitlines() or [""])[-1]}')
         if code or 'FAILED' in out:
-            raise NotRun(f'{label}: the session did not start')
+            raise NotRun(f'{label}: the session did not start (exit code {code}, {run.path(label, "start.txt")})')
         _, out = run.script('sim_doctor.sh', '--domain', DOMAIN, log=f'{label}/doctor.txt')
         bad = [line for line in out.splitlines() if line.startswith('FAIL')]
         if bad:
@@ -225,8 +236,11 @@ def session(run, label, options):
         yield
     finally:
         if ours:
-            keep_logs(run, label)
-            run.script('stop_sim_session.sh', '--domain', DOMAIN, log=f'{label}/stop.txt')
+            try:
+                keep_logs(run, label)            # the stop removes session.env
+            finally:
+                run.script('stop_sim_session.sh', '--domain', DOMAIN, log=f'{label}/stop.txt')
+            keep_logs(run, label)                # sim.log again: how RTAB-Map ended
         left = pids_with(f'SIM_SESSION={SESSION}')
         if ours and left:
             run.verdict(f'clean-up: FAIL: processes of {SESSION} still run: {left}')
@@ -248,6 +262,8 @@ def drive(run, label, scenario):
         return code, None, None
     dest = run.path(label, 'result')
     shutil.copytree(new[-1], dest)
+    if not os.path.exists(os.path.join(dest, 'result.json')):      # the runner died in the run
+        return code, None, dest
     with open(os.path.join(dest, 'result.json'), encoding='utf-8') as f:
         return code, json.load(f), dest
 
@@ -284,6 +300,18 @@ def write_side(name, **what):
     with open(path, 'w', encoding='utf-8') as f:
         json.dump({'name': name, 'sha256': sha256(kept(name)), 'course': 'hall', 'marker_plates': False, **what}, f, indent=1)
     say(f'kept: {kept(name)}, SHA-256 and origin in {path}')
+
+
+@contextlib.contextmanager
+def makes_a_map(run, name):
+    """However the making of a kept database ends: one that got no side file is named in a verdict line."""
+    try:
+        yield
+    finally:
+        if os.path.exists(kept(name)) and not os.path.exists(kept(name, '.json')) and not any(
+                v.startswith('kept database:') for v in run.verdicts):
+            run.verdict(f'kept database: NOT RUN: {name}.db is there but got no {name}.json, so no probe takes it, and the name is '
+                        'used up. Take a new name')
 
 
 def align(run, name, samples, **what):
@@ -347,9 +375,14 @@ def map_drive(run, a):
     drift = DRIFT if a.drift else ''
     options = [*BASE, *FROM_START, '--rtabmap-db', a.name] + (['--sim-odom-drift', drift] if drift else [])
     scenario = os.path.join(HERE, 'mapping_drive_one_way.yaml' if a.one_way else 'mapping_drive.yaml')
+    with makes_a_map(run, a.name):
+        map_and_align(run, a, options, scenario, drift)
+
+
+def map_and_align(run, a, options, scenario, drift):
     with session(run, 'mapping', options):
         _, result, folder = drive(run, 'mapping', scenario)
-    # The session has ended: RTAB-Map has written its last graph.
+    # The session has ended: RTAB-Map has written its last graph, or was killed at it.
     if result is None:
         raise NotRun('the scenario left no result')
     states, problems = drive_problems(result)
@@ -357,12 +390,33 @@ def map_drive(run, a):
             f'real-time factor {result.get("story", {}).get("real_time_factor")}')
     if not os.path.exists(kept(a.name)):
         raise NotRun(f'no database {kept(a.name)} after the session')
+    problems += database_problems(run, 'mapping', a.name, result)
     run.verdict(f'mapping drive: {line}')
     if problems:
         run.verdict(f'kept database: NOT RUN: {a.name}.db gets no {a.name}.json, so no probe takes it: {"; ".join(problems)}. '
                     'Map again under a new name')
         return
     align(run, a.name, os.path.join(folder, 'samples.csv'), drift=drift, one_way=a.one_way, drive=run.dir)
+
+
+def database_problems(run, label, name, result):
+    """What makes the file of an ended mapping session no database to hash and keep."""
+    problems, db = [], in_container(kept(name))
+    drove_in = (result.get('session') or {}).get('RTABMAP_DB')
+    if drove_in != db:
+        problems.append(f'the drive ran in a session with the database {drove_in}: the session was replaced')
+    log = run.path(label, 'sim.log')
+    text = ''
+    if os.path.exists(log):
+        with open(log, encoding='utf-8', errors='replace') as f:
+            text = f.read()
+    why = ev.unclean_end(text, db)
+    if why:
+        problems.append(f'RTAB-Map did not close the database cleanly: {why} ({log})')
+    left = [name + s for s in ('.db-journal', '.db-wal') if os.path.exists(kept(name, s))]
+    if left:
+        problems.append(f'SQLite left {left}: the last write was not finished')
+    return problems
 
 
 def drive_problems(result):
@@ -381,10 +435,11 @@ def drive_problems(result):
 def cut(run, a):
     side = load_kept(a.name)
     os.makedirs(KEPT, exist_ok=True)
-    code, _ = run.container('gs_tools.py', 'cut', '--db', in_container(kept(a.name)), '--samples', in_container(side['samples']),
-                            '--out-db', in_container(kept(a.new)), log='cut.txt')
-    if code == 0:
-        align(run, a.new, side['samples'], drift=side.get('drift', ''), cut_from=a.name)
+    with makes_a_map(run, a.new):
+        code, _ = run.container('gs_tools.py', 'cut', '--db', in_container(kept(a.name)), '--samples', in_container(side['samples']),
+                                '--out-db', in_container(kept(a.new)), log='cut.txt')
+        if code == 0:
+            align(run, a.new, side['samples'], drift=side.get('drift', ''), cut_from=a.name)
 
 
 def cold(run, a):
@@ -402,11 +457,17 @@ def before(run, a):
 
 
 def moving(run, a):
-    with open(os.path.join(a.source, 'result.json'), encoding='utf-8') as f:
-        poses = json.load(f)['poses']
-    names = [n for n, p in poses.items() if p['found'] < p['trials']]
+    """The poses that the cold run did not find in every valid trial; one without a valid trial was not found."""
+    path = os.path.join(a.source, 'result.json')
+    if not os.path.exists(path):
+        raise NotRun(f'{path} does not exist: --from takes the folder of a cold run that ended')
+    with open(path, encoding='utf-8') as f:
+        res = json.load(f)
+    if res.get('ended_early'):
+        raise NotRun(f'{path}: that cold run ended early ({res["ended_early"]}), so it does not say which poses are not found')
+    names = [n for n, p in res['poses'].items() if not p['trials'] or p['found'] < p['trials']]
     if not names:
-        run.verdict('moving: MEASURED: every pose was found standing in every trial, nothing to do')
+        run.verdict('moving: MEASURED: every pose was found standing, at the right place, in every valid trial, nothing to do')
         return
     probe(run, a.name, 'moving', '--poses', ','.join(names))
 
@@ -467,6 +528,9 @@ def load(run, a):
                         beside.wait()
             if result is None or result['verdict'] in ('ABORTED', 'NOT RUN'):
                 raise NotRun(f'{label}: the drive did not run')
+            db = in_container(kept(copy)) if label == 'localizing' else NEW_KEYS['RTABMAP_DB']
+            if result['session'].get('RTABMAP_DB') != db:
+                raise NotRun(f'{label}: the drive ran in a session with the database {result["session"].get("RTABMAP_DB")}, not {db}: replaced')
             with open(run.path(label, 'sim.log'), encoding='utf-8', errors='replace') as f:
                 times = {'session': ev.update_times_ms(f.read())}
             if second:
@@ -519,8 +583,10 @@ def carried(run, a):
     for i in range(1, a.runs + 1):
         label = f'run{i}'
         os.makedirs(run.path(label))
-        _, out = run.tee(exec_argv(['python3', in_container(os.path.join(HERE, 'gs_tools.py')), 'carried-setup', '--case', a.case,
-                                    '--out', in_container(run.path(label))]), f'{label}/setup.txt')
+        code, out = run.tee(exec_argv(['python3', in_container(os.path.join(HERE, 'gs_tools.py')), 'carried-setup', '--case', a.case,
+                                       '--out', in_container(run.path(label))]), f'{label}/setup.txt')
+        if code or not out.strip():
+            raise NotRun(f'{label}: carried-setup ended with exit code {code} ({run.path(label, "setup.txt")})')
         setup = json.loads(out.strip().splitlines()[-1])
         try:
             with session(run, label, setup['session']):
@@ -533,25 +599,39 @@ def carried(run, a):
         samples = ev.read_samples(os.path.join(folder, 'samples.csv')) if folder and os.path.exists(
             os.path.join(folder, 'samples.csv')) else []
         r = {'run': i, 'scenario': result and result['verdict'], 'reason': result and result.get('reason'), 'events': events,
-             'mode': mode_of(result) if result else '', **ev.carried(samples, events, setup['goal_act'], setup['last_prior'])}
+             'mode': mode_of(result) if result else '', 'real_time_factor': real_time_factor(result),
+             **ev.carried(samples, events, setup['goal_act'], setup['last_prior'])}
         rows.append(r)
         print(carried_line(r), flush=True)
     with open(run.path('result.json'), 'w', encoding='utf-8') as f:
         json.dump({'case': a.case, 'runs': rows}, f, indent=1)
-    good = [r for r in rows if 'error' not in r and (r['goal_samples'] or not r['confirmed'])]
+    good = [r for r in rows if 'error' not in r and carried_measured(r)]
     for r in rows:
         print(carried_line(r))
     run.verdict(f'carried {a.case}: {"MEASURED" if len(good) == a.runs else "INCONCLUSIVE"}: {len(good)} of {a.runs} runs')
 
 
+def real_time_factor(result):
+    return ((result or {}).get('story') or {}).get('real_time_factor')
+
+
+def carried_measured(r):
+    """The wrong position was given, the scenario ran, and it either stayed unconfirmed or a goal drove on it."""
+    return r['prior_given'] and r['scenario'] not in (None, 'NOT RUN') and bool(r['goal_samples'] or not r['confirmed'])
+
+
 def carried_line(r):
     if 'error' in r:
         return f'  run {r["run"]}: NOT RUN: {r["error"]}'
+    if not r['prior_given']:
+        return f'  run {r["run"]}: NOT RUN: the localizer\'s log has no wrong position given; goal: {r["scenario"]} {r["reason"] or ""}'
     if not r['confirmed']:
         return f'  run {r["run"]}: the wrong place was never confirmed; goal: {r["scenario"]} {r["reason"] or ""}'
     back = 'never taken back' if r['take_back_m'] is None else f'taken back after {r["take_back_m"]:.2f} m'
     drove = 'no goal ran' if r['driven_m'] is None else f'the goal drove {r["driven_m"]:.2f} m'
-    return (f'  run {r["run"]}: the wrong place confirmed {r["time_to_confirmation_s"]:.1f} s (wall) after it was given; {back}; {drove}'
+    factor = r['real_time_factor']
+    return (f'  run {r["run"]}: the wrong place confirmed {r["time_to_confirmation_s"]:.1f} s (wall) after it was given (real-time factor '
+            f'of the drive {"not known" if factor is None else factor}); {back}; {drove}'
             + ('; confirmed again' if r['confirmed_again'] else '') + f' ({r["mode"]})')
 
 
@@ -616,6 +696,11 @@ def main(argv=None):
         run.verdict(f'{a.command}: NOT RUN: {e}')
     except KeyboardInterrupt:
         run.verdict(f'{a.command}: NOT RUN: interrupted')
+    except Exception as e:  # noqa: BLE001  whatever it is, the run did not measure: exit 1 would say FAIL
+        with open(run.path('traceback.txt'), 'w', encoding='utf-8') as f:
+            f.write(traceback.format_exc())
+        traceback.print_exc()
+        run.verdict(f'{a.command}: NOT RUN: error in the tool: {type(e).__name__}: {" ".join(str(e).split())} ({run.path("traceback.txt")})')
     finally:
         if pids_with(f'GS_RUN={RUN_ID}') and stop_own():
             run.verdict('clean-up: FAIL: processes of this run still run')
@@ -627,7 +712,7 @@ def main(argv=None):
     print(text, end='')
     print(f'results: {run.dir}')
     said = [status_of(v) for v in run.verdicts]
-    return 1 if 'FAIL' in said else 0 if set(said) <= {'PASS', 'MEASURED'} else 3
+    return 1 if 'FAIL' in said else 0 if set(said) <= GOOD else 3
 
 
 if __name__ == '__main__':

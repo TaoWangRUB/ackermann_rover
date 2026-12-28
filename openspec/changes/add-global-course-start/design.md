@@ -233,6 +233,19 @@ be bare. A good result in the simulator is needed, but it does not show that the
   `.rtabmap/previous/` after a power-on). A saved map needs its own path that no default wipes or
   moves away.
 
+- **How a mapping session ends (read from the code and measured, 2026-12-28).** `stop_sim_session.sh`
+  sends SIGINT to `ros2 launch` alone. In a terminal (the tmux pane) `ros2 launch` takes it as Ctrl-C
+  and does not pass it on (launch 3.4.10, `execute_local.py:445-448`,
+  `ros2launch/command/launch.py:77`), so RTAB-Map maps on for 5 s, gets SIGTERM, and SIGKILL 5 s after
+  that (`sigterm_timeout`, `sigkill_timeout`, 5 s each): it has 5 s to write its database. Measured in
+  64 sessions of 2026-12-26 and 12-28: 1.67 to 2.29 s from SIGTERM to RTAB-Map's end, median 1.72 s,
+  all clean; the longest is `hall_a` with its 125 MB database. One earlier session was killed (exit
+  code -9) while it saved; its database size is not known, and how the time grows with the size is
+  not known. `run.py map` therefore keeps a database only when the log shows "Saving database ...
+  done!" for that file and RTAB-Map's clean end, and no journal file is left beside it. Not built
+  (offered): the stop script ending RTAB-Map by itself first, with more time. Evidence
+  `artifacts/ai/open-tasks-sim/wp4c/stop_times.tsv` (not in git).
+
 ## Open decisions (for the user)
 
 - **O1. Source.** RTAB-Map first (draft); AMCL, which means fitting and running the lidar; or both probed

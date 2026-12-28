@@ -58,7 +58,7 @@ def test_a_trial_of_a_known_error():
     (0.0, 0.0, -25.1, False), (0.0, 0.0, 180.0, False)])
 def test_inside_half_a_metre_and_25_deg(along, across, yaw, right):
     r = ev.evaluate_trial(trial([update(1, off_by(TRUE, along, across, yaw), prox=5)]), A)
-    assert r['found'] and r['first']['inside'] is right and bool(r['false_places']) is not right
+    assert r['matched_anywhere'] and r['found'] is right and r['first']['inside'] is right and bool(r['false_places']) is not right
 
 
 def test_a_false_place_after_a_right_one_counts():
@@ -93,8 +93,24 @@ def test_verdict():
     assert ev.verdict_false_places(ev.evaluate_trials([good] * 59, A))[0] == 'INCONCLUSIVE'
     assert ev.verdict_false_places(ev.evaluate_trials([good] * 59 + [bad], A))[0] == 'FAIL'
     res = ev.evaluate_trials([good, none, bad], A)
-    assert (res['found'], res['false_trials'], res['poses']['p']['found']) == (2, 1, 2)
-    assert '| p | 2 of 3 |' in ev.table(res)
+    # Found is inside the bar; the wrong match shows as a first match anywhere.
+    assert (res['found'], res['matched_anywhere'], res['false_trials'], res['poses']['p']['found']) == (1, 2, 1, 1)
+    assert '| p | 1 of 3 | 2 of 3 |' in ev.table(res)
+
+
+@pytest.mark.parametrize('change, why', [
+    ({'error': 'RTAB-Map ended by itself (exit -11)'}, 'ended by itself'),
+    ({'updates': [update(1, off_by(TRUE, 8.8, 0, 180), loop=29), {**update(2), 'odom_map': [0.6, 0, 0]}]}, 'without a match'),
+    ({'tilt_deg': 6.0}, 'leans')])
+def test_a_false_place_in_a_trial_that_is_not_counted_is_a_fail(change, why):
+    bad = {**trial([update(1, off_by(TRUE, 8.8, 0, 180), loop=29)]), 'pose': 'q', 'trial': 4, **change}
+    res = ev.evaluate_trials([trial([update(1, TRUE, loop=4)])] * 60 + [bad], A)
+    assert (res['valid'], res['invalid'], res['false_trials']) == (60, 1, 1)
+    verdict, text = ev.verdict_false_places(res)
+    assert verdict == 'FAIL' and '1 of 61 trials' in text and 'q trial 4 (8.80 m, 180 deg off; else not counted: ' in text and why in text
+    row = next(line for line in ev.table(res).splitlines() if line.startswith('| q |'))
+    assert row.startswith('| q | 0 of 0 | 0 of 0 |') and row.endswith('| 1 (1 in invalid trials) | 1 |')
+    assert ev.verdict_false_places(ev.evaluate_trials([bad], A))[0] == 'FAIL'      # not "0 false places"
 
 
 def test_the_way_to_the_first_match():
@@ -244,6 +260,32 @@ def test_carried():
     assert not ev.carried(samples, again, 'go', last_prior=True)['confirmed']
     none = ev.carried([], ev.localizer_events(LOG.splitlines()[0]), 'go')
     assert not none['confirmed'] and none['driven_m'] is None and none['take_back_m'] is None
+
+
+def test_carried_says_whether_the_wrong_position_was_given():
+    start = ev.localizer_events(LOG)
+    assert ev.carried([], start, 'go')['prior_given'] and not ev.carried([], start[1:], 'go')['prior_given']
+    # The position told later is missing: the start's own prior and its confirmation are not it.
+    told = ev.carried([], start, 'go', last_prior=True)
+    assert not told['prior_given'] and not told['confirmed']
+
+
+DB = '/workspace/.rtabmap/kept/hall_a.db'
+SAVING = '[rtabmap-11] rtabmap: Saving database/long-term memory... (located at %s)\r\n' % DB
+SAVED = '[rtabmap-11] rtabmap: Saving database/long-term memory...done! (located at %s, 119 MB)\r\n' % DB
+FINISHED = '[INFO] [rtabmap-11]: process has finished cleanly [pid 3022819]\r\n'
+# log/scenario_checks/grip/session_S1_logs/sim.log: killed 5 s after its SIGTERM, still writing.
+KILLED = ("[ERROR] [rtabmap-11]: process[rtabmap-11] failed to terminate '10.0' seconds after receiving 'SIGTERM', escalating to 'SIGKILL'\r\n"
+          "[ERROR] [rtabmap-11]: process has died [pid 3022819, exit code -9, cmd '/opt/ros/jazzy/lib/rtabmap_slam/rtabmap --ros-args'].\r\n")
+
+
+@pytest.mark.parametrize('log, why', [
+    (SAVING + SAVED + FINISHED, ''), (SAVING + KILLED, 'exit code -9] (killed'), (SAVING + SAVED + KILLED, 'exit code -9'),
+    (SAVING, 'no "Saving database ... done!"'), (FINISHED, 'no "Saving database ... done!"'), (SAVED, 'how RTAB-Map ended'), ('', 'no "Saving'),
+    ((SAVING + SAVED + FINISHED).replace('hall_a', 'other'), 'hall_a.db')])
+def test_the_end_of_a_mapping_session(log, why):
+    got = ev.unclean_end('[INFO] [rtabmap-11]: process started with pid [3022819]\r\n' + log, DB)
+    assert (got == '') if not why else why in got
 
 
 def test_consecutive_matches_against_the_odometry():

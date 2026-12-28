@@ -239,9 +239,10 @@ def unexplained(updates: Sequence[dict]) -> str:
 
 
 def evaluate_trial(rec: dict, course_from_map: Pose) -> dict:
-    """One trial: valid or not and why; found within the window; the first match; every false place."""
+    """One trial: valid or not and why; the first match within the window, at whatever place
+    (matched_anywhere); found: that first match is inside the bar; every false place."""
     out = {'pose': rec['pose'], 'trial': rec['trial'], 'startup_s': rec.get('startup_s'), 'valid': True,
-           'why_invalid': '', 'found': False, 'false_places': []}
+           'why_invalid': '', 'found': False, 'matched_anywhere': False, 'false_places': []}
     moved = math.hypot(rec['truth_end'][0] - rec['truth'][0], rec['truth_end'][1] - rec['truth'][1])
     if rec.get('error'):
         out.update(valid=False, why_invalid=rec['error'])
@@ -265,7 +266,7 @@ def evaluate_trial(rec: dict, course_from_map: Pose) -> dict:
     out['matches'] = len(matches)
     first = matches[0] if matches and matches[0]['t'] <= rec['window_s'] else None
     if first:
-        out.update(found=True, first=first, driven_m=driven_until(rec, first['t']))
+        out.update(matched_anywhere=True, found=first['inside'], first=first, driven_m=driven_until(rec, first['t']))
     # Agreement of the matches with each other (for the gate's N): spread round the first one.
     if len(matches) > 1:
         out['spread_m'] = max(math.hypot(m['along_m'] - matches[0]['along_m'], m['across_m'] - matches[0]['across_m'])
@@ -274,33 +275,46 @@ def evaluate_trial(rec: dict, course_from_map: Pose) -> dict:
 
 
 def evaluate_trials(records: Sequence[dict], course_from_map: Pose) -> dict:
+    """All trials, and per pose. Only a valid trial counts as a trial, as found and as matched; a false
+    place counts in every trial (false_trials), for no reason to leave a trial out undoes it."""
     trials = [evaluate_trial(r, course_from_map) for r in records]
     poses: Dict[str, dict] = {}
     for t in trials:
-        p = poses.setdefault(t['pose'], {'trials': 0, 'invalid': 0, 'found': 0, 'false_places': 0, 'times_s': [],
+        p = poses.setdefault(t['pose'], {'trials': 0, 'invalid': 0, 'found': 0, 'matched_anywhere': 0,
+                                         'false_places': 0, 'false_places_in_invalid': 0, 'times_s': [],
                                          'along_m': [], 'across_m': [], 'yaw_deg': [], 'driven_m': []})
+        p['false_places'] += 1 if t['false_places'] else 0
         if not t['valid']:
             p['invalid'] += 1
+            p['false_places_in_invalid'] += 1 if t['false_places'] else 0
             continue
         p['trials'] += 1
-        p['false_places'] += 1 if t['false_places'] else 0
-        if t['found']:
-            p['found'] += 1
+        p['found'] += 1 if t['found'] else 0
+        if t['matched_anywhere']:
+            p['matched_anywhere'] += 1
             p['times_s'].append(t['first']['t'])
             p['driven_m'].append(t['driven_m'])
             for k in ('along_m', 'across_m', 'yaw_deg'):
                 p[k].append(t['first'][k])
     valid = [t for t in trials if t['valid']]
     return {'trials': trials, 'poses': poses, 'valid': len(valid), 'invalid': len(trials) - len(valid),
-            'found': sum(t['found'] for t in valid),
-            'false_trials': sum(1 for t in valid if t['false_places'])}
+            'found': sum(t['found'] for t in valid), 'matched_anywhere': sum(t['matched_anywhere'] for t in valid),
+            'false_trials': sum(1 for t in trials if t['false_places'])}
+
+
+def false_place_text(t: dict) -> str:
+    """A trial with a false place, for the verdict: which, how far off, and why it was not counted if so."""
+    m = max(t['false_places'], key=lambda f: math.hypot(f['along_m'], f['across_m']))
+    return (f'{t["pose"]} trial {t["trial"]} ({math.hypot(m["along_m"], m["across_m"]):.2f} m, {abs(m["yaw_deg"]):.0f} deg off'
+            + ('' if t['valid'] else f'; else not counted: {t["why_invalid"]}') + ')')
 
 
 def verdict_false_places(res: dict, wanted: int = TRIALS_WANTED) -> Tuple[str, str]:
-    """O3's bar: one false place in any valid trial is a FAIL at once; PASS needs the wanted number of
-    valid trials without one."""
+    """O3's bar: one false place in any trial, valid or not, is a FAIL at once; PASS needs the wanted
+    number of valid trials without one."""
     if res['false_trials']:
-        return 'FAIL', f'{res["false_trials"]} of {res["valid"]} trials gave a false place'
+        return 'FAIL', (f'{res["false_trials"]} of {len(res["trials"])} trials gave a false place ({res["valid"]} valid): '
+                        + ', '.join(false_place_text(t) for t in res['trials'] if t['false_places']))
     if res['valid'] < wanted:
         return 'INCONCLUSIVE', f'0 false places, but only {res["valid"]} valid trials of {wanted}'
     return 'PASS', f'0 false places in {res["valid"]} trials'
@@ -315,14 +329,17 @@ def _f(v, fmt='{:.2f}') -> str:
 
 
 def table(res: dict) -> str:
-    """The report per pose: found n of trials, time to the first match, largest errors, false places."""
-    lines = ['| pose | found | time to first match s (median, max) | along m | across m | yaw deg | moved m (max) | false places | invalid |',
-             '|---|---|---|---|---|---|---|---|---|']
+    """The report per pose: found (the first match inside the bar) and matched anywhere, n of the valid
+    trials; of the first match, wherever it was, the time and the largest errors; false places in all trials."""
+    lines = [f'| pose | found inside {PLACE_M} m, {PLACE_DEG:.0f} deg | first match anywhere | time to first match s (median, max) | along m | '
+             'across m | yaw deg | moved m (max) | false places | invalid |', '|---|---|---|---|---|---|---|---|---|---|']
     for name, p in res['poses'].items():
-        lines.append(f'| {name} | {p["found"]} of {p["trials"]} | {_f(percentile(p["times_s"], 50), "{:.1f}")}, '
+        extra = p['false_places_in_invalid']
+        lines.append(f'| {name} | {p["found"]} of {p["trials"]} | {p["matched_anywhere"]} of {p["trials"]} | {_f(percentile(p["times_s"], 50), "{:.1f}")}, '
                      f'{_f(largest(p["times_s"]), "{:.1f}")} | {_f(largest(p["along_m"]), "{:+.3f}")} | '
                      f'{_f(largest(p["across_m"]), "{:+.3f}")} | {_f(largest(p["yaw_deg"]), "{:+.1f}")} | '
-                     f'{_f(largest(p["driven_m"]))} | {p["false_places"]} | {p["invalid"]} |')
+                     f'{_f(largest(p["driven_m"]))} | {p["false_places"]}{f" ({extra} in invalid trials)" if extra else ""} | '
+                     f'{p["invalid"]} |')
     return '\n'.join(lines)
 
 
@@ -370,6 +387,25 @@ def load(samples: Sequence[dict]) -> Dict[str, dict]:
     return out
 
 
+# -- the end of a mapping session ------------------------------------------------------------------
+
+# What a session's sim.log ends with (seen in log/scenario_checks/*/sim*.log): RTAB-Map's own line once the
+# database is written, then ros2 launch's line on how the process ended.
+SAVED = re.compile(r'\[rtabmap-\d+\] rtabmap: Saving database/long-term memory\.\.\.done! \(located at (\S+), (\d+) MB\)')
+ENDED = re.compile(r'\[rtabmap-\d+\]: process has (finished cleanly|died \[pid \d+, exit code -?\d+)')
+
+
+def unclean_end(log: str, db: str) -> str:
+    """Why a session's log does not show that RTAB-Map wrote db and ended by itself; '' when it does."""
+    ends = [m.group(1) for m in ENDED.finditer(log)]
+    died = next((e for e in ends if e != 'finished cleanly'), '')
+    if died:
+        return f'RTAB-Map {died}]' + (' (killed while it still wrote?)' if died.endswith(' -9') else '')
+    if db not in [m.group(1) for m in SAVED.finditer(log)]:
+        return f'the log has no "Saving database ... done!" of RTAB-Map for {db}'
+    return '' if ends else 'the log does not say how RTAB-Map ended'
+
+
 # -- 2.11 carried ----------------------------------------------------------------------------------
 
 LOCALIZER = re.compile(r'\[(\d+\.\d+)\] \[course_localizer\]: (prior from (?P<prior>[^:]+):|course position '
@@ -387,10 +423,11 @@ def carried(samples: Sequence[dict], events: Sequence[dict], goal_act: str, last
     (wrong) confirmation, wall s, from the log; from the samples of the goal's act: the way driven until the
     confirmation was taken back, the way driven in all, whether it was confirmed again, and the
     largest error of the stack's position while it was called confirmed. last_prior: the wrong position
-    is the last one given (a scenario's set_position), not the session's start."""
-    out = {'confirmed': False, 'time_to_confirmation_s': None}
+    is the last one given (a scenario's set_position), not the session's start. prior_given: the log has
+    the wrong position at all (with last_prior: a second one after the start's)."""
     priors = [e for e in events if e['event'] == 'prior']
-    prior = (priors[-1] if last_prior else priors[0]) if priors else None
+    prior = (priors[-1] if last_prior else priors[0]) if len(priors) > int(last_prior) else None
+    out = {'prior_given': prior is not None, 'confirmed': False, 'time_to_confirmation_s': None}
     conf = next((e for e in events if e['event'] == 'confirmed' and prior and e['t'] >= prior['t']), None)
     if conf:
         out.update(confirmed=True, time_to_confirmation_s=conf['t'] - prior['t'])
