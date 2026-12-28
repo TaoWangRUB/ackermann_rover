@@ -26,6 +26,7 @@ find_package(nav2_costmap_2d REQUIRED)
 find_package(nav2_regulated_pure_pursuit_controller REQUIRED)
 find_package(nav2_util REQUIRED)
 find_package(pluginlib REQUIRED)
+find_package(rcl_interfaces REQUIRED)
 find_package(rclcpp_components REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(nlohmann_json REQUIRED)
@@ -64,13 +65,14 @@ ament_target_dependencies(ackermann_lane_goal_bt_nodes
   nav2_behavior_tree)
 
 # NavigateToPose navigator with the error message in the result (lane sessions).
-add_library(ackermann_navigate_to_pose_navigator SHARED src/navigate_to_pose_with_error_msg.cpp)
+add_library(ackermann_navigate_to_pose_navigator SHARED src/navigate_to_pose_with_error_msg.cpp
+  src/controller_error_text.cpp)
 target_include_directories(ackermann_navigate_to_pose_navigator PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 ament_target_dependencies(ackermann_navigate_to_pose_navigator
   rclcpp rclcpp_lifecycle behaviortree_cpp nav2_behavior_tree nav2_bt_navigator nav2_core
-  nav2_util nav2_msgs pluginlib)
+  nav2_util nav2_msgs pluginlib rcl_interfaces)
 pluginlib_export_plugin_description_file(nav2_core navigator_plugins.xml)
 
 # The bay parking goal checker (stop_distance_goal_checker.hpp): reached within the tolerance plus
@@ -168,6 +170,23 @@ if(BUILD_TESTING)
       LANE_GOAL_BT_NODES_LIB="$<TARGET_FILE:ackermann_lane_goal_bt_nodes>"
       TREE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/behavior_trees"
       HALL_LANE_MAP="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/lane_map_hall.json")
+  endif()
+
+  # The controller server's reason in the goal's result (controller_error_from_rosout): the choice
+  # of the line (no ROS graph); and the navigator with Nav2's own FollowPath node, a stand-in
+  # controller server that logs and aborts, and /rosout between them, on a ROS domain of its own
+  # (71, this machine only).
+  ament_add_gtest(test_controller_error_text test/test_controller_error_text.cpp)
+  if(TARGET test_controller_error_text)
+    target_link_libraries(test_controller_error_text ackermann_navigate_to_pose_navigator)
+  endif()
+  ament_add_gtest(test_controller_error_navigator test/test_controller_error_navigator.cpp
+    TIMEOUT 120
+    ENV ROS_DOMAIN_ID=71 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS=)
+  if(TARGET test_controller_error_navigator)
+    target_link_libraries(test_controller_error_navigator ackermann_navigate_to_pose_navigator)
+    ament_target_dependencies(test_controller_error_navigator
+      rclcpp rclcpp_lifecycle geometry_msgs nav2_bt_navigator nav2_core nav2_msgs nav2_util tf2_ros)
   endif()
 
   # The bay parking goal checker: the rule with poses and speeds set by hand and its parameters
@@ -279,6 +298,12 @@ if(BUILD_TESTING)
   # The controller server's own log level (controller_log_level): empty = as before; set = only
   # the controller server gets the extra --log-level.
   ament_add_pytest_test(test_controller_log_level_launch test/test_controller_log_level_launch.py
+    APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
+    TIMEOUT 120
+  )
+
+  # controller_error_from_rosout: on in simulator sessions on lanes only.
+  ament_add_pytest_test(test_controller_error_launch test/test_controller_error_launch.py
     APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
     TIMEOUT 120
   )

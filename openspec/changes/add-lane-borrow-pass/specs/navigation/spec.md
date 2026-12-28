@@ -327,3 +327,24 @@ The plan debug line SHALL include the chosen end offset, the corridor at the rov
 #### Scenario: Pass
 - **WHEN** the rover passes a box through the oncoming lane
 - **THEN** the log SHALL show one line when the borrow starts and one when the rover is back in its lane
+
+## MODIFIED Requirements
+
+### Requirement: Error reason in the NavigateToPose result
+With a route graph the bringup SHALL run NavigateToPose with the navigator plugin `ackermann_nav2_bringup::NavigateToPoseWithErrorMsg`, which behaves as Nav2's and in addition fills the result's `error_msg` from the blackboard entry `<name>_msg` of the error code name whose value is the result's `error_code`. `course_position_error_code` SHALL be one of bt_navigator's `error_code_names` and the guard's codes SHALL be below every Nav2 code (1 to 99 are unused by Nav2 1.3.11), so that the guard's reason is the one reported. With the navigator's parameter `controller_error_from_rosout` true (default false; the bringup SHALL set it only on lanes in a simulator session) and a failed goal whose code is a controller code (100 to 107) without such an entry, the navigator SHALL take as `error_msg` the text that the controller server logged as ERROR for that code during the goal (for 104 with the warning of the same control cycle behind it), waiting at most `controller_error_wait_s` (0.2 s) for it; without a fitting line `error_msg` SHALL stay empty.
+
+#### Scenario: Refused goal
+- **WHEN** the guard refuses a goal because the position is unconfirmed
+- **THEN** the result SHALL carry `error_code` 91 and `error_msg` starting with `course position unconfirmed:`
+
+#### Scenario: Goal frame the navigator cannot transform
+- **WHEN** the position is unknown (no `course -> map`) and the goal is in the `course` frame
+- **THEN** the goal SHALL be refused at reception by Nav2's navigator, before the tree runs and without motion; its result then carries no reason (Nav2 1.3.11 aborts it without a result), the reason is only in bt_navigator's log
+
+#### Scenario: Controller gives up
+- **WHEN** a lane goal in a simulator session fails with code 105
+- **THEN** `error_msg` SHALL be the controller server's text, `Failed to make progress`
+
+#### Scenario: Switch off
+- **WHEN** `controller_error_from_rosout` is false
+- **THEN** the navigator SHALL not subscribe to `/rosout`, and a goal that fails with a controller code SHALL have an empty `error_msg`

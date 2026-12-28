@@ -284,6 +284,8 @@ ARGUMENTS = [
 LANE_GOAL_BT_PLUGIN_LIB = 'ackermann_lane_goal_bt_nodes'
 LANE_GOAL_NAVIGATOR = 'ackermann_nav2_bringup::NavigateToPoseWithErrorMsg'
 COURSE_POSITION_ERROR_CODE = 'course_position_error_code'
+# The navigator's switch for the controller server's reason in the result (nav2_params.yaml).
+CONTROLLER_ERROR_SWITCH = 'controller_error_from_rosout'
 # Nav2's own default when the parameter file names none.
 NAV2_DEFAULT_ERROR_CODE_NAMES = ['compute_path_error_code', 'follow_path_error_code']
 # Bay parking (bay_parking:=true): its tree, its controller overlay and its blackboard error code
@@ -917,6 +919,11 @@ def launch_setup(context, *args, **kwargs):
     # frame, path ending at the goal), the navigator that reports why a goal failed, and the
     # route server's frame for the trees.
     lane_navigator_params = lane_bt_navigator_params(params_file, bay_parking) if on_lanes else {}
+    # The controller server's reason in the result of a failed lane goal: simulator sessions only
+    # (start_sim_session.sh marks every process with SIM_SESSION), whatever the speed profile.
+    on_sim_time = use_sim_time.perform(context).strip().lower() in ('true', '1')
+    if on_lanes and on_sim_time and os.environ.get('SIM_SESSION'):
+        lane_navigator_params[CONTROLLER_ERROR_SWITCH] = True
 
     # Drive along the lanes: the route server and the relay that keeps the
     # followed path visible to the Control Center (scripts/route_plan_relay.py).

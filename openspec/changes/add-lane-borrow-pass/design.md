@@ -1014,10 +1014,11 @@ Chosen: **a progress checker of our own and no change to the lane trees.**
 - Not chosen: a longer `movement_time_allowance` (it would also hold a rover that is stuck at a
   close stop with borrowing off, and MPPI); a rule in the lane trees alone (no knowledge of the
   wait); a status topic (an executor and a queue between two plugins of one process).
-- The result's `error_msg` stays empty: Nav2 1.3.11's controller server does not fill it, and the
-  FollowPath BT node has no message output; the words are in the controller server's ERROR line
-  (`/rosout`). Carrying them into the NavigateToPose result (the navigator NavigateToPoseWithErrorMsg
-  reads `*_error_msg` from the blackboard) would need a BT node of our own: open.
+- The result's `error_msg`: Nav2 1.3.11's controller server does not fill it, and the FollowPath
+  BT node has no message output; the words are in the controller server's ERROR line (`/rosout`).
+  Since 2026-12-28 the navigator NavigateToPoseWithErrorMsg takes them from there (task 8.9;
+  parameter `controller_error_from_rosout`, set by the bringup in simulator sessions on lanes
+  only). On the rover and without lanes the text stays empty.
 - **Limit 120 s**, the lead's default. The scenarios do not argue for another value (their acts
   time out after 180 s, their waits last 3 to 5 s). A known block is kept 30 s between paths. 0
   switches rule B off: a wait is no progress (Nav2's 10 s rule ends it, as before) and FollowLane

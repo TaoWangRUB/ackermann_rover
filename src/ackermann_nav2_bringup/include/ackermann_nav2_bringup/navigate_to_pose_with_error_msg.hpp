@@ -13,18 +13,36 @@
 // copies from the route server's parameters) on the blackboard as "route_frame", where the lane
 // trees' HoldGoalInFrame reads it. No such parameter: no entry.
 //
+// Controller codes (100 to 107), a bridge for Nav2 1.3.x: the controller server there writes the
+// reason (the exception's e.what()) into its log only, so no blackboard entry has it. With the
+// parameter controller_error_from_rosout (default false) the navigator listens to /rosout, and
+// when a goal fails with such a code and no text, the controller server's ERROR line that belongs
+// to the code becomes the error_msg (controller_error_text.hpp says which line that is; lines are
+// cleared at each goal). It waits for the line at most controller_error_wait_s. No line in that
+// time: the result is the same as without the switch. Nav2 1.4 and later put the same text into
+// the result themselves: delete this part and controller_error_text.* at that move.
+// Off, there is no subscription and nothing waits. nav2_bringup.launch.py switches it on in
+// simulator sessions only: not tested on the rover.
+//
 // Selected by nav2_bringup.launch.py for lane sessions only (route_graph set):
 // bt_navigator navigate_to_pose.plugin = ackermann_nav2_bringup::NavigateToPoseWithErrorMsg.
 #ifndef ACKERMANN_NAV2_BRINGUP__NAVIGATE_TO_POSE_WITH_ERROR_MSG_HPP_
 #define ACKERMANN_NAV2_BRINGUP__NAVIGATE_TO_POSE_WITH_ERROR_MSG_HPP_
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "ackermann_nav2_bringup/controller_error_text.hpp"
 #include "behaviortree_cpp/blackboard.h"
 #include "nav2_bt_navigator/navigators/navigate_to_pose.hpp"
+#include "rcl_interfaces/msg/log.hpp"
 
 namespace ackermann_nav2_bringup
 {
@@ -37,6 +55,11 @@ std::string errorMsgFromBlackboard(
 /// Empties the "_msg" entries that belong to error_code_names (only entries that exist).
 void clearErrorMsgs(BT::Blackboard & blackboard, const std::vector<std::string> & error_code_names);
 
+/// When code was written to the blackboard under one of error_code_names; empty when it is not there.
+std::optional<std::chrono::steady_clock::time_point> errorCodeTime(
+  const BT::Blackboard & blackboard, const std::vector<std::string> & error_code_names,
+  uint16_t code);
+
 class NavigateToPoseWithErrorMsg : public nav2_bt_navigator::NavigateToPoseNavigator
 {
 public:
@@ -44,12 +67,36 @@ public:
     rclcpp_lifecycle::LifecycleNode::WeakPtr node,
     std::shared_ptr<nav2_util::OdomSmoother> odom_smoother) override;
 
+  bool cleanup() override;
+
 protected:
+  bool goalReceived(ActionT::Goal::ConstSharedPtr goal) override;
+
+  void onPreempt(ActionT::Goal::ConstSharedPtr goal) override;
+
   void goalCompleted(
     typename ActionT::Result::SharedPtr result,
     const nav2_behavior_tree::BtStatus final_bt_status) override;
 
+  /// Forgets the lines of earlier goals; a line counts from now on.
+  void startListening();
+
+  void onLog(const rcl_interfaces::msg::Log & log);
+
+  /// The controller server's text for code, waiting at most controller_error_wait_; empty: none.
+  std::string waitForControllerError(const BT::Blackboard & blackboard, uint16_t code);
+
   std::vector<std::string> error_code_names_;
+
+  // controller_error_from_rosout; log_sub_ stays empty while it is off. The node's thread fills
+  // log_lines_ while the goal's own thread runs the tree and waits.
+  rclcpp::Subscription<rcl_interfaces::msg::Log>::SharedPtr log_sub_;
+  std::string controller_logger_;
+  std::chrono::nanoseconds controller_error_wait_{0};
+  std::mutex log_mutex_;
+  std::condition_variable log_arrived_;
+  std::deque<LogLine> log_lines_;
+  int64_t goal_start_ns_{0};
 };
 
 }  // namespace ackermann_nav2_bringup
