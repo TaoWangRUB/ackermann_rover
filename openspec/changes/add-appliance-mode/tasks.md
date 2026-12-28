@@ -85,7 +85,15 @@ Branch: `task/motion-control-tuning`. See `design.md` for the contracts.
 
 ## 8. Wrap-up
 
-- [ ] 8.1 Spec deltas under `specs/`, `openspec validate`.
+- [x] 8.1 Spec deltas under `specs/`, `openspec validate`.
+      2026-12-28: deltas for the ten capabilities of the proposal and for `command-system` (its
+      arm rule and topic list were changed by this change), 65 requirements, written from the
+      code at 6c0b227 with one code reference each (`artifacts/ai/open-tasks-sim/wp5/`, not in
+      git); `openspec validate add-appliance-mode --strict` passes. The deltas say what is
+      built; what the rover tasks above have not shown yet (5.6, 6.3, 6b.6, 6c.5, 6c.8, 6d.5)
+      is specified all the same. Not specified, because not built: the rover's own Wi-Fi
+      beside the joined one (it replaces it on the same card), and the page naming the rover's
+      network before a switch.
 - [ ] 8.2 Operator manual and developer reference updated.
 - [x] 8.3 Commits per part, pushed (parts 2-5; part 6 stays local until tried on the rover).
 
