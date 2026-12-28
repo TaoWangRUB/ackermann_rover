@@ -16,6 +16,7 @@ generated on the rover. Only the world and the preview need OpenCV (marker
 pattern, textures); it is imported there and nowhere else.
 """
 
+import dataclasses
 import math
 import os
 import random
@@ -243,7 +244,8 @@ def marker_models(course: Course) -> List[str]:
 
 
 def generate(course_path: str, out_dir: str, base_world: Optional[str] = None,
-             preview: Optional[bool] = None, race_line: Optional[str] = None) -> Dict[str, str]:
+             preview: Optional[bool] = None, race_line: Optional[str] = None,
+             marker_plates: bool = True) -> Dict[str, str]:
     """Write the generated files to out_dir; returns {kind: path}.
 
     kinds: rtabmap_params (not for a course without markers), localizer_params;
@@ -254,9 +256,14 @@ def generate(course_path: str, out_dir: str, base_world: Optional[str] = None,
     world's shell plus the generated hall and the markers (with floor_texture
     and the other meshes and textures beside it), else the base world plus
     the markers. preview (default: when a world is made): preview.
+    marker_plates False: every file as for the same course without markers (no plate in the
+    world, none in the lane map, no rtabmap_params), so nothing takes a plate to be there that
+    is not; the lane map's hash (course_localizer) then differs from the course with plates.
     The settings and the lane map need neither OpenCV nor numpy.
     """
     course = load_course(course_path)
+    if not marker_plates:
+        course = dataclasses.replace(course, markers=[])
     layout = None
     if course.roads:
         from . import geometry

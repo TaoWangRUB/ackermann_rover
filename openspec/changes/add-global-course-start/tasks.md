@@ -6,8 +6,16 @@ with the command, the drive mode and the speed profile.
 
 ## 1. Before the probes
 
-- [ ] 1.1 Read the cuVSLAM header at the pinned commit (submodule checked out): can it save a map and localize in one, with what guess? Fill in the table's column with file:line, or strike the option out.
-- [ ] 1.2 A hall without marker plates (`make-marker-free-start-default` task 2.2). Proof: no `course_marker_` model in the generated world.
+- [x] 1.1 Read the cuVSLAM header at the pinned commit (submodule checked out): can it save a map and localize in one, with what guess? Fill in the table's column with file:line, or strike the option out.
+      2026-12-28, read from the code (submodule at v15.0.0, nothing run): it can save a map and localize in
+      one (`cuvslam2.h:840`, `:857`), but only round a guess pose, and of two places the one nearer to
+      the guess wins (`async_localizer.cpp:402-405`). Struck out as a cold-start source; design.md
+      "cuVSLAM, read in the code" and the table's column.
+- [x] 1.2 A hall without marker plates (`make-marker-free-start-default` task 2.2). Proof: no `course_marker_` model in the generated world.
+      2026-12-28: launch argument `course_marker_plates` (default true) and session option
+      `--marker-plates on|off`. Generated worlds, measured: 20 `course_marker_` models by default, 0 with
+      the plates off, both valid SDF (`artifacts/ai/open-tasks-sim/wp4/1.2_world_without_plates.txt`).
+      No simulator session has run with it yet.
 - [ ] 1.3 Session options for a kept database and for localization mode in `scripts/start_sim_session.sh`, off by default; a wipe is never combined with a kept database. Proof: `shellcheck`; a session without them ends without `FAILED`, `scripts/sim_doctor.sh` shows no FAIL and `session.env` differs only in new keys; with them RTAB-Map reports `Mem/IncrementalMemory` false and the kept file.
 - [ ] 1.4 The probe script: starts RTAB-Map fresh per trial, records every match (time, matched node, pose, inliers), `map -> odom` and Gazebo's true pose. Proof: its evaluation has a unit test with a made-up trial of a known error.
 

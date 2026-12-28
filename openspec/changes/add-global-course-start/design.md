@@ -63,17 +63,35 @@ to 0.08 % and 0.06 % with the same correct shares (start design, phase G, "Synth
 | **Sensor** | D435i, in use | RPLidar, optional: off unless `ROVER_LIDAR=rplidar`, scan used by nothing (`rover-lidar.service.in:2`, `robot_bringup.launch.py:281-287`); Nav2 was moved off it (`docs/jetson_integration_report.md:449-456`) | T265 fisheyes or D435i, GPU | colour camera, in use |
 | **Map to build and keep** | the database of a mapping drive | a 2D grid at lidar height | its own map | none: the course file |
 | **Compute** | replaces the mapping RTAB-Map runs now; localization on the Xavier not measured | not measured here; light (general) | GPU; not measured here; on the Xavier the source build was an open risk (`archive/2026-04-12-add-cuvslam-vio/design.md:109`) | a search with the middle and the widest window took 0.7 and 1.2 ms median (start design, D7.3); whole course not measured |
-| **Accuracy against 0.5 m / 25 deg** | hypothesis: inside, from the map's bend above | hypothesis: inside once converged | unknown | millimetres to centimetres where the solution is unique |
-| **Look-alike places** | sees walls and objects, not only the road; hypothesis: tells the straights apart in the textured simulated hall; a bare real hall is harder | the hall is a rectangle with three pillars and four crates (`src/course_map/config/courses/hall.yaml:25-40`); half a turn about the hall's centre maps the walls onto themselves and only pillars and crates differ | as RTAB-Map (hypothesis) | **fails**: parallel straights, bays and dashes repeat |
-| **180 deg heading error** | an opposite view shows other walls: no match rather than a wrong one (hypothesis). The map then needs both directions | see the half turn above; the lidar sees all round | unknown | **cannot tell** |
-| **Standing cold start** | open: needs a match from one view; the notes say several matches must agree before `map -> odom` is sent (`rtabmap_tuning.md:563-566`) | global start spreads particles and normally needs motion to converge (general) | unknown | needs motion past a junction |
-| **Work here** | alignment, gate node, database path and its protection | lidar on the rover, static map and its server, AMCL configuration, one owner for `map -> odom`, alignment, gate node | map save and load in the wrapper, all of the above | a search over the course, several hypotheses carried while driving |
+| **Accuracy against 0.5 m / 25 deg** | hypothesis: inside, from the map's bend above | hypothesis: inside once converged | not measured; the search grid is as fine as the settings ask | millimetres to centimetres where the solution is unique |
+| **Look-alike places** | sees walls and objects, not only the road; hypothesis: tells the straights apart in the textured simulated hall; a bare real hall is harder | the hall is a rectangle with three pillars and four crates (`src/course_map/config/courses/hall.yaml:25-40`); half a turn about the hall's centre maps the walls onto themselves and only pillars and crates differ | at risk (code): the matching place nearest to the guess wins, not the best match in the map (see below) | **fails**: parallel straights, bays and dashes repeat |
+| **180 deg heading error** | an opposite view shows other walls: no match rather than a wrong one (hypothesis). The map then needs both directions | see the half turn above; the lidar sees all round | every heading is tried, 0 to 360 deg (`async_localizer.cpp:559`); whether an opposite view matches: as RTAB-Map (hypothesis) | **cannot tell** |
+| **Standing cold start** | open: needs a match from one view; the notes say several matches must agree before `map -> odom` is sent (`rtabmap_tuning.md:563-566`) | global start spreads particles and normally needs motion to converge (general) | **not as it is**: `LocalizeInMap` needs a guess pose (`cuvslam2.h:857`); a hall-wide radius round any guess is about 10 million probes with the settings of its own test (estimate below), time not measured | needs motion past a junction |
+| **Work here** | alignment, gate node, database path and its protection | lidar on the rover, static map and its server, AMCL configuration, one owner for `map -> odom`, alignment, gate node | `cuvslam::Slam` in the wrapper (`SaveMap` `cuvslam2.h:840`, `LocalizeInMap` `:857`), a guess from elsewhere, alignment, gate node | a search over the course, several hypotheses carried while driving |
 | **Wired already** | localization mode, start script option | driver unit, robot frame, simulated scan (`gazebo_bringup.launch.py:129`); no AMCL configuration found, `nav2_map_server` is a dependency, `nav2_amcl` is not (`ackermann_nav2_bringup/package.xml`) | odometry only: the design says so (`archive/2026-04-12-add-cuvslam-vio/design.md:15`), and the wrapper uses `cuvslam::Odometry` (`cuvslam_odom_node.cpp:414`, `:488`) | search, matcher, tracker for a small window |
 
-**What could not be read for cuVSLAM.** `src/cuVSLAM` is empty here (submodule not checked out; pinned
-to v15.0.0, `src/cuVSLAM.VENDOR.md`), and its public header could not be fetched from this environment.
-Whether that version can save a map and localize in it, with what guess, and at what cost, is not
-stated here. Reading it is task 1.1.
+**cuVSLAM, read in the code (task 1.1, 2026-12-28; submodule at efdfbe5, tag v15.0.0; nothing run).**
+Paths below are under `src/cuVSLAM/`.
+- The pinned version can save a map and localize in one: `class Slam` (`libs/cuvslam/cuvslam2.h:638`),
+  `SaveMap(folder, callback)` (`:840`), `LocalizeInMap(folder, guess_pose, images, settings, callback)`
+  (`:857-858`). The guess pose is a mandatory argument. `Slam::Config::max_map_size` is 300 poses by
+  default, 0 is unlimited (`:667-669`).
+- It searches round the guess and nowhere else: `AsyncLocalizer::PrepareProbes`
+  (`libs/slam/async_localizer/async_localizer.cpp:540-569`) lays a grid over the horizontal and vertical
+  radius, with every heading from 0 to 360 deg at each grid point, and sorts it by distance from the guess.
+  `Step` (`:402-405`) stops at the first probe farther from the guess than the nearest success. So of
+  two look-alike places the one nearer to the guess is returned, not the better match.
+- The only settings found in the code are those of its Python test: 0.25 m radius, 0.0625 m steps, 0.03125 rad
+  (`python/test/test_map.py:105-111`), a correction of a good guess. Estimate from these steps
+  for a radius of 7 m (half the diagonal of the 11.8 x 7.45 m hall) at one height:
+  (14 / 0.0625)^2 x 201 headings, about 10 million probes. What one probe costs was not measured.
+- No localization without a guess was found in v15.0.0 (search for "relocaliz" and "without a guess" in
+  its headers, Python files and documentation: nothing); its own example takes the guess from the saved
+  trajectory (`examples/kitti/README.md:103`).
+
+So the option is **struck out as a cold-start source**: it refines a prior, and a cold start is the case
+without one. It could refine a place that another source found, which this change does not need: the
+lines do that. Its wrapper here uses `cuvslam::Odometry` only.
 
 **Reading of the table (draft).** RTAB-Map needs no new sensor and the fewest new parts, so it is
 probed first. The only evidence from the real rover speaks against it as it is configured: no
@@ -81,7 +99,7 @@ localization at all across two recordings a day apart with the default gate, 8 w
 to 5.0, out of a number of updates the notes do not give (`rtabmap_tuning.md:734-741`). Probe 2.10
 repeats that offline before the decision (added in the lead's review). AMCL is the fallback if RTAB-Map gives wrong places or needs motion, and the user is
 ready to fit the lidar. The lines alone cannot do a cold start here, but they can refute a wrong place
-once the rover drives, as they do today. cuVSLAM only if 1.1 finds the function.
+once the rover drives, as they do today. cuVSLAM is out: 1.1 found the function, but it needs a guess.
 
 ### Cross-check with public documentation (lead, 2026-12-22; read, not run here)
 
@@ -92,15 +110,18 @@ once the rover drives, as they do today. cuVSLAM only if 1.1 finds the function.
   it searches around a guess: it refines a prior, and is a cold start only if the radius can cover
   the hall, at a cost the page does not state. The page names no library version. Whether the pinned
   v15.0.0 has this signature, and whether it has the relocalization without a guess that the
-  project's README lists today, is still task 1.1. The table's cuVSLAM column stays "unknown" until then.
+  project's README lists today, was task 1.1: it has the signature, and no localization without a guess
+  (see "cuVSLAM, read in the code").
 - *RTAB-Map before the first match.* Answers on answers.ros.org describe what D3 calls a trap: at a
   start in localization mode RTAB-Map applies the last localization saved in the database (log line
   "Update map correction based on last localization saved in database"); if the robot was moved
   while off, that first pose is wrong until a visual match replaces it; with
   `RGBD/SavedLocalizationIgnored` true it is not applied and no map appears until the robot localizes
   (https://answers.ros.org/question/351526/, https://answers.ros.org/answers/290356/revisions).
-  This agrees with the repo's notes and names the parameter. It was written for older versions, so
-  probe 2.5 still measures it here.
+  This agrees with the repo's notes and names the parameter. It was written for other versions: the
+  RTAB-Map installed here (0.22.1) has no `RGBD/SavedLocalizationIgnored`; its parameter is
+  `RGBD/StartAtOrigin` (`rtabmap/core/Parameters.h:372`, false by default: start from the last
+  localization saved in the database). Probe 2.5 measures both settings.
 - *AMCL.* Nav2's configuration guide: AMCL starts from the last known pose unless
   `always_reset_initial_pose` is set (https://docs.nav2.org/configuration/packages/configuring-amcl.html).
   Its package page adds that particles may not converge when the true pose lies outside the first

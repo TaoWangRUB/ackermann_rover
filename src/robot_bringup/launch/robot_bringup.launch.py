@@ -449,6 +449,15 @@ ARGUMENTS = [
                     'both in use (a course with markers).',
     ),
     DeclareLaunchArgument(
+        'course_marker_plates',
+        default_value='true',
+        choices=['true', 'false'],
+        description='Simulation with a course: false = the generated world has no marker plates, for a map '
+                    'of the hall as it is without markers (RTAB-Map takes the patterns of the plates as '
+                    'texture also with course_markers:=false); needs course_markers:=false. true (default) '
+                    '= the plates stand in the world whether the markers are in use or not.',
+    ),
+    DeclareLaunchArgument(
         'course_pose_file',
         default_value='',
         description='Remembered course position (course_localizer pose_file: written when confirmed and '
@@ -603,6 +612,9 @@ def _check_marker_options(context, course_path):
     if LaunchConfiguration('course_markers').perform(context) == 'true':
         if not load_course(course_path).markers:
             raise RuntimeError(f'course_markers:=true, but the course {course_path} has no markers')
+        if LaunchConfiguration('course_marker_plates').perform(context) == 'false':
+            raise RuntimeError('course_marker_plates:=false takes the markers out of the world, but '
+                               'course_markers:=true wants to see them: give one of the two')
         return
     for name, on in (('course_start', lambda v: v == 'markers'), ('course_markers_first_only', lambda v: v == 'true'),
                      ('course_marker_survey_error', bool)):
@@ -708,7 +720,12 @@ def _course_setup(context):
         if not os.path.isfile(race_line):
             raise RuntimeError(f'course_race_line:=true, but there is no race line file {race_line}')
         actions.append(LogInfo(msg=f'course: the route runs along the race line {race_line}'))
-    files = generate(course_path, out_dir, base_world, preview=False, race_line=race_line)
+    # Only when asked for: the call without it is the one every session had before the argument.
+    plates = {}
+    if use_gazebo and LaunchConfiguration('course_marker_plates').perform(context) == 'false':
+        plates['marker_plates'] = False
+        actions.append(LogInfo(msg='course: no marker plates in the world (course_marker_plates:=false)'))
+    files = generate(course_path, out_dir, base_world, preview=False, race_line=race_line, **plates)
     spawn_place = None
     if use_gazebo:
         actions.append(SetLaunchConfiguration('gazebo_args', replace_world_arg(gz_args, files['world'])))
