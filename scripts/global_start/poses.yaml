@@ -1,0 +1,30 @@
+# Where the probes of add-global-course-start put the rover (gs_probe.py). A pose is a place of the
+# course file, or a station on a lane as in a scenario file (road, lane, s; base_link on the lane's
+# centre). move: how the rover goes on in the moving probe (2.6): lane = along its lane, ahead or
+# back = straight, with the length in m (default the probe's 2 m).
+course: hall
+poses:
+  bottom_forward:  {road: loop, lane: forward, s: 1.5, move: lane}
+  bottom_backward: {road: loop, lane: backward, s: 3.5, move: lane}
+  top_forward:     {road: loop, lane: forward, s: 12.8, move: lane}     # the bottom straight's s 1.5 half a turn on
+  top_backward:    {road: loop, lane: backward, s: 14.8, move: lane}    # the bottom straight's s 3.5 half a turn on
+  east_forward:    {road: loop, lane: forward, s: 8.14, move: lane}     # middle of the east half circle
+  east_backward:   {place: goal_east, move: lane, road: loop, lane: backward, s: 8.1416}
+  west_forward:    {road: loop, lane: forward, s: 19.42, move: lane}    # middle of the west half circle
+  west_backward:   {road: loop, lane: backward, s: 19.42, move: lane}
+  cross_forward:   {road: cross, lane: forward, s: 2.0, move: lane}     # goal_cross
+  cross_backward:  {road: cross, lane: backward, s: 2.0, move: lane}
+  bay_parallel:    {place: park_P1, move: ahead, length_m: 1.0}
+  bay_nose_in:     {place: park_A2, move: back, length_m: 0.8}
+sets:
+  # 2.3: both straights in both headings, the arcs, the cross road, the bays: 12 poses.
+  cold: [bottom_forward, bottom_backward, top_forward, top_backward, east_forward, east_backward,
+         west_forward, west_backward, cross_forward, cross_backward, bay_parallel, bay_nose_in]
+  # 2.4: against a map of the forward lane only, the rover the other way round or on a road the map
+  # does not have.
+  one_way: [bottom_backward, top_backward, east_backward, west_backward, cross_forward, cross_backward]
+  # 2.4: against a map of the bottom straight and the east half circle only, the rover on the other
+  # half of the loop, which half a turn about the loop's middle puts exactly onto the mapped one, and
+  # in the bays there. (Offline on 2026-12-28 RTAB-Map took a view on the west half circle for one on
+  # the east half circle in such a map: artifacts/ai/open-tasks-sim/wp4/lookalike_offline.)
+  half_map: [top_forward, top_backward, west_forward, west_backward, bay_parallel, bay_nose_in]

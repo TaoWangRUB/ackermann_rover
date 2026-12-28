@@ -1,0 +1,36 @@
+# Mapping drive in one direction only, for the look-alike probe (add-global-course-start 2.4).
+# Not a scenario of the package (run_scenario.sh --all does not take it): a file for
+# scripts/global_start/run.py, which starts the session it needs (no marker plates, a
+# kept RTAB-Map database).
+# Limits: where each comes from is said beside it.
+format: 1
+name: mapping_drive_one_way
+description: >
+  From the start once round the loop on the forward lane and 1.8 m on, so that the lap closes. The
+  map holds no view against the driving direction and none from the cross road.
+course: hall
+session:
+  lane_controller: frenet
+  course_markers: "off"
+  speed_profile: rover   # lane goals at 0.30 m/s, as task 2.1 asks
+init:
+  position: {place: start}
+story:
+  - act: east_half_circle
+    action: {acquire_position: {lane: {road: loop, lane: forward, s: 8.0}}}
+    timeout_s: 110   # safety stop, sim s: 8.1 m at 0.30 m/s (FollowLane min_speed_mps) four times over
+    expect: {goal: succeeded}
+  - act: top_straight
+    action: {acquire_position: {lane: {road: loop, lane: forward, s: 15.0}}}
+    timeout_s: 100   # safety stop, sim s: 7.2 m at 0.30 m/s (FollowLane min_speed_mps) four times over
+    expect: {goal: succeeded}
+  - act: lap_closed
+    action: {acquire_position: {lane: {road: loop, lane: forward, s: 2.0}}}
+    timeout_s: 140   # safety stop, sim s: 10.2 m at 0.30 m/s (FollowLane min_speed_mps) four times over
+    expect: {goal: succeeded}
+expect:
+  lane_deviation:
+    max_m: 0.068           # geometry: body between the lane's lines (lane_keep_lap)
+    p95_m: 0.04            # lead's own rule: half the room (lane_keep_lap)
+  position_state: confirmed   # task 2.1: the position stays confirmed throughout
+  tilt_deg: 5              # lead's own rule: the hall floor is flat (the runner's upright check)
