@@ -152,6 +152,13 @@ tolerances.
 - **THEN** the rover SHALL back out onto its own lane without crossing the road's centre
   line with base_link, and SHALL then reach `start` along the lanes
 
+#### Scenario: The way out needs the oncoming lane
+- **WHEN** no way out of a bay keeps the rover's outline inside its own lane, and one over the
+  lane and the oncoming lane beside it exists
+- **THEN** the rover SHALL drive it only if every cell of the oncoming lane beside the way out is
+  known and free in the global costmap at the start, and otherwise the goal SHALL end with error
+  code 94 and a text that names the bay and the oncoming lane, without motion
+
 #### Scenario: The same bay again
 - **WHEN** the rover is parked in A2 within the tolerances and the goal is `park_A2`
 - **THEN** the goal SHALL succeed without motion

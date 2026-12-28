@@ -115,6 +115,37 @@ factor is the run's own; `artifacts/ai/close-open-tasks/bay/sim/`):
 So the change is not done: items 4 (the perpendicular bay) and 5 fail, item 6 is not run. The open
 choices are in tasks.md 7.1.
 
+As built (2026-12-28; unit tests and desk checks only, no simulator run yet; numbers and scripts in
+`artifacts/ai/open-tasks-sim/wp2/`, not in git, start with `notes.md`):
+- D8, leaving over the oncoming lane. Cause of the refused way out: from all eight measured parked
+  poses in A2 the best path inside the own lane misses by -0.013 to -0.014 m, held between the line
+  to the oncoming lane and the corner of the bay's mouth. With that line alone released, all eight
+  have a way out with 0.022 to 0.042 m to the road's edges and the bay's sides, 0.07 to 0.12 m over
+  the line (`exit_cause_output.txt`); on a grid of 273 poses (along +-0.03 m, across +-0.015 m, yaw
+  -6 to +18 deg) 259 have one (`exit_grid_output.txt`).
+  - `planBayExit` tries the own lane first and takes the whole road only if that fails. The 0.01 m
+    rule to the road's outer edges and the bay's sides, and the way in, are unchanged.
+  - Before the rover moves, `OncomingLaneFree` reads the global costmap once: every cell of the
+    oncoming lane beside the way out must be known and not lethal. Otherwise 94: "no path out of bay
+    A2: it needs the oncoming lane, and it is occupied ..." or "... not known to be free ...".
+    `IsPathValid` then checks the path as before.
+  - What this does not see: a vehicle coming along the oncoming lane (the manoeuvre takes about 8 s,
+    in which one at 2 m/s covers 16 m; the costmap is a memory of what the camera saw), and anything
+    behind the rover while it backs out (D7). After a restart in a bay the lane is unknown: refused.
+    Enough for the simulator; a rover needs a look backwards and along that lane first.
+- D5, ParkPath. Cause of the collision stop in `park_beside_parked` and of the 13 to 17 deg askew
+  poses: on the arc the rover drives 0.13 to 0.20 m/s while Regulated Pure Pursuit (RPP) sends the
+  yaw rate for 0.30 m/s, so it turns tighter than the path (up to 2.7 1/m, planned 2.22), ends up
+  inside the arc, and RPP's projected arc then meets the corner of the box in A3. The plan itself
+  touches no lethal cell. `ParkPath` is now `ParkPathController`: RPP, with the yaw rate of the
+  measured speed when driving forward; reverse, the speed and the collision check are RPP's own. A
+  desk model gives headings within 1 deg and no stop. That it does so in the simulator is a
+  hypothesis until the runs.
+- D2, junction zones. A bay whose hand-over pose lies in a junction's zone, or before the start of
+  its lane, is refused with the reason when a goal asks for it (not by the course generator).
+- Task 1.3 (a): `scripts/parking_probe.sh` records a parking run, or drives the reverse probe, and
+  prints verdicts. Tried against a stand-in rover only.
+
 ## Context
 
 Labels used in this document: **[code]** read from this repository (or the named source tree) on

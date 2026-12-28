@@ -1,0 +1,236 @@
+// ParkPathController (park_path_controller.hpp): the rule alone, and the plugin against Nav2's
+// Regulated Pure Pursuit on the same pose, path, parameters and costmap. Both controllers are
+// loaded by name through pluginlib as the controller server loads them (this test does not link
+// the plugin library). ROS_DOMAIN_ID 76, this machine only (CMakeLists.txt).
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <limits>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "geometry_msgs/msg/transform_stamped.hpp"
+#include "nav2_core/controller.hpp"
+#include "nav2_core/controller_exceptions.hpp"
+#include "nav2_core/goal_checker.hpp"
+#include "nav2_costmap_2d/cost_values.hpp"
+#include "nav2_costmap_2d/costmap_2d_ros.hpp"
+#include "nav_msgs/msg/path.hpp"
+#include "pluginlib/class_loader.hpp"
+#include "rclcpp/rclcpp.hpp"
+#include "rclcpp_lifecycle/lifecycle_node.hpp"
+#include "tf2_ros/buffer.h"
+
+#include "ackermann_nav2_bringup/park_path_controller.hpp"
+
+using ackermann_nav2_bringup::yawRateAtSpeed;
+
+namespace
+{
+
+constexpr double kRadius = 0.45;   // the parking path's arcs
+
+TEST(YawRateAtSpeed, TheCurvatureIsKeptAtTheMeasuredSpeed)
+{
+  const double k = -1.0 / kRadius;
+  EXPECT_NEAR(yawRateAtSpeed(0.30, 0.30 * k, 0.15), 0.15 * k, 1e-12);   // on the arc
+  EXPECT_NEAR(yawRateAtSpeed(0.30, 0.30 * k, 0.30), 0.30 * k, 1e-12);
+  EXPECT_NEAR(yawRateAtSpeed(0.30, 0.30 * k, 0.33), 0.30 * k, 1e-12);   // never harder than asked
+  EXPECT_EQ(yawRateAtSpeed(0.30, 0.30 * k, 0.0), 0.0);                  // standing: no turn yet
+  EXPECT_EQ(yawRateAtSpeed(0.30, 0.30 * k, -0.02), 0.0);                // still rolling back
+}
+
+TEST(YawRateAtSpeed, UnchangedInReverseStoppedAndWithoutASpeed)
+{
+  EXPECT_EQ(yawRateAtSpeed(-0.30, 0.66, -0.15), 0.66);
+  EXPECT_EQ(yawRateAtSpeed(-0.30, 0.66, 0.0), 0.66);
+  EXPECT_EQ(yawRateAtSpeed(0.0, 0.5, 0.2), 0.5);
+  EXPECT_EQ(yawRateAtSpeed(0.30, 0.66, std::numeric_limits<double>::quiet_NaN()), 0.66);
+}
+
+/// A goal checker that is never reached (Regulated Pure Pursuit asks it for its tolerances only).
+class NeverReached : public nav2_core::GoalChecker
+{
+public:
+  void initialize(
+    const rclcpp_lifecycle::LifecycleNode::WeakPtr &, const std::string &,
+    const std::shared_ptr<nav2_costmap_2d::Costmap2DROS>) override {}
+  void reset() override {}
+  bool isGoalReached(
+    const geometry_msgs::msg::Pose &, const geometry_msgs::msg::Pose &,
+    const geometry_msgs::msg::Twist &) override {return false;}
+  bool getTolerances(geometry_msgs::msg::Pose & p, geometry_msgs::msg::Twist &) override
+  {
+    p.position.x = 0.08;
+    return true;
+  }
+};
+
+class AgainstRegulatedPurePursuit : public ::testing::Test
+{
+protected:
+  void SetUp() override
+  {
+    costmap_ = std::make_shared<nav2_costmap_2d::Costmap2DROS>("park_test_costmap");
+    costmap_->set_parameter({"plugins", std::vector<std::string>{}});
+    costmap_->set_parameter({"width", 6});
+    costmap_->set_parameter({"height", 6});
+    costmap_->set_parameter({"origin_x", -3.0});
+    costmap_->set_parameter({"origin_y", -3.0});
+    costmap_->set_parameter({"resolution", 0.05});
+    costmap_->set_parameter({"footprint",
+        "[[0.237, 0.108], [0.237, -0.108], [-0.066, -0.108], [-0.066, 0.108]]"});
+    costmap_->set_parameter({"footprint_padding", 0.05});
+    costmap_->on_configure(rclcpp_lifecycle::State());
+    rclcpp::NodeOptions options;
+    std::vector<rclcpp::Parameter> overrides{{"controller_frequency", 10.0}};
+    for (const std::string n : {"rpp", "park"}) {   // nav2_params_bay_parking.yaml
+      overrides.push_back({n + ".desired_linear_vel", 0.30});
+      overrides.push_back({n + ".lookahead_dist", 0.20});
+      overrides.push_back({n + ".min_approach_linear_velocity", 0.30});
+      overrides.push_back({n + ".use_regulated_linear_velocity_scaling", false});
+      overrides.push_back({n + ".use_cost_regulated_linear_velocity_scaling", false});
+      overrides.push_back({n + ".use_rotate_to_heading", false});
+      overrides.push_back({n + ".allow_reversing", true});
+      overrides.push_back({n + ".use_collision_detection", true});
+      overrides.push_back({n + ".max_allowed_time_to_collision_up_to_carrot", 1.0});
+      overrides.push_back({n + ".max_robot_pose_search_dist", 2.0});
+    }
+    options.parameter_overrides(overrides);
+    node_ = std::make_shared<rclcpp_lifecycle::LifecycleNode>("park_path_controller_test", options);
+    tf_ = std::make_shared<tf2_ros::Buffer>(node_->get_clock());
+    tf_->setUsingDedicatedThread(true);
+    geometry_msgs::msg::TransformStamped t;   // the rover at the map's origin
+    t.header.frame_id = "map";
+    t.child_frame_id = "base_link";
+    t.transform.rotation.w = 1.0;
+    tf_->setTransform(t, "test", true);
+    rpp_ = loader_.createSharedInstance(
+      "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController");
+    ASSERT_EQ(loader_.getClassPackage("ackermann_nav2_bringup::ParkPathController"),
+      "ackermann_nav2_bringup");
+    park_ = loader_.createSharedInstance("ackermann_nav2_bringup::ParkPathController");
+    rpp_->configure(node_, "rpp", tf_, costmap_);
+    park_->configure(node_, "park", tf_, costmap_);
+    rpp_->activate();
+    park_->activate();
+  }
+
+  void TearDown() override
+  {
+    for (auto * c : {&rpp_, &park_}) {
+      if (*c) {
+        (*c)->deactivate();
+        (*c)->cleanup();
+        c->reset();
+      }
+    }
+    costmap_->on_cleanup(rclcpp_lifecycle::State());
+  }
+
+  /// The parking arc from the rover's pose: to the right driving forward (dir 1), or the same
+  /// circle driven backwards (dir -1).
+  void setArc(int dir)
+  {
+    nav_msgs::msg::Path p;
+    p.header.frame_id = "map";
+    for (int i = 0; i <= 30; ++i) {
+      const double a = -dir * i * 0.02 / kRadius;   // heading
+      geometry_msgs::msg::PoseStamped s;
+      s.header = p.header;
+      s.pose.position.x = -kRadius * std::sin(a);
+      s.pose.position.y = -kRadius * (1.0 - std::cos(a));
+      s.pose.orientation.z = std::sin(a / 2);
+      s.pose.orientation.w = std::cos(a / 2);
+      p.poses.push_back(s);
+    }
+    rpp_->setPlan(p);
+    park_->setPlan(p);
+  }
+
+  geometry_msgs::msg::Twist ask(nav2_core::Controller & c, double speed)
+  {
+    geometry_msgs::msg::PoseStamped here;
+    here.header.frame_id = "map";
+    here.pose.orientation.w = 1.0;
+    geometry_msgs::msg::Twist v;
+    v.linear.x = speed;
+    return c.computeVelocityCommands(here, v, &checker_).twist;
+  }
+
+  // First, so destroyed last: the node still holds publishers made by the plugins' libraries.
+  pluginlib::ClassLoader<nav2_core::Controller> loader_{"nav2_core", "nav2_core::Controller"};
+  std::shared_ptr<nav2_costmap_2d::Costmap2DROS> costmap_;
+  rclcpp_lifecycle::LifecycleNode::SharedPtr node_;
+  std::shared_ptr<tf2_ros::Buffer> tf_;
+  nav2_core::Controller::Ptr rpp_, park_;
+  NeverReached checker_;
+};
+
+TEST_F(AgainstRegulatedPurePursuit, ForwardTheYawRateBelongsToTheMeasuredSpeed)
+{
+  setArc(1);
+  const auto own = ask(*rpp_, 0.15);
+  EXPECT_NEAR(own.linear.x, 0.30, 1e-9);
+  EXPECT_NEAR(own.angular.z, -0.30 / kRadius, 0.02);   // 0.30 * k whatever the speed is
+  const auto slow = ask(*park_, 0.15);
+  EXPECT_DOUBLE_EQ(slow.linear.x, own.linear.x);
+  EXPECT_NEAR(slow.angular.z, 0.5 * own.angular.z, 1e-9);   // half the speed: the same circle
+  const auto full = ask(*park_, 0.30);
+  EXPECT_NEAR(full.angular.z, own.angular.z, 1e-9);
+}
+
+TEST_F(AgainstRegulatedPurePursuit, InReverseTheCommandIsTheSame)
+{
+  setArc(-1);
+  const auto own = ask(*rpp_, -0.15);
+  EXPECT_NEAR(own.linear.x, -0.30, 1e-9);
+  EXPECT_GT(std::fabs(own.angular.z), 0.5);
+  const auto park = ask(*park_, -0.15);
+  EXPECT_DOUBLE_EQ(park.linear.x, own.linear.x);
+  EXPECT_DOUBLE_EQ(park.angular.z, own.angular.z);
+}
+
+TEST_F(AgainstRegulatedPurePursuit, StopsBeforeTheSameObstacles)
+{
+  // The collision check is Regulated Pure Pursuit's: at each of a row of single obstacle cells
+  // ahead both stop or both drive, at the speeds of the arc too.
+  setArc(1);
+  auto stops = [&](nav2_core::Controller & c, double speed) {
+      try {
+        ask(c, speed);
+      } catch (const nav2_core::NoValidControl &) {
+        return true;
+      }
+      return false;
+    };
+  nav2_costmap_2d::Costmap2D & map = *costmap_->getCostmap();
+  int stopped = 0, drove = 0;
+  for (double x = 0.25; x < 0.70; x += 0.05) {
+    for (double y = -0.40; y < 0.40; y += 0.05) {
+      unsigned int i = 0, j = 0;
+      ASSERT_TRUE(map.worldToMap(x, y, i, j));
+      map.setCost(i, j, nav2_costmap_2d::LETHAL_OBSTACLE);
+      const bool expected = stops(*rpp_, 0.15);
+      EXPECT_EQ(stops(*park_, 0.15), expected) << x << ", " << y;
+      EXPECT_EQ(stops(*park_, 0.0), expected) << x << ", " << y;
+      map.setCost(i, j, nav2_costmap_2d::FREE_SPACE);
+      ++(expected ? stopped : drove);
+    }
+  }
+  EXPECT_GT(stopped, 10);
+  EXPECT_GT(drove, 10);
+}
+
+}  // namespace
+
+int main(int argc, char ** argv)
+{
+  ::testing::InitGoogleTest(&argc, argv);
+  rclcpp::init(argc, argv);
+  const int result = RUN_ALL_TESTS();
+  rclcpp::shutdown();
+  return result;
+}

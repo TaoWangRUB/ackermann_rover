@@ -7,10 +7,10 @@
 # lane, along a geometric path that keeps its outline 0.01 m inside the own lane and the bay
 # (planBayExit), checked against the global costmap (Nav2's IsPathValid) and driven with the
 # ParkPath controller; then the goal as usual. No way out, or a blocked one: error 94.
-# Expected today (unit test OpenFindingTheRunsParkedPosesHaveNoWayOut): act 1 parks in A2 about
-# 12.7 to 14.6 deg askew, as every park_nose_in run so far, and from such a pose no way out keeps
-# 0.01 m, so act 2 ends with 94 and acts 3 and 4 do not run. Out of P1 there is a way out from
-# every parked pose tested. The file asks for the wanted outcome, not this one.
+# Where no path stays inside the own lane (out of A2 from every pose the rover has parked at so far,
+# unit test WholeRoad), the way out may use the oncoming lane beside the bay, by 0.07 to 0.12 m, if
+# the global costmap knows it and shows it free; if not, the act ends with 94. Out of P1 the own
+# lane is enough.
 # Limits: where each comes from is said beside it (geometry, a parameter or design value of
 # the stack, or the lead's own rule).
 format: 1

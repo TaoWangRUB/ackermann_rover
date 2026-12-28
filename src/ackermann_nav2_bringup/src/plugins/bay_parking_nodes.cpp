@@ -1,8 +1,12 @@
 #include "ackermann_nav2_bringup/plugins/bay_parking_nodes.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <memory>
 #include <string>
+#include <vector>
 
 #include "tf2/utils.h"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
@@ -298,6 +302,7 @@ BT::NodeStatus BayExit::tick()
   setOutput("leave", false);
   setOutput("stay", false);
   setOutput("start_bay_id", std::string());
+  setOutput("uses_oncoming_lane", false);
   geometry_msgs::msg::PoseStamped goal;
   if (!getInput("goal", goal)) {
     return fail(kBayNoPath, "BayExit: no goal");
@@ -333,7 +338,7 @@ BT::NodeStatus BayExit::tick()
   if (!handoverPose(*bay, perpendicular_m, parallel_m, exit, error)) {
     return fail(kBayNoPath, "no path out of bay " + bay->id + ": " + error);
   }
-  const BayPathResult r = planBayExit(here, exit, *bay, pathParams());
+  const BayPathResult r = planBayExit(here, exit, *bay, pathParams(), true);
   if (!r.ok) {
     return fail(kBayNoPath, r.error);   // "no path out of bay X to the exit pose (...): why"
   }
@@ -342,8 +347,108 @@ BT::NodeStatus BayExit::tick()
   if (!setPathOutputs(r, map->frame_id, error)) {
     return fail(kBayNoPath, "no path out of bay " + bay->id + ": " + error);
   }
+  if (r.uses_oncoming_lane) {
+    // In the global costmap's frame, like global_path: toGlobalPath with the corners as poses.
+    std::vector<PathPose2> corners;
+    for (const auto & p : r.oncoming_area) {
+      corners.push_back({p.x, p.y, 0.0, 1});
+    }
+    nav_msgs::msg::Path in_global;
+    if (!toGlobalPath(corners, map->frame_id, in_global, error)) {
+      return fail(kBayNoPath, "no path out of bay " + bay->id + ": " + error);
+    }
+    geometry_msgs::msg::PolygonStamped area;
+    area.header = in_global.header;
+    for (const auto & ps : in_global.poses) {
+      geometry_msgs::msg::Point32 p;
+      p.x = static_cast<float>(ps.pose.position.x);
+      p.y = static_cast<float>(ps.pose.position.y);
+      area.polygon.points.push_back(p);
+    }
+    setOutput("oncoming_area", area);
+    setOutput("uses_oncoming_lane", true);
+  }
   setOutput("leave", true);
   return succeed();
+}
+
+// ── OncomingLaneFree ──────────────────────────────────────────────────────────────────────
+
+OncomingLaneFree::OncomingLaneFree(const std::string & name, const BT::NodeConfiguration & conf)
+: BT::ConditionNode(name, conf)
+{
+  node_ = config().blackboard->get<rclcpp::Node::SharedPtr>("node");
+  std::string service = "/global_costmap/get_costmap";
+  getInput("costmap_service", service);
+  callback_group_ = node_->create_callback_group(
+    rclcpp::CallbackGroupType::MutuallyExclusive, false);
+  executor_.add_callback_group(callback_group_, node_->get_node_base_interface());
+  client_ = node_->create_client<nav2_msgs::srv::GetCostmap>(
+    service, rclcpp::ServicesQoS(), callback_group_);
+}
+
+BT::NodeStatus OncomingLaneFree::tick()
+{
+  std::string bay_id;
+  int timeout_ms = 1000;
+  geometry_msgs::msg::PolygonStamped area;
+  getInput("bay_id", bay_id);
+  getInput("timeout_ms", timeout_ms);
+  auto refuse = [&](const std::string & why) {
+      const std::string msg = "no path out of bay " + bay_id + ": it needs the oncoming lane, and " +
+        why;
+      RCLCPP_ERROR(node_->get_logger(), "%s: %s", name().c_str(), msg.c_str());
+      setOutput("error_code_id", kBayNoPath);
+      setOutput("error_msg", msg);
+      return BT::NodeStatus::FAILURE;
+    };
+  if (!getInput("area", area) || area.polygon.points.size() < 3) {
+    return refuse("the part of it to look at is not given");
+  }
+  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  const std::string no_answer = std::string("the global costmap (") + client_->get_service_name() +
+    ") gave no answer within " + std::to_string(timeout_ms) + " ms";
+  if (!client_->wait_for_service(std::chrono::milliseconds(timeout_ms))) {
+    return refuse(no_answer);
+  }
+  auto request = client_->async_send_request(
+    std::make_shared<nav2_msgs::srv::GetCostmap::Request>());
+  if (executor_.spin_until_future_complete(request.future,
+    std::max(std::chrono::steady_clock::duration::zero(), until - std::chrono::steady_clock::now())) !=
+    rclcpp::FutureReturnCode::SUCCESS)
+  {
+    client_->remove_pending_request(request.request_id);
+    return refuse(no_answer);
+  }
+  const nav2_msgs::msg::Costmap map = request.future.get()->map;
+  if (map.header.frame_id != area.header.frame_id) {
+    return refuse("the global costmap is in frame '" + map.header.frame_id + "', the area in '" +
+             area.header.frame_id + "'");
+  }
+  std::vector<Point2> polygon;
+  for (const auto & p : area.polygon.points) {
+    polygon.push_back({p.x, p.y});
+  }
+  const AreaCells c = cellsInArea(map.data, map.metadata.size_x, map.metadata.size_y,
+    map.metadata.resolution, map.metadata.origin.position.x, map.metadata.origin.position.y, polygon);
+  char text[200];
+  if (c.lethal > 0) {
+    std::snprintf(text, sizeof(text), "it is occupied: %zu of its %zu cells beside the manoeuvre "
+      "are obstacles on the global costmap, one at (%.2f, %.2f) in %s", c.lethal, c.cells,
+      c.first_lethal.x, c.first_lethal.y, map.header.frame_id.c_str());
+    return refuse(text);
+  }
+  if (!c.free()) {
+    std::snprintf(text, sizeof(text), "it is not known to be free: %zu of its %zu cells beside the "
+      "manoeuvre were never seen, %zu lie outside the global costmap", c.unknown,
+      c.cells + c.off_map, c.off_map);
+    return refuse(text);
+  }
+  RCLCPP_INFO(node_->get_logger(), "OncomingLaneFree: the %zu cells of the oncoming lane beside the "
+    "way out of bay %s are free on the global costmap", c.cells, bay_id.c_str());
+  setOutput("error_code_id", static_cast<uint16_t>(0));
+  setOutput("error_msg", std::string());
+  return BT::NodeStatus::SUCCESS;
 }
 
 // ── BayPathBlocked ────────────────────────────────────────────────────────────────────────

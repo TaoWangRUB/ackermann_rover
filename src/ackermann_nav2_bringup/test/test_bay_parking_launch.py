@@ -76,6 +76,7 @@ def test_off_is_todays_stack(course, variant):
         tree = open(off['bt_navigator'][1]['default_nav_to_pose_bt_xml']).read()
         assert 'BayGoal' not in tree and 'ParkPath' not in tree
         assert 'BayExit' not in tree and 'IsPathValid' not in tree and 'BayPathBlocked' not in tree
+        assert 'OncomingLaneFree' not in tree
         assert 'bay_parking_error_code' not in off['bt_navigator'][1]['error_code_names']
 
 
@@ -113,7 +114,9 @@ def test_on_adds_the_parking_parts_only(course):
         'general_goal_checker', 'lane_goal_checker', 'park_goal_checker']
     assert all(k.startswith('ParkPath.') or k.startswith('park_goal_checker.') for k in added)
     assert controller['ParkPath.plugin'] == \
-        'nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController'
+        'ackermann_nav2_bringup::ParkPathController'   # Regulated Pure Pursuit derived
+    assert controller['ParkPath.use_collision_detection'] is True
+    assert controller['ParkPath.max_allowed_time_to_collision_up_to_carrot'] == 1.0
     assert controller['ParkPath.allow_reversing'] is True
     assert controller['ParkPath.desired_linear_vel'] == 0.30
     assert controller['park_goal_checker.plugin'] == \
@@ -148,6 +151,16 @@ def test_on_adds_the_parking_parts_only(course):
             assert [k.tag for k in kids] == ['IsPathValid', 'BayPathBlocked']
             assert kids[1].get('error_code_id') == '{bay_parking_error_code}'
     assert len([f for f in root.iter('Fallback') if list(f) and list(f)[0].tag == 'IsPathValid']) == 2
+    # The way out over the oncoming lane: looked at on the global costmap before anything drives.
+    out = next(n for n in root.iter('Sequence') if n.get('name') == 'OutOfTheBay')
+    first = list(out)[0]
+    assert (first.tag, first.get('if'), first.get('else')) == \
+        ('Precondition', 'exit_uses_oncoming_lane', 'SUCCESS')
+    assert [n.tag for n in first] == ['OncomingLaneFree']
+    assert first[0].get('area') == '{exit_oncoming_area}'
+    assert first[0].get('costmap_service') == '/global_costmap/get_costmap'
+    assert first[0].get('error_code_id') == '{bay_parking_error_code}'
+    assert len(list(root.iter('OncomingLaneFree'))) == 1
 
 
 @pytest.mark.parametrize('extra, needs', [

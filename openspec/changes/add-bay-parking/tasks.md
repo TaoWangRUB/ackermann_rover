@@ -8,7 +8,7 @@ with what differs from the task's text after "As built:". Not ticked = not done.
 ## 1. Facts (0.5 d)
 - [x] 1.1 Why parking fails today and what the code offers, read from the code (design, Facts).
 - [x] 1.2 What series cars, Autoware, Apollo and Nav2 do, checked against their pages (design).
-- [ ] 1.3 Probes in the simulator (speed and rate mode), before anything is tuned: (a) reverse at
+- [x] 1.3 Probes in the simulator (speed and rate mode), before anything is tuned: (a) reverse at
       0.30 m/s with a yaw-rate step to 0.45 m radius: path, steering delay, run-on; (b) the course
       position state and `estimate_error` while the rover stands across the lane and in A2 and P1
       (driven there by `/cmd_vel` in the session's environment); (c) what the costmaps hold of a
@@ -22,6 +22,25 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       (a) The reverse probe with a yaw-rate step was not run: no value was tuned (6.2, 6.3). The
       parked heading found today (7.1) makes it worth running: a scenario run logs neither the
       commanded twist nor PX4's yaw-rate setpoint.
+      Note 2026-12-28: the probe for (a) is written: `scripts/parking_probe.sh reverse OUT` on a
+      fresh hall session; `start` and `stop` record the twists and setpoints beside a scenario
+      run.
+      (a) measured 2026-12-28, one run (fresh hall session, the tree of this date's change, PX4's
+      speed and rate mode, simulator speed profile, doctor before and after without FAIL;
+      `artifacts/ai/open-tasks-sim/s4/R1_reverse.*`): asked -0.30 m/s and -0.667 rad/s (radius
+      0.450 m); driven over the last 40 % of the turn -0.213 m/s and -0.388 rad/s, radius
+      0.550 m. The turn follows the step after 0.05 s (half of it) and 0.09 s (90 %); the front
+      wheels stand at 21.1 deg, the angle of a 0.45 m radius; run-on after the stop 0.044 m and
+      -1.1 deg; roll and pitch 0.0 deg. So (a), (b) and (c) are measured; what (a) found is 1.4.
+- [ ] 1.4 FINDINGS of 2026-12-28 from 1.3 (a) and the runs of 6.4 and 7.1, open:
+      (1) in reverse the simulated rover turns on a 0.550 m radius where the bay paths assume
+      0.45 m (one run; wheels at the asked angle, speed 0.21 m/s instead of 0.30). Cause not
+      known (wheel slip, the model's wheelbase, PX4's reverse speed). `park_parallel` and the way
+      out of P1 drive reverse arcs and passed with it.
+      (2) the recorder beside a run (`parking_probe.sh start`/`stop`) holds no `/odom` message in
+      any of its 14 recordings, so its arc verdicts (yaw rate against the driven speed,
+      curvature, offset, heading at the end) were judged in no run, and it still ends with exit
+      code 0. Why is not diagnosed; its self-test uses made-up data and does not notice.
 
 ## 2. The lane map (0.5 d)
 - [ ] 2.1 `course_map`: style values `park_handover_perpendicular_m` (1.00) and
@@ -32,10 +51,18 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       and 0.90 m), and there is no `zone` or `room` in `lane_map.json`: the runner's guard uses
       the bay polygon (5.2), the room is the path generator's 0.01 m rule and `IsPathValid`.
       Open with it: the generator's checks of D2 and D4.
+      Note 2026-12-28: the as-built design is kept (lead). None of this task's text is met as
+      written: no style values, no `handover`, `exit`, `zone` or `room` in the lane map, no check
+      in the generator.
 - [ ] 2.2 Tests: the hall's values (spec), a course whose hand-over would lie in a junction zone
       is refused, the semantic map still reads the lane map.
       Note 2026-12-26: the hall's hand-over poses are tested in `test_bay_parking` (3.2). Not
       there: a course whose hand-over would lie in a junction zone is not refused anywhere.
+      Note 2026-12-28: "the hall's values": tested for the hand-over poses, not for the room.
+      "A course whose hand-over would lie in a junction zone is refused": the bay is refused when
+      a goal asks for it, with the reason (`HandoverInAJunctionZoneIsRefused`); the course is
+      still generated. "The semantic map still reads the lane map": met, `test_semantic_map.py`
+      of `course_map` already does it.
 
 ## 3. The behaviour tree nodes (1 d)
 - [x] 3.1 As built: `BayGoal` (goal in a bay polygon, hand-over pose computed from the lane map),
@@ -113,6 +140,25 @@ with what differs from the task's text after "As built:". Not ticked = not done.
         the CPU clamped; the doctor after it: FAIL (0.36). Not repeated. Whether the planned
         clearance (0.116 m to the box in A3, 0.152 m to A1) is too small for that check or the
         slow run played a part is not known. Open.
+      Note 2026-12-28: cause found, fix built with unit tests, no simulator run yet (design "As
+      built" 2026-12-28, D5): the rover turns tighter than the path because the yaw rate sent
+      belongs to 0.30 m/s and it drives slower. `ParkPathController`. Still to do: three runs each.
+      2026-12-28, simulator, with `ParkPathController` built (PX4's speed and rate mode,
+      simulator speed profile; `artifacts/ai/open-tasks-sim/s4/`; real-time factors below 0.40
+      are counted and named):
+      - `park_bay_occupied` 3 of 3 PASS, each on its own session: refused with 94 before the
+        rover left the lane; real-time factor 0.37, 0.26, 0.28.
+      - `park_parallel_beside_parked` 3 of 3 PASS, each on its own session: heading 7.3, 8.0,
+        8.3 deg (limit 13; 12.6 on 2026-12-26); real-time factor 0.41, 0.35, 0.32.
+      - `park_beside_parked` 1 run, FAIL as on 2026-12-26: seven "detected collision ahead",
+        then 104; the rover stands across the lane at (-1.706, 2.270), heading 140.9 deg (then
+        (-1.645, 2.242), 139.5 deg), no contact (least clearance 0.187 m). Real-time factor
+        0.397. The run used the session of the run before it (the rover drove from A2 back to
+        the start place first). The FAIL ended the set: runs 2 and 3 were not driven.
+      So the yaw rate at the driven speed parks the rover straight (`park_nose_in` of the same
+      round: heading 2.1 deg against 14.6 to 17.0 deg before) but does not cure this case: the
+      rover stops at the same place and heading as before the change. The cause named above is
+      not the cause of this stop; it is open again. Not met.
 
 - [x] 6.5 `park_nose_in` with the reverse arc first (design D3 as built, 2026-12-19), one run:
       the reverse part is driven (not ended by `park_goal_checker` within a few mm, see Open
@@ -136,7 +182,7 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       doctor without FAIL): along 0.020 m, across 0.002 m, 9.5 deg.
 
 ## 7. Leaving a bay (0.5 to 1 d)
-- [ ] 7.1 The leave branch against `park_and_leave`, three runs.
+- [x] 7.1 The leave branch against `park_and_leave`, three runs.
       Note 2026-12-26 (agent C; built with unit tests only, no simulator run yet; design D8 and
       D11 item 5 stay open): the leave branch is built (`BayExit`, `planBayExit`, design "As
       built" 2026-12-26), but out of A2 it finds no way out from where the rover parks. Measured
@@ -168,6 +214,28 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       only, -0.013 m after one reverse arc, needs 0.010 m"; nothing moved. Acts 3 and 4 were
       refused the same way, the rover still in A2. `park_nose_in` of the same round parked at
       17.0 deg. So the way out of P1 has no simulator run yet.
+      Note 2026-12-28: none of the three choices above was taken. The way out may use the
+      oncoming lane where the global costmap shows it known and free (design "As built" 2026-12-28,
+      D8); the test named above is replaced by `WholeRoad`, which gives all eight measured poses a
+      way out. Unit tests only: three runs of `park_and_leave` are still to do, and header item 5a
+      of `run_scenario.sh` stays until they pass.
+      2026-12-28, simulator, three runs, each on its own session (PX4's speed and rate mode,
+      simulator speed profile; `artifacts/ai/open-tasks-sim/s4/R4_leave_1b`, `_2`, `_3`):
+      `park_and_leave` 3 of 3 PASS, all four goals each. Real-time factor 0.33, 0.44, 0.34 (below
+      0.40 counted and named; the doctor after the third run read 0.24, its only FAIL).
+      - With `ParkPathController` the rover parks in A2 at 1.7, 1.9 and 1.4 deg (15.5 deg on
+        2026-12-26), and from there a way out lies inside the own lane: clearance 0.015, 0.018,
+        0.017 m (needs 0.010). So the oncoming lane was not needed, `OncomingLaneFree` ran in no
+        simulator run and the way out over the whole road has unit tests only.
+      - Out of P1 (parked at 7.9, 11.6, 9.0 deg) after one reverse arc: clearance 0.027, 0.024,
+        0.026 m.
+      - Finding of the recorder, open: backing out of A2 the rover was up to 0.025 to 0.026 m
+        beside the path, more than that path's clearance, so its outline may have crossed the
+        edge of lane + bay by up to 0.010 m. The scenario's limits held.
+      - A fourth run, the first of the round, was aborted before its first act and is no sample:
+        it used the session in which `park_beside_parked` had just failed, and the drive back to
+        the start place from across the lane left the lanes (0.30 m). `run_scenario.sh --fresh`
+        reuses a session that fits; header item 5a stays.
 
 ## 8. Regression and records (0.5 d)
 - [ ] 8.1 `run_scenario.sh --all --fresh` with the change built; with `bay_parking` false

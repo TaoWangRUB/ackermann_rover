@@ -1,0 +1,10 @@
+<class_libraries>
+  <library path="ackermann_park_path_controller">
+    <class
+      type="ackermann_nav2_bringup::ParkPathController"
+      base_class_type="nav2_core::Controller">
+      <description>Regulated Pure Pursuit whose yaw rate, driving forward, belongs to the measured
+        speed (bay parking, ParkPath)</description>
+    </class>
+  </library>
+</class_libraries>

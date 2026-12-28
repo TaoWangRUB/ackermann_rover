@@ -28,8 +28,11 @@ controller_server:
     # Regulated Pure Pursuit (installed with Nav2) at one speed, 0.30 m/s (the lowest the rover
     # drives), forward and in reverse; it sends a speed and a yaw rate (drive_mode speed_rate).
     # Its commands pass the velocity smoother and the collision monitor like every command.
+    # This package's ParkPathController: Regulated Pure Pursuit with all the parameters below and
+    # its collision check, but driving forward the yaw rate belongs to the measured speed (the
+    # rover slows to 0.13-0.20 m/s on the arc and then turned too tightly; park_path_controller.hpp).
     ParkPath:
-      plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+      plugin: "ackermann_nav2_bringup::ParkPathController"
       desired_linear_vel: 0.30
       # A fixed look-ahead, short against the 0.45 m arcs (design D5, first value).
       lookahead_dist: 0.20

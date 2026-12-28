@@ -50,6 +50,15 @@ struct Bay
   std::string lane;              ///< id of the lane piece beside the bay
   std::vector<Point2> lane_centre;   ///< its centre line, in driving direction
   double lane_half_width{0.2};
+  /// The junction whose zone the lane piece itself lies in, and the junctions whose zones begin
+  /// where it starts / ends along the road (empty: none). handoverPose refuses such a zone.
+  std::string lane_junction;
+  std::string junction_before;
+  std::string junction_after;
+  /// The lane beside it for the other direction (the piece's `opposite`); empty: none. Only the
+  /// way out uses it (planBayExit).
+  std::string oncoming_lane;
+  std::vector<Point2> oncoming_centre;   ///< its centre line, in its own driving direction
 };
 
 /// The bays of a lane map (course_map's lane_map.json) and its frame. ok() false: error says why.
@@ -75,8 +84,9 @@ bool insidePolygon(const std::vector<Point2> & polygon, double x, double y);
 
 /// The hand-over pose on the bay's lane centre, heading along the lane: perpendicular_m before
 /// the parked pose's projection on the lane (perpendicular bay), parallel_m past it (parallel
-/// bay). False (with the reason) when that point is off the lane piece or the lane is not
-/// straight between the two points (heading change above 0.01 rad).
+/// bay). False (with the reason) when that point is off the lane piece, lies in a junction's zone
+/// (the lane map cuts the lanes at the zones' ends: the rover would stop and wait where others
+/// cross) or the lane is not straight between the two points (heading change above 0.01 rad).
 bool handoverPose(
   const Bay & bay, double perpendicular_m, double parallel_m, Pose2 & out, std::string & error);
 
@@ -128,6 +138,12 @@ struct BayPathResult
   double clearance_m{0.0};         ///< smallest distance of the swept outline from the region's edge
   double length_m{0.0};
   std::string description;         ///< pieces and lengths, for the log
+  /// planBayExit with the whole road: the swept outline crosses the line to the oncoming lane, by
+  /// up to oncoming_m. oncoming_area is the part of the oncoming lane that has to be free then:
+  /// its full width beside the whole manoeuvre (a convex quadrangle; lane map's frame).
+  bool uses_oncoming_lane{false};
+  double oncoming_m{0.0};
+  std::vector<Point2> oncoming_area;
 };
 
 /// The signed distance of a point from the edge of the region "lane band (the lane centre line
@@ -171,8 +187,17 @@ BayPathResult planBayPath(const Pose2 & start, const Bay & bay, const BayPathPar
 /// D8's exit pose 0.50 m before a perpendicular bay (one reverse arc straight out) does not keep
 /// 0.01 m with the outline's half width 0.108 m: the arc's inner side sweeps the bay's corner
 /// (best -0.009 m for A2; artifacts/ai/close-open-tasks/bay/geom/exit_probe2_output.txt).
+///
+/// whole_road true (the tree's BayExit): when no way out fits inside the own lane + the bay, the
+/// same search over the whole road + the bay (the line between the two lanes is no edge then; the
+/// road's edges and the bay's sides stay, with the same min_clearance_m), as a driver backs out
+/// over a free road. The result then says so (uses_oncoming_lane) and which part of the oncoming
+/// lane has to be free (oncoming_area); the caller has to check that before the rover moves.
+/// A way out inside the own lane is always taken first. The way in (planBayPath) never uses the
+/// oncoming lane.
 BayPathResult planBayExit(
-  const Pose2 & start, const Pose2 & exit, const Bay & bay, const BayPathParams & params);
+  const Pose2 & start, const Pose2 & exit, const Bay & bay, const BayPathParams & params,
+  bool whole_road = false);
 
 /// Where a pose stands against the bay's parked pose: along and across the parked heading,
 /// heading difference (rad, (-pi, pi]).
@@ -194,6 +219,24 @@ struct ParkLimits
 bool parkedWithin(const ParkError & e, const ParkLimits & limits, std::string & text);
 
 double wrapAngle(double a);
+
+/// What a costmap holds inside an area (its cells whose centre lies in the polygon): Nav2's costs,
+/// 254 an obstacle, 255 never seen; every other value is seen and no obstacle.
+struct AreaCells
+{
+  std::size_t cells{0};     ///< of the area's cells, those on the map
+  std::size_t off_map{0};   ///< of the area's cells, those outside the map
+  std::size_t lethal{0};
+  std::size_t unknown{0};
+  Point2 first_lethal;      ///< centre of one of them (map frame)
+  /// Seen everywhere and nowhere an obstacle.
+  bool free() const {return cells > 0 && off_map == 0 && lethal == 0 && unknown == 0;}
+};
+/// The cells of a costmap (row by row from its origin's corner, axis parallel, as nav2_msgs
+/// Costmap) in a convex area given in the map's frame. A data vector of the wrong size: no cells.
+AreaCells cellsInArea(
+  const std::vector<unsigned char> & data, std::size_t size_x, std::size_t size_y,
+  double resolution, double origin_x, double origin_y, const std::vector<Point2> & area);
 
 }  // namespace ackermann_nav2_bringup
 

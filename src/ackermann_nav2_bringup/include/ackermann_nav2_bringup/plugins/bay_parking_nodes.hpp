@@ -20,8 +20,17 @@
 //                true, bay_id that bay (the goal goes straight to ParkedInBay). In a bay and the
 //                goal elsewhere: leave true, start_bay_id that bay, and the way out (planBayExit
 //                to the bay's hand-over pose, where the way in starts) as path / path_after_cusp / has_cusp / global_path, as
-//                BayParkingPath gives the way in. FAILURE (error 94) when the rover's pose is not
-//                known or there is no way out.
+//                BayParkingPath gives the way in. Where no way out fits inside the own lane and the
+//                bay, one over the whole road (planBayExit whole_road): uses_oncoming_lane, and
+//                oncoming_area, the part of the oncoming lane that has to be free, in the global
+//                costmap's frame. FAILURE (error 94) when the rover's pose is not known or there
+//                is no way out.
+// OncomingLaneFree reads the global costmap once (its get_costmap service) and looks at the cells
+//                in area: SUCCESS when every one was seen and none is an obstacle; FAILURE (error
+//                94) with the reason otherwise: an obstacle (how many cells, where), cells never
+//                seen, or no answer in time. The costmap is what the camera has seen so far: it
+//                does not show a vehicle that comes along the oncoming lane later, and nothing
+//                looks backwards while the rover backs out.
 // BayPathBlocked always FAILURE with error 94: placed after Nav2's IsPathValid in a Fallback, it
 //                names the bay and the cause when the path the rover is about to drive into (or
 //                out of) a bay crosses an obstacle on the global costmap.
@@ -33,7 +42,10 @@
 #include <vector>
 
 #include "behaviortree_cpp/action_node.h"
+#include "behaviortree_cpp/condition_node.h"
+#include "geometry_msgs/msg/polygon_stamped.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
+#include "nav2_msgs/srv/get_costmap.hpp"
 #include "nav_msgs/msg/path.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "tf2_ros/buffer.h"
@@ -183,8 +195,39 @@ public:
     ports.insert(BT::OutputPort<bool>("stay", "The rover stands in the bay the goal is in"));
     ports.insert(BT::OutputPort<std::string>("start_bay_id", "The bay the rover stands in, or empty"));
     ports.insert(BT::OutputPort<std::string>("bay_id", "With stay: that bay (else not written)"));
+    ports.insert(BT::OutputPort<bool>(
+        "uses_oncoming_lane", "The way out crosses the line to the oncoming lane"));
+    ports.insert(BT::OutputPort<geometry_msgs::msg::PolygonStamped>(
+        "oncoming_area", "Then: what has to be free of it (global costmap's frame)"));
     return ports;
   }
+};
+
+class OncomingLaneFree : public BT::ConditionNode
+{
+public:
+  OncomingLaneFree(const std::string & name, const BT::NodeConfiguration & conf);
+  BT::NodeStatus tick() override;
+
+  static BT::PortsList providedPorts()
+  {
+    return {
+      BT::InputPort<geometry_msgs::msg::PolygonStamped>("area", "BayExit's oncoming_area"),
+      BT::InputPort<std::string>("bay_id", "The bay the rover leaves, for the message"),
+      BT::InputPort<std::string>(
+        "costmap_service", std::string("/global_costmap/get_costmap"),
+        "The global costmap's nav2_msgs/srv/GetCostmap"),
+      BT::InputPort<int>("timeout_ms", 1000, "Longest wait for the costmap (as IsPathValid's)"),
+      BT::OutputPort<uint16_t>("error_code_id", "94 not free or not known, 0 else"),
+      BT::OutputPort<std::string>("error_msg", "Why, with the numbers"),
+    };
+  }
+
+private:
+  rclcpp::Node::SharedPtr node_;
+  rclcpp::CallbackGroup::SharedPtr callback_group_;
+  rclcpp::executors::SingleThreadedExecutor executor_;
+  rclcpp::Client<nav2_msgs::srv::GetCostmap>::SharedPtr client_;
 };
 
 class BayPathBlocked : public BT::SyncActionNode

@@ -196,16 +196,21 @@ LaneMapBays parseLaneMapBays(const std::string & json_text)
     const double lane_width = j.at("style").at("lane_width").get<double>();
     struct LanePiece
     {
-      std::string id, road, direction;
+      std::string id, road, direction, junction, opposite;
       std::vector<Point2> centre;
     };
+    // junction and opposite are null where a piece has none.
+    auto text = [](const nlohmann::json & piece, const char * key) {
+        const auto it = piece.find(key);
+        return it != piece.end() && it->is_string() ? it->get<std::string>() : std::string();
+      };
     std::vector<LanePiece> lanes;
     for (const auto & p : j.at("pieces")) {
       if (p.value("kind", std::string()) != "lane") {
         continue;
       }
       LanePiece lp{p.at("id").get<std::string>(), p.value("road", std::string()),
-        p.value("direction", std::string()), {}};
+        p.value("direction", std::string()), text(p, "junction"), text(p, "opposite"), {}};
       for (const auto & c : p.at("centre")) {
         lp.centre.push_back({c.at(0).get<double>(), c.at(1).get<double>()});
       }
@@ -231,6 +236,7 @@ LaneMapBays parseLaneMapBays(const std::string & json_text)
       const std::string direction = b.value("side", std::string("right")) == "right" ?
         "forward" : "backward";
       double best = std::numeric_limits<double>::infinity();
+      const LanePiece * own = nullptr;
       for (const auto & lp : lanes) {
         if (lp.road != road || lp.direction != direction || lp.centre.size() < 2) {
           continue;
@@ -240,11 +246,33 @@ LaneMapBays parseLaneMapBays(const std::string & json_text)
           best = d;
           bay.lane = lp.id;
           bay.lane_centre = lp.centre;
+          own = &lp;
         }
       }
       if (bay.lane.empty()) {
         out.error = "bay " + bay.id + ": no " + direction + " lane of road '" + road + "' beside it";
         return out;
+      }
+      bay.lane_junction = own->junction;
+      auto same = [](const Point2 & a, const Point2 & b) {
+          return std::hypot(a.x - b.x, a.y - b.y) < 1e-3;   // the map is written in 0.1 mm
+        };
+      for (const auto & lp : lanes) {
+        if (lp.centre.empty()) {
+          continue;
+        }
+        if (lp.id == own->opposite) {
+          bay.oncoming_lane = lp.id;
+          bay.oncoming_centre = lp.centre;
+        }
+        if (lp.road == road && lp.direction == direction && !lp.junction.empty()) {
+          if (same(lp.centre.back(), own->centre.front())) {
+            bay.junction_before = lp.junction;
+          }
+          if (same(lp.centre.front(), own->centre.back())) {
+            bay.junction_after = lp.junction;
+          }
+        }
       }
       if (bay.polygon.size() < 3) {
         out.error = "bay " + bay.id + ": polygon with fewer than 3 points";
@@ -303,6 +331,13 @@ bool handoverPose(
     error = "bay " + bay.id + ": lane " + bay.lane + " has no centre line";
     return false;
   }
+  const std::string beside_junction = "bay " + bay.id + ": the hand-over point " +
+    fmt(bay.parallel ? parallel_m : -perpendicular_m) + " m along the lane from the bay ";
+  if (!bay.lane_junction.empty()) {
+    error = beside_junction + "lies in the zone of junction " + bay.lane_junction + " (lane " +
+      bay.lane + ")";
+    return false;
+  }
   // Stations along the centre line and the parked pose's projection.
   std::vector<double> s(c.size(), 0.0);
   for (std::size_t i = 1; i < c.size(); ++i) {
@@ -325,8 +360,12 @@ bool handoverPose(
   }
   const double target = bay.parallel ? s_bay + parallel_m : s_bay - perpendicular_m;
   if (target < 0.0 || target > s.back()) {
-    error = "bay " + bay.id + ": the hand-over point " + fmt(bay.parallel ? parallel_m : -perpendicular_m) +
-      " m along the lane from the bay is off lane " + bay.lane;
+    error = beside_junction + "is off lane " + bay.lane;
+    const std::string & junction = target < 0.0 ? bay.junction_before : bay.junction_after;
+    if (!junction.empty()) {
+      error += ": in or beyond the zone of junction " + junction + ", which " +
+        (target < 0.0 ? "ends where the lane starts" : "starts where the lane ends");
+    }
     return false;
   }
   auto headingAt = [&](double st, Point2 & p) {
@@ -506,14 +545,19 @@ BayPathResult planBayPath(const Pose2 & start, const Bay & bay, const BayPathPar
   BayRegion region(bay, x_min - grow, x_max + grow, y_min - grow, y_max + grow);
   constexpr double kOutlineStep = 0.03;
 
+  // Two clearances within this are a tie (tryWords takes the shorter path then).
+  constexpr double kTie = 1e-6;
   // Smallest clearance of the outline along travel poses (rover heading = travel + flip); stops
-  // early once it is below `floor`.
+  // early once it is below `floor` by more than a tie. An unfinished sweep must never look like
+  // a tie: until 2026-12-28 it stopped at any value below the floor, and a candidate whose sweep
+  // stopped within 1e-6 of it won as the shorter path with the rest of it unchecked (a way out of
+  // A2 reported at 0.032 m cut the bay's corner by 0.031 m).
   auto sweep = [&](const std::vector<Pose2> & travel, double add_yaw, double floor) {
       double m = std::numeric_limits<double>::infinity();
       for (const auto & p : travel) {
         for (const auto & q : outlinePoints(prm.outline, p.x, p.y, p.yaw + add_yaw, kOutlineStep)) {
           m = std::min(m, region.clearance(q.x, q.y));
-          if (m < floor) {
+          if (m < floor - kTie) {
             return m;
           }
         }
@@ -556,8 +600,8 @@ BayPathResult planBayPath(const Pose2 & start, const Bay & bay, const BayPathPar
             }
             const double m = std::min(before,
                 sweep(samplePieces(from, pieces, r, prm.spacing_m), add_yaw, b.clearance));
-            if (!b.found || m > b.clearance + 1e-6 ||
-              (std::fabs(m - b.clearance) <= 1e-6 && length < b.length))
+            if (!b.found || m > b.clearance + kTie ||
+              (std::fabs(m - b.clearance) <= kTie && length < b.length))
             {
               b.found = true;
               b.clearance = m;
@@ -716,7 +760,11 @@ BayPathResult planBayPath(const Pose2 & start, const Bay & bay, const BayPathPar
   return res;
 }
 
-BayPathResult planBayExit(
+namespace
+{
+
+/// planBayExit inside one region (bay.lane_centre +- lane_half_width, and the bay).
+BayPathResult exitInRegion(
   const Pose2 & start, const Pose2 & exit, const Bay & bay, const BayPathParams & params)
 {
   // The way in from the exit pose that ends where the rover stands, then turned round in time.
@@ -755,6 +803,163 @@ BayPathResult planBayExit(
   out.description = "out of bay " + bay.id + " to (" + fmt(exit.x) + ", " + fmt(exit.y) + ", " +
     fmt(exit.yaw * 180.0 / M_PI, 1) + " deg), the way in from there driven backwards: " +
     in.description;
+  return out;
+}
+
+/// The point and heading of a polyline (two points or more) at a station (clamped to its ends).
+Pose2 poseAt(const std::vector<Point2> & c, double station)
+{
+  double left = std::max(0.0, station);
+  for (std::size_t i = 0; i + 1 < c.size(); ++i) {
+    const double dx = c[i + 1].x - c[i].x, dy = c[i + 1].y - c[i].y;
+    const double l = std::hypot(dx, dy);
+    if (l > 0.0 && (left <= l || i + 2 == c.size())) {
+      const double t = std::min(left / l, 1.0);
+      return {c[i].x + t * dx, c[i].y + t * dy, std::atan2(dy, dx)};
+    }
+    left -= l;
+  }
+  return {c.back().x, c.back().y, 0.0};
+}
+
+/// Station of the nearest point of a polyline and the signed offset from it (positive left).
+void project(const std::vector<Point2> & c, double x, double y, double & station, double & left)
+{
+  double best = std::numeric_limits<double>::infinity(), s = 0.0;
+  station = left = 0.0;
+  for (std::size_t i = 0; i + 1 < c.size(); ++i) {
+    const double dx = c[i + 1].x - c[i].x, dy = c[i + 1].y - c[i].y;
+    const double l = std::hypot(dx, dy);
+    if (l <= 0.0) {
+      continue;
+    }
+    const double d = segmentDistance(x, y, c[i], c[i + 1]);
+    if (d < best) {
+      best = d;
+      station = s + std::clamp(((x - c[i].x) * dx + (y - c[i].y) * dy) / l, 0.0, l);
+      left = std::copysign(d, dx * (y - c[i].y) - dy * (x - c[i].x));
+    }
+    s += l;
+  }
+}
+
+/// The polyline moved to its left by d (each point along the normal of its neighbours' chord).
+std::vector<Point2> movedLeft(const std::vector<Point2> & c, double d)
+{
+  std::vector<Point2> out;
+  for (std::size_t i = 0; i < c.size(); ++i) {
+    const Point2 & a = c[i > 0 ? i - 1 : 0];
+    const Point2 & b = c[std::min(i + 1, c.size() - 1)];
+    const double l = std::hypot(b.x - a.x, b.y - a.y);
+    out.push_back(l > 0.0 ?
+      Point2{c[i].x - d * (b.y - a.y) / l, c[i].y + d * (b.x - a.x) / l} : c[i]);
+  }
+  return out;
+}
+
+}  // namespace
+
+BayPathResult planBayExit(
+  const Pose2 & start, const Pose2 & exit, const Bay & bay, const BayPathParams & params,
+  bool whole_road)
+{
+  BayPathResult own = exitInRegion(start, exit, bay, params);
+  if (own.ok || !whole_road) {
+    return own;
+  }
+  // The oncoming lane has to lie beside the own one, line to line, at the bay: seen from it, the
+  // own lane's centre one lane width to the left (right-hand traffic, opposite directions).
+  if (bay.lane_centre.size() < 2 || bay.oncoming_centre.size() < 2) {
+    own.error += "; no oncoming lane beside it";
+    return own;
+  }
+  double s_bay = 0.0, s_oncoming = 0.0, left = 0.0;
+  project(bay.lane_centre, bay.parked.x, bay.parked.y, s_bay, left);
+  const Pose2 beside = poseAt(bay.lane_centre, s_bay);
+  project(bay.oncoming_centre, beside.x, beside.y, s_oncoming, left);
+  if (std::fabs(left - 2.0 * bay.lane_half_width) > 0.01) {
+    own.error += "; the oncoming lane " + bay.oncoming_lane + " does not lie beside the own one";
+    return own;
+  }
+  Bay road = bay;
+  road.lane_centre = movedLeft(bay.lane_centre, bay.lane_half_width);
+  road.lane_half_width = 2.0 * bay.lane_half_width;
+  BayPathResult out = exitInRegion(start, exit, road, params);
+  if (!out.ok) {
+    own.error += "; over the whole road (with the oncoming lane) the best clearance is " +
+      fmt(out.clearance_m) + " m";
+    own.clearance_m = std::max(own.clearance_m, out.clearance_m);
+    return own;
+  }
+  // How far over the line, and the stretch of road the outline sweeps.
+  double s_lo = std::numeric_limits<double>::infinity(), s_hi = -s_lo;
+  for (const auto & p : out.poses) {
+    for (const auto & q : outlinePoints(params.outline, p.x, p.y, p.yaw, 0.01)) {
+      double s = 0.0, l = 0.0;
+      project(bay.lane_centre, q.x, q.y, s, l);
+      s_lo = std::min(s_lo, s);
+      s_hi = std::max(s_hi, s);
+      out.oncoming_m = std::max(out.oncoming_m, l - bay.lane_half_width);
+    }
+  }
+  if (out.oncoming_m > 0.0) {
+    out.uses_oncoming_lane = true;
+    // The lane is straight here (handoverPose refuses it otherwise): two ends give the area.
+    const double w = bay.lane_half_width;
+    const Pose2 a = poseAt(bay.lane_centre, s_lo), b = poseAt(bay.lane_centre, s_hi);
+    auto leftOf = [](const Pose2 & p, double d) {
+        return Point2{p.x - d * std::sin(p.yaw), p.y + d * std::cos(p.yaw)};
+      };
+    out.oncoming_area = {leftOf(a, w), leftOf(b, w), leftOf(b, 3.0 * w), leftOf(a, 3.0 * w)};
+  }
+  out.description += "; over the line to the oncoming lane " + bay.oncoming_lane + " by up to " +
+    fmt(out.oncoming_m) + " m (inside the own lane: best clearance " + fmt(own.clearance_m) + " m)";
+  return out;
+}
+
+AreaCells cellsInArea(
+  const std::vector<unsigned char> & data, std::size_t size_x, std::size_t size_y,
+  double resolution, double origin_x, double origin_y, const std::vector<Point2> & area)
+{
+  AreaCells out;
+  if (area.size() < 3 || !(resolution > 0.0) || size_x == 0 || size_y == 0 ||
+    data.size() != size_x * size_y)
+  {
+    return out;
+  }
+  double x_lo = area[0].x, x_hi = x_lo, y_lo = area[0].y, y_hi = y_lo;
+  for (const auto & p : area) {
+    x_lo = std::min(x_lo, p.x);
+    x_hi = std::max(x_hi, p.x);
+    y_lo = std::min(y_lo, p.y);
+    y_hi = std::max(y_hi, p.y);
+  }
+  const auto index = [&](double v, double origin) {
+      return static_cast<long>(std::floor((v - origin) / resolution));
+    };
+  for (long j = index(y_lo, origin_y); j <= index(y_hi, origin_y); ++j) {
+    for (long i = index(x_lo, origin_x); i <= index(x_hi, origin_x); ++i) {
+      const Point2 at{origin_x + (static_cast<double>(i) + 0.5) * resolution,
+        origin_y + (static_cast<double>(j) + 0.5) * resolution};
+      if (!insidePolygon(area, at.x, at.y)) {
+        continue;
+      }
+      if (i < 0 || j < 0 || i >= static_cast<long>(size_x) || j >= static_cast<long>(size_y)) {
+        ++out.off_map;
+        continue;
+      }
+      ++out.cells;
+      const unsigned char cost =
+        data[static_cast<std::size_t>(j) * size_x + static_cast<std::size_t>(i)];
+      if (cost == 254) {
+        if (out.lethal++ == 0) {
+          out.first_lethal = at;
+        }
+      } else if (cost == 255) {
+        ++out.unknown;
+      }
+    }
+  }
   return out;
 }
 
