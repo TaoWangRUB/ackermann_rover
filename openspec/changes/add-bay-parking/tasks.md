@@ -60,12 +60,19 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       bay: `park_nose_in` yaw rate 1.00 of curvature x measured speed, tightest curvature 2.41 1/m
       (at most 2.45), 0.009 m inside the arc (at most 0.013), heading +3.3 deg at standstill (at
       most 7); `park_and_leave` 1.00, 2.43 1/m, 0.007 m, +1.9 deg. With a refused goal it ends
-      with 3, "no part driven by ParkPath" (six runs). (2) is settled.
+      with 3, "no part driven by ParkPath" (six runs). So (2) held in these runs. Not settled:
+      the review of 7ab5bb0 showed that the recorder can still end with PASS and exit code 0 when
+      the log lines, the way out's plan line or most of the odometry are missing from a recording
+      (`artifacts/ai/open-tasks-sim/review_bay_parking/findings.md`, 2).
       To (1), one more sample of what it costs: backing out of A2 in `park_and_leave` the rover was
       up to 0.025 m beside the path, whose outline has 0.014 m to the edge of lane + bay (the
-      recorder's `way_out_offset` FAIL, exit code 1; the scenario's limits held), as in the three
-      runs of 2026-12-28 (7.1). On that reverse arc the controller asked for 2.81 1/m and the
-      rover drove 2.19 (0.78 of it). Out of P1: 0.007 m against 0.025 m. (1) stays open.
+      recorder's `way_out_offset` FAIL, exit code 1), as in the three runs of 2026-12-28 (7.1).
+      The scenario judges that act by the goal and the end pose alone, so whether the outline
+      crossed the edge is not measured: possible, by up to 0.011 m from the offset, more with the
+      heading error (3.8 deg at most on that part). On that reverse arc the controller asked for
+      2.81 1/m and the rover drove 2.19 (0.78 of it). Out of P1 the recorder judged the first,
+      reverse part alone (0.3 s): 0.007 m against 0.025 m; the forward part after it (4.7 s) was
+      up to 0.015 m beside the path and has no verdict. (1) stays open.
       2026-12-29, to (1), a cause read from the model and held against the recorded arcs (no new
       run: a hypothesis until a run with a changed model shows it). Both front wheels get the
       same steering command (`servo_0` to both steering joints, `ackermann_rover.urdf`): the
@@ -222,8 +229,9 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       so "mostly a refusal". The cells do not lie elsewhere from run to run, and the rule as built
       on that day read the wrong costmap: next note.
       Note 2026-12-29, why the room rule kept a path the controller then stopped (runs of
-      2026-12-28 with the rule on the global costmap: the path kept in 5 of 5, stopped in 4;
-      recorded run C2, `artifacts/ai/open-tasks-sim/wp2d/`): the rule read the global costmap, the
+      2026-12-28 with the rule on the global costmap: the path kept in 5 of 5, stopped in 4, and
+      in the fifth, S11's B1, the rover parked at 1.3 deg with no stop; recorded run C2,
+      `artifacts/ai/open-tasks-sim/wp2d/`): the rule read the global costmap, the
       controller's check reads the local one, and the two grids lie half a cell (0.025 m) apart in
       both axes. The global grid starts where RTAB-Map's map starts (x.x25 m), the local one on
       multiples of 0.05 m. The box in A3 (face at x -2.092) therefore has its near cell edge at
@@ -234,7 +242,9 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       runs A3's column of cells lies at the same course x within 1 mm (`wp2d/a4.txt`). At the stop
       the rover was 4.5 mm and 1.6 deg off the path (allowance 10 mm, 3 deg). The two notes of
       2026-12-28 that name the tracking describe real tracking errors, and their fixes stay; neither
-      caused this stop.
+      caused this stop. On the controller's cells the rule refuses the path of the run that
+      parked as well (`wp2d/a6.txt`; on the cells of B2, B1's own were not recorded): it gives up
+      one good park in five for no stop in the bay's mouth.
       Built with unit tests: `BayParkingPath` and `BayExit` read the controller's own costmap
       (`/local_costmap/get_costmap`); a costmap that does not reach over the whole path is refused
       with 94; the plan's log line says the room found, also on a kept path (design "As built",
@@ -257,13 +267,19 @@ with what differs from the task's text after "As built:". Not ticked = not done.
         from the centre, 0.34 m or more from the boxes), with no "detected collision ahead" and
         no stop across the lane; 0.51 / 0.55, 0.42 / 0.29, 0.28 / 0.60.
       - In all eleven parking runs of the round (these nine, `park_nose_in` and `park_and_leave`,
-        both PASS, the path "as without obstacles" with 0.52 m to the obstacles' cells): 0 times
-        "detected collision ahead".
+        both PASS, the path "as without obstacles" with 0.52 m to the obstacles' cells; 0.32 / 0.21
+        and 0.32 / 0.28): 0 times "detected collision ahead". The doctor's only FAIL was the
+        factor, in 6 of the 11 runs.
+      - The code that ran: the main checkout as built before the round (`build_fresh` PASS), at
+        702396a to d076c14 with this change uncommitted beside them; it became 7ab5bb0 with one
+        comment changed after the runs.
       So the stop in the bay's mouth is gone, and two of the three scenarios are met 3 of 3. Not
       met: `park_beside_parked` as written. Between a box in A1 and one in A3 the rover now refuses
       A2 before it leaves the lane, as it does for an occupied bay, and the file asks for a park.
-      Whether the file should ask for that refusal, or the course should leave the room a park
-      needs, is the user's decision. Open.
+      The spec delta's scenario "A box beside the bay" takes either: a park, or a failure with 94,
+      each without touching a box. So the refusals meet the spec; design D11 item 4 and the
+      scenario file ask for the park alone. Whether the file should take the refusal as the spec
+      does, or the course should leave the room a park needs, is the user's decision. Open.
 
 - [x] 6.5 `park_nose_in` with the reverse arc first (design D3 as built, 2026-12-19), one run:
       the reverse part is driven (not ended by `park_goal_checker` within a few mm, see Open
