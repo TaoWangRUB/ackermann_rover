@@ -136,6 +136,17 @@ def test_nav2_gets_the_controller_log_level():
     assert nav2_argument({'controller_log_level': 'debug'}, 'controller_log_level') == 'debug'
 
 
+def test_nav2_gets_the_monitor_switch():
+    # auto unless given: nav2_bringup's own default, the steering adapter with manual only.
+    argument = next(a for a in walk(describe().entities)
+                    if isinstance(a, DeclareLaunchArgument) and a.name == 'monitor_speed_only')
+    assert perform_substitutions(LaunchContext(), argument.default_value) == 'auto'
+    assert list(argument.choices) == ['auto', 'true', 'false']
+    assert nav2_argument({}, 'monitor_speed_only') == 'auto'
+    for value in ('true', 'false'):
+        assert nav2_argument({'monitor_speed_only': value}, 'monitor_speed_only') == value
+
+
 def test_nav2_and_the_monitor_get_the_drive_mode_when_given():
     assert nav2_argument({'drive_mode': 'speed_rate'}, 'drive_mode') == 'speed_rate'
     assert monitor_argument({'drive_mode': 'speed_rate'}, 'drive_mode') == 'speed_rate'

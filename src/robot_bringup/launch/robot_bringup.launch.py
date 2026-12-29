@@ -188,6 +188,15 @@ ARGUMENTS = [
                     'rest of Nav2. start_sim_session.sh --controller-log-level.'
     ),
     DeclareLaunchArgument(
+        'monitor_speed_only',
+        default_value='auto',
+        choices=['auto', 'true', 'false'],
+        description="The collision monitor's steering adapter (ackermann_nav2_bringup "
+                    'monitor_speed_only). auto (default): with drive_mode manual, not with '
+                    'speed_rate; false: the monitor scales the angular command with the speed; '
+                    'true needs drive_mode:=manual. start_sim_session.sh --monitor-speed-only.'
+    ),
+    DeclareLaunchArgument(
         'bay_parking',
         default_value='false',
         choices=['true', 'false'],
@@ -1225,6 +1234,7 @@ def generate_launch_description() -> LaunchDescription:
             'drive_mode': LaunchConfiguration('drive_mode'),
             'bay_parking': LaunchConfiguration('bay_parking'),
             'controller_log_level': LaunchConfiguration('controller_log_level'),
+            'monitor_speed_only': LaunchConfiguration('monitor_speed_only'),
         }.items()
     )
 

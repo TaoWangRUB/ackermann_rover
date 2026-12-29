@@ -198,6 +198,15 @@
 #                       the stack sends a body speed and a yaw rate and PX4
 #                       closes both loops. manual: RoverManual, the rover's
 #                       boot mode, open loop (throttle and a steering angle).
+#   --monitor-speed-only auto|true|false
+#                       the collision monitor's steering adapter (robot_bringup and
+#                       ackermann_nav2_bringup monitor_speed_only). auto (default):
+#                       as on the rover, the adapter with --drive-mode manual, none
+#                       with speed_rate. false with manual is for a comparison only:
+#                       no adapter, so the monitor scales the steering command
+#                       together with the speed (the chain before openspec change
+#                       fix-collision-monitor-steering). true needs manual. In
+#                       session.env as MONITOR_SPEED_ONLY, only when not auto.
 #   --domain N          ROS domain of the session (default 78).
 #   --timeout S         longest wait per stage in seconds (default 300).
 #
@@ -316,6 +325,9 @@ CONTROLLER_LOG_LEVEL=""
 # PX4 drive mode (--drive-mode, see Drive mode in the header): "speed_rate" (default) or "manual".
 # Written to session.env so that every scenario result names it.
 DRIVE_MODE="speed_rate"
+# The collision monitor's steering adapter (--monitor-speed-only): "auto" (default, nothing is
+# passed: nav2_bringup's own rule), "true" or "false". Written to session.env unless auto.
+MONITOR_SPEED_ONLY="auto"
 # rover_monitor's publisher configuration (--publisher-config), a path in the dev container.
 PUBLISHER_CONFIG="/workspace/src/rover_monitor/config/publisher.localhost.yaml"
 MARKERS_FIRST_ONLY="false"
@@ -390,6 +402,8 @@ while [[ $# -gt 0 ]]; do
         --publisher-config=*) PUBLISHER_CONFIG="${1#--publisher-config=}"; shift ;;
         --drive-mode)   need_value "$@"; DRIVE_MODE="$2"; shift 2 ;;
         --drive-mode=*) DRIVE_MODE="${1#--drive-mode=}"; shift ;;
+        --monitor-speed-only)   need_value "$@"; MONITOR_SPEED_ONLY="$2"; shift 2 ;;
+        --monitor-speed-only=*) MONITOR_SPEED_ONLY="${1#--monitor-speed-only=}"; shift ;;
         --domain)    need_value "$@"; DOMAIN="$2"; shift 2 ;;
         --domain=*)  DOMAIN="${1#--domain=}"; shift ;;
         --timeout)   need_value "$@"; STAGE_TIMEOUT="$2"; shift 2 ;;
@@ -446,6 +460,11 @@ if [[ "${MARKER_PLATES}" == "off" ]]; then
 fi
 [[ "${DRIVE_MODE}" == "speed_rate" || "${DRIVE_MODE}" == "manual" ]] \
     || { echo "ERROR: --drive-mode must be speed_rate or manual" >&2; exit 2; }
+[[ "${MONITOR_SPEED_ONLY}" =~ ^(auto|true|false)$ ]] \
+    || { echo "ERROR: --monitor-speed-only must be auto, true or false; not '${MONITOR_SPEED_ONLY}'" >&2; exit 2; }
+# As nav2_bringup.launch.py (resolve_monitor_speed_only) refuses it, but before anything starts.
+[[ "${MONITOR_SPEED_ONLY}" != "true" || "${DRIVE_MODE}" == "manual" ]] \
+    || { echo "ERROR: --monitor-speed-only true needs --drive-mode manual; not ${DRIVE_MODE}: angular.z is a yaw rate there, and the steering adapter would keep it while the monitor lowers the speed" >&2; exit 2; }
 if [[ "${LANE_BORROW}" == "true" ]]; then
     [[ "${COURSE}" != "none" && -n "${COURSE}" ]] \
         || { echo "ERROR: --lane-borrow needs a course with lanes; not with --course none" >&2; exit 2; }
@@ -959,6 +978,10 @@ if [[ -n "${CONTROLLER_LOG_LEVEL}" ]]; then
     in_ct "grep -q \"'controller_log_level'\" /workspace/install/ackermann_nav2_bringup/share/ackermann_nav2_bringup/launch/nav2_bringup.launch.py && grep -q \"'controller_log_level'\" /workspace/install/robot_bringup/share/robot_bringup/launch/robot_bringup.launch.py" \
         || { echo "ERROR: the installed robot_bringup or ackermann_nav2_bringup has no controller_log_level launch argument (build them)" >&2; exit 2; }
 fi
+if [[ "${MONITOR_SPEED_ONLY}" != "auto" ]]; then
+    in_ct "grep -q \"'monitor_speed_only'\" /workspace/install/ackermann_nav2_bringup/share/ackermann_nav2_bringup/launch/nav2_bringup.launch.py && grep -q \"'monitor_speed_only'\" /workspace/install/robot_bringup/share/robot_bringup/launch/robot_bringup.launch.py" \
+        || { echo "ERROR: the installed robot_bringup or ackermann_nav2_bringup has no monitor_speed_only launch argument (build them)" >&2; exit 2; }
+fi
 # The publisher configuration is read in the container, at /workspace (the main checkout).
 in_ct "test -f '${PUBLISHER_CONFIG}'" \
     || { echo "ERROR: ${PUBLISHER_CONFIG} does not exist in the dev container (it reads the main checkout at /workspace, not a worktree)" >&2; exit 2; }
@@ -996,6 +1019,7 @@ echo "  Telemetry:     ${PUBLISHER_CONFIG##*/}$([[ -n "${CC_ROVER}" ]] && echo "
 echo "  gz partition:  ${NAME} (GZ_IP=127.0.0.1)"
 echo "  Drive mode:    ${DRIVE_LABEL}"
 echo "  Drive:         reversible ESC, mode selects itself while disarmed"
+[[ "${MONITOR_SPEED_ONLY}" == "auto" ]] || echo "  TEST SETTING:  collision monitor's steering adapter: monitor_speed_only ${MONITOR_SPEED_ONLY} (--monitor-speed-only)"
 echo "  Speed:         ${SPEED_LABEL}"
 if [[ -n "${COURSE_ARGS}" ]]; then
     echo "  Sim odometry:  starts at zero where the rover is placed; PX4 gets it through the VO bridge only"
@@ -1113,6 +1137,7 @@ SIM_CMD+=" lane_controller:=${LANE_CONTROLLER} drive_mode:=${DRIVE_MODE}"
 [[ "${ONCOMING_TRAFFIC}" != "false" ]] || SIM_CMD+=" oncoming_traffic:=false"
 [[ "${BAY_PARKING}" != "true" ]] || SIM_CMD+=" bay_parking:=true"
 [[ -z "${CONTROLLER_LOG_LEVEL}" ]] || SIM_CMD+=" controller_log_level:=${CONTROLLER_LOG_LEVEL}"
+[[ "${MONITOR_SPEED_ONLY:-auto}" == "auto" ]] || SIM_CMD+=" monitor_speed_only:=${MONITOR_SPEED_ONLY}"
 [[ "${SPEED_PROFILE}" != "sim" && "${SPEED_PROFILE}" != "race" ]] || SIM_CMD+=" nav2_speed_params:=${NAV2_SPEED_FILE}"
 [[ -z "${LANE_FIT_RATE_HZ}" ]] || SIM_CMD+=" lane_fit_rate_hz:=${LANE_FIT_RATE_HZ}"
 [[ -z "${MARKER_FIT_RADIUS_M}" ]] || SIM_CMD+=" marker_fit_radius_m:=${MARKER_FIT_RADIUS_M}"
@@ -1353,6 +1378,9 @@ SESSION_ENV_TEXT="$(
         "GUI=${GUI}"; do
         printf '%s=%q\n' "${kv%%=*}" "${kv#*=}"
     done
+    # Only when asked for: a session without the option has the keys it always had
+    # (scripts/global_start/run.py session-check compares them).
+    [[ "${MONITOR_SPEED_ONLY:-auto}" == "auto" ]] || printf 'MONITOR_SPEED_ONLY=%q\n' "${MONITOR_SPEED_ONLY}"
 )"
 printf '%s\n' "${SESSION_ENV_TEXT}" > "${STATE_DIR}/session.env"
 in_ct "printf '%s\n' $(printf '%q' "${SESSION_ENV_TEXT}") > '${CT_DIR}/session.env'" \
