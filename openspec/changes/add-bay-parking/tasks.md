@@ -66,6 +66,20 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       recorder's `way_out_offset` FAIL, exit code 1; the scenario's limits held), as in the three
       runs of 2026-12-28 (7.1). On that reverse arc the controller asked for 2.81 1/m and the
       rover drove 2.19 (0.78 of it). Out of P1: 0.007 m against 0.025 m. (1) stays open.
+      2026-12-29, to (1), a cause read from the model and held against the recorded arcs (no new
+      run: a hypothesis until a run with a changed model shows it). Both front wheels get the
+      same steering command (`servo_0` to both steering joints, `ackermann_rover.urdf`): the
+      model has no steering linkage, its two front wheels turn by the same angle. In a turn one of
+      them has to slide, and the rover follows the inner one, whose angle belongs to a radius half
+      a track (0.087 m) wider at the rear axle's centre than wheelbase / tan(angle), the radius PX4
+      and the bay paths assume. In the 23 arcs of `wp2b/c1_turn.txt` the driven radius is 0.038
+      to 0.138 m above that radius (median 0.099), forward (7 arcs, median 0.089) as in reverse
+      (16, median 0.100): within 0.03 m of the inner wheel's radius in 15 of 23, of the centre's
+      in none. Forward, PX4's yaw-rate feedback steers further in and hides it; in reverse it has
+      none, so an arc planned at 0.45 m is driven at about 0.54 m until the parking controller's
+      look-ahead pulls the rover back. What would show it: the reverse probe on a model whose
+      front wheels get their two angles. Not built: the model is every scenario's vehicle, and
+      the real rover's linkage is not measured. (1) stays open.
 
 ## 2. The lane map (0.5 d)
 - [ ] 2.1 `course_map`: style values `park_handover_perpendicular_m` (1.00) and
