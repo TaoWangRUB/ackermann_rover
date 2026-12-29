@@ -184,7 +184,7 @@ and stay confirmed all the way.
 | Global costmap: static layer on `/map` (`nav2_params.yaml:263`, `:290-292`) | The whole hall from the start, but as it was when mapped: a box moved since stays in it. The obstacle layer still marks what `/scan` sees (`:264-277`) |
 | Local costmap: frame `odom`, no static layer in use (`nav2_params.yaml:190`, `:208`) | Unchanged |
 | `map -> odom` | Jumps at a relocalization instead of drifting. The course position does not move: the filter holds `course -> odom` (`openspec/specs/course-localization/spec.md`, scenario "RTAB-Map corrects map -> odom"). Goals and plans held in `map` do move; lane goals are held in the route's frame (`navigate_to_pose_on_lanes_reversible.xml:84`) |
-| `map -> odom` before the first relocalization | **Measured 2026-12-29 (tasks.md 2.5): it is sent from the start, with the last pose saved in the database, wrong by metres.** Before that, open: the notes say it comes only after matches agree (`rtabmap_tuning.md:563-566`) and that the last localization is stored for the next start (`:544-545`, `:577`). Either is a trap: none means no `course -> map`, also for a place start the lines have confirmed; one from the last session looks like a position and is not. The gate may only use an actual match, never TF |
+| `map -> odom` before the first relocalization | **Measured 2026-12-29 (tasks.md 2.5): it is sent from the start, as if the rover stood where the last session ended; off by metres for a rover put elsewhere.** Before that, open: the notes say it comes only after matches agree (`rtabmap_tuning.md:563-566`) and that the last localization is stored for the next start (`:544-545`, `:577`). Either is a trap: none means no `course -> map`, also for a place start the lines have confirmed; one from the last session looks like a position and is not. The gate may only use an actual match, never TF |
 | Marker landmarks on `/labels` | Hypothesis: those stored in the database are reported without being seen, so with markers in use the localizer could take a fit from them. With `course_markers:=false` it has no subscription |
 | The rover's units | wait for `/map` after the start (`rover-slam.service.in:37`) and move the database away at the first start after power-on (`:35`, `slam_map.sh prepare`): both to be looked at |
 | New places | Not mapped. A second mapping drive extends the database |
@@ -258,22 +258,25 @@ tested on the rover.
 |---|---|---|
 | How far off a relocalization is | 11 poses found standing: along at most 0.027 m, across at most 0.019 m, yaw at most 0.3 deg. With the odometry drift: the same 11 poses, at most 0.033 m, 0.029 m and 0.7 deg | 2.3, 2.8 |
 | How often it is a wrong place | 0 false places in 39 trials: 12 on the full map, 12 at places a cut or one-way map does not hold (no match at all there), 12 with drift, 3 moving | 2.3, 2.4, 2.6, 2.8 |
-| Whether a standing rover is found, and how fast | 11 of 12 poses, each at RTAB-Map's first update (1.0 to 1.1 s). Not found standing: nose in to the wall in bay A2; found there in 3 of 3 after 3.1 to 5.1 s and at most 0.79 m of backing out | 2.3, 2.6 |
+| Whether a standing rover is found, and how fast | 11 of 12 poses, each 1.0 to 1.1 s after RTAB-Map's first update (at its second); RTAB-Map's start-up before that took 5 to 12 s of wall time and is not in these times. Not found standing: nose in to the wall in bay A2; found there in 3 of 3, 3.1 to 5.1 s after the first update and after at most 0.79 m of backing out | 2.3, 2.6 |
 | A rover facing against the mapped direction | not found at all (0 of 4 on the loop against a map of the forward lane) | 2.4 |
-| What RTAB-Map sends before the first match | `map -> odom` from the first 0.4 s, with the last pose saved in the database: 5.6 m and 3.9 m off after the mapping drive, 3.3 m, 4.4 m and 180 deg off after a session that ended elsewhere; the identity with `RGBD/StartAtOrigin`. `course -> map` is there for a place start the lines confirmed | 2.5 |
+| What RTAB-Map sends before the first match | `map -> odom` from the first 0.4 s, as if the rover stood where the last session ended: for a rover at `start`, 5.6 m and 3.9 m off after the mapping drive, 3.3 m, 4.4 m and 180 deg off after a session that ended elsewhere; the identity with `RGBD/StartAtOrigin`. `course -> map` is there for a place start the lines confirmed | 2.5 |
 | How bent the map is, the alignment's residual | full drive: residual RMS 0.021 m, maximum 0.061 m, as far from Gazebo's truth; forward lane only: 0.015 and 0.037 m; with drift: 0.028 and 0.059 m, 0.061 m from the truth at the worst node | 2.2, 2.8 |
 | Cost of localization, of a second RTAB-Map | on the laptop: localizing 38 % of a core and 889 MB against 32 % and 599 MB mapping; a second instance adds its 38 % and 858 MB | 2.7 |
-| What happens today without a global source | a carried rover is confirmed at the wrong place by the lines within 1.5 to 1.7 s and drives 0.65 to 1.88 m on a lane goal before the confirmation is taken back; in a bay it is never taken back | 2.11 |
+| What happens today without a global source | in 4 of 5 cases the lines confirm the wrong place within 1.5 to 1.7 s (not the 0.50 m on the cross road, never confirmed); the confirmation is taken back after 0.47 to 1.70 m of a lane goal, which stands after 0.65 to 1.88 m; in 2 of those 3 the lines confirm a wrong place again 2.4 s later (2.87 and 6.07 m off); in a bay it is never taken back | 2.11 |
 
 What follows for the design:
 
 - D3's open row is answered: RTAB-Map sends `map -> odom` before any match, and it is the place the
-  last session ended, wrong by metres. The gate may use a match only, never TF, as D3 says. Starting
+  last session ended: right only for a rover that still stands there (not measured), off by metres
+  in the probe. Nothing in it says which. The gate may use a match only, never TF, as D3 says. Starting
   at the origin (`RGBD/StartAtOrigin`) does not help a rover that is not at the map's first pose.
 - A map has to be driven in both directions of every lane: against a one-way map the rover was not
   found in any of the four poses on the loop. The mapping drive of 2.1 does that.
 - The bays' walls are not in a map driven on the lanes. A rover that starts nose in is found only
   after it has backed out (O6).
+- For O5: taking the confirmation back does not end a wrong position. In two of the three carried
+  cases with a take-back the lines confirmed a wrong place again within 2.4 s.
 - The alignment from one confirmed drive is good to 0.06 m at its worst node. D2's check of name,
   hash and identity was not exercised by the probes.
 - The mapping drive itself showed a fault of the lane localizer that is not this change's: a rover
@@ -285,6 +288,10 @@ What the results do not show:
 - The bar of O3. The 39 trials are of four kinds. For a standing start on a full map they are 24
   (12 without and 12 with the drift), and 0 false places in 24 bounds the rate at about one in
   eight at 95 %; the draft asks for 60 on the full map. The long set was not run.
+- A false place is known from 2026-12-28, offline: against half a map RTAB-Map took a view on the
+  west half circle for one on the east, 8.8 m and 180 deg off, in a lap with the marker plates in
+  its images (tasks.md 2.4). It was not seen in the hall without plates; 12 trials do not rule it out.
+- A positive control for the look-alike maps: no trial shows a pose those maps do hold being found.
 - A camera off the mapped line. Every pose stands on a lane the mapping drive drove, within the
   simulator's exact images and unchanged light. The simulated walls carry coloured shapes that are
   easy to recognise (above, "A trap in the simulator").

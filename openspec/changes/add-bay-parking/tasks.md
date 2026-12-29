@@ -176,7 +176,7 @@ with what differs from the task's text after "As built:". Not ticked = not done.
 - [x] 6.3 As built: no tuning, no MPPI. Designed: `park_parallel` three runs; if RPP does not hold 0.043 m across after the correction
       attempt: MPPI with `enforce_path_inversion` as `ParkPath`, then the lead.
 - [x] 6.4 `park_bay_occupied`, `park_beside_parked` and `park_parallel_beside_parked`, three
-      runs each.
+      runs each (after the review's changes of 2026-12-29: one each, see the last note).
       2026-12-26, one run each (not three), tree a65e570 with this change, PX4's speed and rate
       mode, simulator speed profile, each on its own session (`artifacts/ai/close-open-tasks/bay/sim/`):
       - `park_bay_occupied` PASS: the goal aborted with 94 "no manoeuvre into bay A2: the path
@@ -355,9 +355,22 @@ with what differs from the task's text after "As built:". Not ticked = not done.
         from the lane centre, 202 of 202 samples confirmed; real-time factor 0.53 / 0.55, the
         doctor without FAIL.
       - The other two on that tree, once each in the suite of 8.1 (effd5da with uncommitted
-        records): `park_bay_occupied` PASS, `park_parallel_beside_parked` PASS.
+        records): `park_bay_occupied` PASS (real-time factor 0.29), `park_parallel_beside_parked`
+        PASS (0.33).
+      - The package's tests with the changed file built (`night/P0.txt`): 591 tests, 1 failure,
+        `test_session_wait.py::test_missing_nodes_are_named` (a node the test starts was not seen
+        in the graph within its 2 s), and the same failure with that file run alone
+        (`night/P0b.txt`: 1 failed, 12 passed). `test_bay_parking.py` passed. That test and the
+        script it tests (`scripts/lib/session_wait.py`) have no change on this branch, and the
+        package passed 591 of 591 earlier the same day at adf590d; that the clamped, swapping
+        laptop is the reason is a hypothesis. Not fixed and not edited: the package is not at 0
+        failures on this tree.
       So each of the three scenarios was met three times before the review's changes and once
-      after them. Not shown: a park between two boxes; on this course the stack refuses it.
+      after them. Three runs each after those changes were not driven: the three was the
+      lead's count (his finish condition, D5), written without a reason, and by the user's
+      rule of 2026-12-29 (one run per condition) one run on the final build stands for it. One
+      run does not say how often the result holds. Not shown: a park between two boxes; on
+      this course the stack refuses it.
 
 - [x] 6.5 `park_nose_in` with the reverse arc first (design D3 as built, 2026-12-19), one run:
       the reverse part is driven (not ended by `park_goal_checker` within a few mm, see Open
@@ -447,9 +460,11 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       is stopped after every bay-parking scenario, header item 5a) has unit tests only.
       2026-12-29: `run_scenario.sh --all --fresh` with the change built, once (19:00 to 20:37,
       tree effd5da with uncommitted records, PX4's speed and rate mode, each scenario at its own
-      speed profile; `artifacts/ai/open-tasks-sim/sf/`): 33 scenarios, 28 PASS, 5 FAIL. The
-      doctor every 5 minutes: no FAIL or SKIP other than the real-time factor (lowest 0.25; the
-      story factors lie between 0.14 and 0.49 and are in `sf/`, those below 0.40 counted). The
+      speed profile; `artifacts/ai/open-tasks-sim/sf/`): 33 scenarios, 28 PASS, 5 FAIL. Of the
+      19 doctor readings during the suite, one every 5 minutes, 8 saw a session: none of them
+      had a FAIL or SKIP other than the real-time factor (0.25, 0.33 and 0.38 in three, 0.52
+      to 0.54 in five); the other 11 fell between two sessions and checked nothing. The story
+      factors lie between 0.14 and 0.53 and are in `sf/`, those below 0.40 counted. The
       session was stopped after each of the six bay-parking scenarios, so the new rule is seen
       working. With `bay_parking` false on the same tree, rover profile: `drive_and_stop` PASS
       (stop errors +0.081 and +0.097 m; 0.30) and `lane_keep_lap` PASS (+0.089 and +0.054 m,
@@ -465,25 +480,27 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       - `stop_on_cancel` (rover profile): 0.175 m against 0.123. It failed the same way before
         this change (0.166 to 0.194 m on 2026-12-10 and 11 in this drive mode, same sources).
       - `race_lap_monza` and `race_lap_original`: the goal aborted with 91, the position no
-        longer backed by lane frames, 1.8 s and about 3 s after the start. Both passed on
-        2026-12-17. One recorded lap of `race_lap_original` (`night/R1.*`, bag `night/bag_race`,
-        real-time factor 0.43): top speed 10.03 m/s reached, then 91 again after the first
-        curve at 6 to 7 m/s. The lane localizer refused 29 of the 447 frames in the recording,
-        22 for too few points on a line (43 to 59 % against 60 %; 4 of them while the rover
-        still stood at the start) and 7 for a correction above its limit (0.16 to 0.57 m);
-        five in a row (0.6 s) took the state back. base_link was at most 0.133 m from the
-        lane centre, as on 2026-12-17 (0.127 m), so the path driven is the December one. The
-        cause is not shown. Read from the git log and the diff against `main`: bay parking
-        and lane borrowing are off in a race session; the lane fit's sources have no commit
-        since 2026-12-12 and `src/course_map/src` none on this branch, where the course
-        generator changed only by an option that is on by default as before
-        (`marker_plates`); so the frames refused while the rover stood, with the controller
-        idle, are not this branch's. For the frames refused while driving that is a
-        hypothesis: the controller changed since the laps last passed, on `main` (a605880,
-        df848e5) and on this branch, and so did the start without markers (0cafe13), and no
-        race lap is recorded between 2026-12-17 and this suite. What would settle it: the
-        same lap with the recorder on a build of `main`, and a frame dump of the refused
-        frames (add-global-course-start 2.12 asks the localizer the same question).
+        longer backed by lane frames: Monza 1.7 s after the rover began to move, at 4.7 m/s;
+        the original 12.1 s after, past the first curve at (67.40, 19.40) and 6.0 m/s. Both
+        passed on 2026-12-17. One recorded lap of `race_lap_original` (`night/R1.*`, bag
+        `night/bag_race`, real-time factor 0.43) reached 10.03 m/s on the straight and lost
+        the state at the same place within 0.03 m, after the same 12.1 s and at the same
+        speed: the loss repeats at one place. In the recording the lane localizer refused 29
+        of 447 frames, all of them while the rover drove (none of the 586 frames before the
+        goal): 22 for too few points on a line (43 to 59 % against 60 %, with about twice the
+        usual number of points) and 7 for a correction above its limit (0.16 to 0.57 m);
+        five in a row (0.6 s) took the state back. Up to there base_link was at most 0.133 m
+        from the lane centre (a whole lap on 2026-12-17: 0.127 m). The cause is not shown, and
+        neither is whether it lies on `main` or on this branch. Read from the git log and the
+        diff against `main`: bay parking and lane borrowing are off in a race session;
+        `src/course_map/src` has no commit on this branch, and the course generator changed
+        there only by an option that is on by default as before (`marker_plates`); the
+        controller changed since the laps last passed, on `main` (a605880, df848e5) and on
+        this branch, and so did the start without markers (0cafe13); no race lap is recorded
+        between 2026-12-17 and this suite. What would settle it: the same lap with the
+        recorder on a build of `main` (the place repeats, so one lap says it), and a frame
+        dump of the refused frames (add-global-course-start 2.12 asks the localizer the same
+        question).
       Design D11 item 6 (no scenario that passed before the change fails) is therefore not
       shown for the two race laps, and `lane_keep_lap` passes or fails by millimetres. Open.
 - [x] 8.2 Review of the diff by an agent that has not seen the work, against the finish condition

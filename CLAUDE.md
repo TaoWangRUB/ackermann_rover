@@ -23,8 +23,10 @@ turns out to be wrong, say so and let the user decide.
 
 A finish condition asks for one run per condition. A higher count (trials,
 repeats, a second drive) is written only with the reason that number is
-needed, and a count without one is cut to one. Before a queue of runs longer
-than an hour starts, tell the user how long it takes and what each run closes.
+needed. A count you wrote yourself without one is cut to one, with a dated
+note beside it; a count the user or a spec set stays. Before a queue of runs
+longer than an hour starts, tell the user how long it takes and what each run
+closes.
 
 ## Act without asking
 
