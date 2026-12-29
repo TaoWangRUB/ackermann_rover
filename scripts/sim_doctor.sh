@@ -45,6 +45,14 @@
 #                     0.6 between neighbouring steps; it is not used.)
 #   control_center    ${CC_URL:-http://localhost:8080}/api/ego answers 200 and
 #                     its seq advances between two reads 1 s apart.
+#   nav2_bringup      the last word of Nav2's lifecycle manager in sim.log: PASS
+#                     for "Managed nodes are active"; FAIL when it aborted the
+#                     bringup (its error lines are given), lost a node
+#                     afterwards and has not brought Nav2 up again, or never
+#                     reported its nodes active; WARN when it lost nodes and
+#                     recovered each time (how often, and the last one with its
+#                     time: a run at that time was interrupted), and without a
+#                     sim.log.
 #   logs              sim.log, px4.log, px4_bringup.log, monitor.log of the
 #                     session: FAIL on "process has died" or a Python
 #                     Traceback; WARN listing up to 5 distinct [ERROR] lines
@@ -115,6 +123,7 @@ done
 [[ "${DOMAIN}" =~ ^[0-9]+$ && "${DOMAIN}" -le 232 ]] || { echo "ERROR: --domain must be 0..232" >&2; exit 2; }
 
 source "${SCRIPT_DIR}/lib/dc.sh"
+source "${SCRIPT_DIR}/lib/nav2_manager.sh"
 # Exec and ps only (no compose up): the host-side Tailscale resolution of dc.sh
 # is not needed. Set after sourcing, because dc.sh loads .env and .env.local,
 # which may say ROS_DDS_MODE=tailscale (then every dcomp call fails while
@@ -391,6 +400,29 @@ check_control_center() {
     fi
 }
 
+# Nav2's lifecycle manager: did it bring up all its nodes (scripts/lib/nav2_manager.sh)?
+check_nav2_bringup() {
+    local f="${STATE_DIR}/sim.log" limit="Managed nodes are active" losses n last
+    if [[ ! -f "${f}" ]]; then
+        report WARN nav2_bringup "no ${f}: nothing says whether Nav2 came up (${limit})"
+        return
+    fi
+    losses="$(nav2_manager_losses "${f}")"
+    n="$(grep -c . <<< "${losses}" || true)"
+    last="$(tail -1 <<< "${losses}")"
+    case "$(nav2_manager_word "${f}")" in
+        active)
+            if (( n > 0 )); then
+                report WARN nav2_bringup "the lifecycle manager lost a node ${n} times and recovered (the last: ${last}) (${limit}, no loss; a run at such a time was interrupted: compare the times in sim.log)"
+                return
+            fi
+            report PASS nav2_bringup "the lifecycle manager's last word in sim.log: Managed nodes are active (${limit})" ;;
+        aborted) report FAIL nav2_bringup "the lifecycle manager aborted the bringup: $(nav2_manager_errors "${f}") (${limit}; it does not try again: restart the session)" ;;
+        down)    report FAIL nav2_bringup "the lifecycle manager lost a node and has not brought Nav2 up again: ${last} (loss ${n} of this session; ${limit}; it tries by itself: run the doctor again, restart the session if this stays)" ;;
+        *)       report FAIL nav2_bringup "the lifecycle manager has reported neither its nodes active nor an abort in sim.log (${limit})" ;;
+    esac
+}
+
 check_logs() {
     local f died=() errors=() line noise skip base
     local files=()
@@ -660,10 +692,11 @@ else
         check_drive_mode
         check_rtf
         check_control_center
+        check_nav2_bringup
         check_logs
         check_source_after_start
     else
-        for c in processes owner drive_mode real_time_factor control_center logs source_after_start; do
+        for c in processes owner drive_mode real_time_factor control_center nav2_bringup logs source_after_start; do
             report SKIP "${c}" "not checked: no running session ${NAME}"
         done
     fi

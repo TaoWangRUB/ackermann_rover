@@ -225,7 +225,10 @@
 #   5. px4_bringup: the drive mode (--drive-mode) + VO bridge. Ready when the
 #      mode is announced, odometry reaches PX4 and the Control Center shows
 #      PX4 connected.
-#   6. Nav2 active (bt_navigator), RTAB-Map publishing.
+#   6. RTAB-Map publishing, Nav2 active: its lifecycle manager reports all its
+#      nodes up ("Managed nodes are active" in sim.log) and bt_navigator is
+#      active. An aborted bringup fails the start at once with the manager's own
+#      error lines (the manager does not try again, nor does this script).
 #   7. The nodes a drive needs are in the ROS graph. A node whose process
 #      runs but which is not in the graph is named with its pid; the start
 #      then fails (restart the session; nothing restarts by itself).
@@ -291,6 +294,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/dc.sh"
+source "${SCRIPT_DIR}/lib/nav2_manager.sh"
 
 COURSE="hall"
 START_PLACE=""
@@ -1215,9 +1219,26 @@ stage_done "5 px4_bringup"
 
 # ── 6. Nav2 and RTAB-Map ───────────────────────────────────────────────
 log "Stage 6: Nav2 active, RTAB-Map publishing"
+stage_deadline=$((SECONDS + STAGE_TIMEOUT))
 # RTAB-Map's info topic is /info in this launch (not /rtabmap/info).
 ros_wait "${STAGE_TIMEOUT}" \
-    'topic:^/(rtabmap/)?info$' "RTAB-Map (/info)" "RTAB-Map publishes nothing (log ${STATE_DIR}/sim.log)" \
+    'topic:^/(rtabmap/)?info$' "RTAB-Map (/info)" "RTAB-Map publishes nothing (log ${STATE_DIR}/sim.log)"
+# The lifecycle manager's own word (scripts/lib/nav2_manager.sh). bt_navigator alone is not
+# enough: on 2026-12-29 it was active and this stage passed at 11:50:19, the manager gave up at
+# it at 11:50:21, and the route server after it never came up.
+log "waiting for Nav2's lifecycle manager to report its nodes active ..."
+until [[ "$(nav2_manager_word "${STATE_DIR}/sim.log")" == "active" ]]; do
+    [[ "$(nav2_manager_word "${STATE_DIR}/sim.log")" != "aborted" ]] \
+        || fail "Nav2's lifecycle manager aborted the bringup: $(nav2_manager_errors "${STATE_DIR}/sim.log") (log ${STATE_DIR}/sim.log)"
+    if (( SECONDS >= stage_deadline )); then
+        manager_last="$(nav2_manager_lines "${STATE_DIR}/sim.log" | tail -1)"
+        fail "Nav2's lifecycle manager did not report its nodes active within ${STAGE_TIMEOUT} s. ${manager_last:+Its last line: }${manager_last:-No line of the manager in sim.log} (log ${STATE_DIR}/sim.log)"
+    fi
+    sleep 1
+done
+# What is left of the stage's time, and 10 s at least: the helper has to join the graph first.
+stage_left=$((stage_deadline - SECONDS))
+ros_wait "$((stage_left > 10 ? stage_left : 10))" \
     'lifecycle:/bt_navigator=active' "Nav2's bt_navigator to be active" \
     "Nav2 did not become active (log ${STATE_DIR}/sim.log)"
 stage_done "6 Nav2 active"

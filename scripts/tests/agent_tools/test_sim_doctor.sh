@@ -109,6 +109,22 @@ fake_proc() {
     printf '%s\0' "$@" > "${PROC}/${pid}/cmdline"
     basename "$1" | cut -c1-15 > "${PROC}/${pid}/comm"
 }
+# Nav2's lifecycle manager in sim.log, real lines (2026-12-29, colour codes and the terminal's
+# carriage return as logged): a bringup that ended, and one the manager gave up at bt_navigator.
+MGR='[lifecycle_manager-24]'; MGRN='[lifecycle_manager_navigation]:'
+B=$'\033[34m\033[1m'; E=$'\033[0m\033[0m'; CR=$'\r'
+NAV2_ACTIVE="$(printf "%s${CR}\n" \
+    "${MGR} [INFO] [1798540993.953467809] ${MGRN} Server bt_navigator connected with bond." \
+    "${MGR} [INFO] [1798540993.953559648] ${MGRN} ${B}Activating route_server${E}" \
+    "${MGR} [INFO] [1798540994.070145757] ${MGRN} Server route_server connected with bond." \
+    "${MGR} [INFO] [1798540994.070291590] ${MGRN} ${B}Managed nodes are active${E}" \
+    "${MGR} [INFO] [1798540994.070340165] ${MGRN} ${B}Creating bond timer...${E}")"
+NAV2_ABORTED="$(printf "%s${CR}\n" \
+    "${MGR} [INFO] [1798541406.014076917] ${MGRN} ${B}Starting managed nodes bringup...${E}" \
+    "${MGR} [INFO] [1798541418.988806955] ${MGRN} ${B}Activating bt_navigator${E}" \
+    "[bt_navigator-20] [INFO] [1798541419.260242619] [bt_navigator]: Creating bond (bt_navigator) to lifecycle manager." \
+    "${MGR} [ERROR] [1798541421.274766869] ${MGRN} Failed to change state for node: bt_navigator. Exception: bt_navigator/get_state service client: async_send_request failed." \
+    "${MGR} [ERROR] [1798541421.274968563] ${MGRN} Failed to bring up all requested nodes. Aborting bringup.")"
 # A full healthy session on domain 91 (all seven parts), its state directory,
 # tmux session, workspace tree with a fresh build.
 make_session() {
@@ -142,6 +158,7 @@ DRIVE_MODE=speed_rate
 EOF2
     echo "claude:lead-session" > "${sd}/owner"
     printf '[sim] [planner_server-18] [ERROR] [1765.1] [global_costmap.global_costmap]: The configured inflation radius (0.150) is smaller than the computed inscribed radius (0.160) of your footprint\n' > "${sd}/sim.log"
+    printf '%s\n' "${NAV2_ACTIVE}" >> "${sd}/sim.log"
     printf 'pxh> ready\n' > "${sd}/px4.log"
     : > "${sd}/px4_bringup.log"
     printf '\033[31m[INFO] [monitor]: up\033[0m\n' > "${sd}/monitor.log"
@@ -184,8 +201,9 @@ expect_line '^FAIL  session: no .*/sim_session_91/session.env.*no tmux session s
 expect_line 'start_sim_session.sh --domain 91.*stop_sim_session.sh --domain 91'
 expect_line '^SKIP  processes: not checked'
 expect_line '^SKIP  real_time_factor: not checked'
+expect_line '^SKIP  nav2_bringup: not checked'
 expect_line '^PASS  build_fresh: '
-expect_line '^sim_doctor: [0-9]+ PASS, [0-9]+ WARN, 1 FAIL, 7 SKIP$'
+expect_line '^sim_doctor: [0-9]+ PASS, [0-9]+ WARN, 1 FAIL, 8 SKIP$'
 
 case_ "healthy fabricated session, RTF 0.55, run by a person -> exit 0"
 make_session
@@ -307,6 +325,61 @@ make_session; FAKE_SEQ_STEP=0
 run_doctor --domain 91
 expect_rc 1
 expect_line '^FAIL  control_center: .*seq 100 -> 100 in 1 s: the page gets no new rover data'
+
+case_ "nav2_bringup: Managed nodes are active -> PASS; the manager's abort -> FAIL with its own lines"
+SIM_LOG="${T}/run/sim_session_91/sim.log"
+make_session
+run_doctor --domain 91
+expect_rc 0
+expect_line "^PASS  nav2_bringup: the lifecycle manager's last word in sim.log: Managed nodes are active"
+make_session; printf '%s\n' "${NAV2_ABORTED}" > "${SIM_LOG}"
+run_doctor --domain 91
+expect_rc 1
+expect_line '^FAIL  nav2_bringup: the lifecycle manager aborted the bringup: Failed to change state for node: bt_navigator\. Exception: bt_navigator/get_state service client: async_send_request failed\. / Failed to bring up all requested nodes\. Aborting bringup\. \('
+expect_line '^sim_doctor: [0-9]+ PASS, [0-9]+ WARN, 1 FAIL, 0 SKIP$'
+
+case_ "nav2_bringup: the last word counts: an abort before a bringup that ended -> PASS"
+make_session; printf '%s\n' "${NAV2_ABORTED}" "${NAV2_ACTIVE}" > "${SIM_LOG}"
+run_doctor --domain 91
+expect_line '^PASS  nav2_bringup: '
+
+# Real lines of a session of 2026-12-20 whose manager lost planner_server and brought Nav2 up again.
+NAV2_LOST="$(printf "%s${CR}\n" \
+    "${MGR} [INFO] [1797778201.719197366] ${MGRN} ${B}Have not received a heartbeat from planner_server.${E}" \
+    "${MGR} [ERROR] [1797778201.720044354] ${MGRN} CRITICAL FAILURE: SERVER planner_server IS DOWN after not receiving a heartbeat for 4000 ms. Shutting down related nodes." \
+    "${MGR} [INFO] [1797778210.670083823] ${MGRN} ${B}Managed nodes have been reset${E}")"
+NAV2_RECOVERING="$(printf "%s${CR}\n" \
+    "${MGR} [INFO] [1797778211.672832556] ${MGRN} ${B}Successfully re-established connections from server respawns, starting back up.${E}" \
+    "${MGR} [INFO] [1797778211.672951630] ${MGRN} ${B}Starting managed nodes bringup...${E}" \
+    "${MGR} [INFO] [1797778211.672990587] ${MGRN} ${B}Configuring controller_server${E}")"
+LOST_RE='[0-9]{2}:[0-9]{2}:[0-9]{2} CRITICAL FAILURE: SERVER planner_server IS DOWN after not receiving a heartbeat for 4000 ms\. Shutting down related nodes\.'
+
+case_ "nav2_bringup: a node lost -> FAIL with the manager's line, also while the manager brings Nav2 up again"
+make_session; printf '%s\n' "${NAV2_LOST}" >> "${SIM_LOG}"
+run_doctor --domain 91
+expect_rc 1
+expect_line "^FAIL  nav2_bringup: the lifecycle manager lost a node and has not brought Nav2 up again: ${LOST_RE} \\(loss 1 of this session"
+printf '%s\n' "${NAV2_RECOVERING}" >> "${SIM_LOG}"
+run_doctor --domain 91
+expect_rc 1
+expect_line "^FAIL  nav2_bringup: the lifecycle manager lost a node and has not brought Nav2 up again: ${LOST_RE} \\(loss 1 of this session"
+
+case_ "nav2_bringup: nodes lost and brought back -> WARN with the count and the last line, exit 0"
+make_session; printf '%s\n' "${NAV2_LOST}" "${NAV2_RECOVERING}" "${NAV2_ACTIVE}" "${NAV2_LOST}" "${NAV2_RECOVERING}" "${NAV2_ACTIVE}" >> "${SIM_LOG}"
+run_doctor --domain 91
+expect_rc 0
+expect_line "^WARN  nav2_bringup: the lifecycle manager lost a node 2 times and recovered \\(the last: ${LOST_RE}\\)"
+expect_no '^(PASS|FAIL)  nav2_bringup'
+
+case_ "nav2_bringup: a sim.log without either word -> FAIL; another node's text does not count; no sim.log -> WARN"
+make_session; printf '%s\n' '[bt_navigator-20] [INFO] [1798541419.2] [bt_navigator]: Managed nodes are active' > "${SIM_LOG}"
+run_doctor --domain 91
+expect_rc 1
+expect_line '^FAIL  nav2_bringup: the lifecycle manager has reported neither its nodes active nor an abort'
+make_session; rm "${SIM_LOG}"
+run_doctor --domain 91
+expect_rc 0
+expect_line '^WARN  nav2_bringup: no .*/sim_session_91/sim.log'
 
 case_ "logs: a Traceback -> FAIL; an unknown [ERROR] -> WARN"
 make_session
@@ -493,7 +566,7 @@ case_ ".env.local says ROS_DDS_MODE=tailscale, tailscale0 has no address: the co
 make_session
 C="${T}/copy"
 mkdir -p "${C}/scripts/lib" "${C}/docker"
-cp "${DOCTOR}" "${C}/scripts/"; cp "${REPO_DIR}/scripts/lib/dc.sh" "${C}/scripts/lib/"; : > "${C}/docker/docker-compose.yml"
+cp "${DOCTOR}" "${C}/scripts/"; cp "${REPO_DIR}"/scripts/lib/*.sh "${C}/scripts/lib/"; : > "${C}/docker/docker-compose.yml"
 printf 'ROS_DDS_MODE=tailscale\nROS_STATIC_PEERS=1.2.3.4\n' > "${C}/.env.local"
 DOCTOR_UNDER_TEST="${C}/scripts/sim_doctor.sh"
 run_doctor --domain 91

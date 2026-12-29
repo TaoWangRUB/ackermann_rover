@@ -105,6 +105,10 @@ shows no FAIL and no SKIP.
 - `real_time_factor` FAIL (below 0.40): the stack is paced on wall time, so
   verdicts are not usable. The `laptop` line tells why (clamped CPU, weak
   charger, swap, load from other work).
+- `nav2_bringup` FAIL: Nav2's lifecycle manager gave up its bringup, or lost a
+  node and has not brought Nav2 up again, so Nav2 servers reject goals. Restart
+  the session; runs in it do not count. WARN: a node was lost and came back.
+  Look at the times of the losses in `sim.log` before relying on a run.
 - `logs` FAIL or WARN: read the lines it prints before going on.
 - `source_after_start` WARN: the session started before the source changed.
   Restart it to run the change.
