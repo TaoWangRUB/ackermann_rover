@@ -293,6 +293,7 @@ NAV2_DEFAULT_ERROR_CODE_NAMES = ['compute_path_error_code', 'follow_path_error_c
 BAY_PARKING_TREE = 'navigate_to_pose_on_lanes_parking_reversible.xml'
 BAY_PARKING_PARAMS = 'nav2_params_bay_parking.yaml'
 BAY_PARKING_ERROR_CODE = 'bay_parking_error_code'
+PARK_PATH_DRIVE_COMMAND = 'park_path/drive_command'   # ParkPathController::kDriveCommandTopic
 
 
 def bay_parking_conditions(route_graph, lane_controller, is_reversible, drive_mode, bt_xml_given):
@@ -874,7 +875,12 @@ def launch_setup(context, *args, **kwargs):
 
     # Bay parking: the controller ParkPath and its goal checker (overlay after FollowLane's, before
     # the speed profile). Without bay_parking nothing is added.
+    controller_remappings = remappings + [('cmd_vel', 'cmd_vel_nav')]
     if bay_parking:
+        # ParkPath reads back the command that leaves the collision monitor for the drive: its yaw
+        # rate has to survive the monitor's ratio (park_path_controller.hpp). Not in the composed
+        # form below: lanes, which bay parking needs, are refused there.
+        controller_remappings.append((PARK_PATH_DRIVE_COMMAND, 'cmd_vel'))
         controller_params.append(ParameterFile(
             RewrittenYaml(
                 source_file=os.path.join(
@@ -967,7 +973,7 @@ def launch_setup(context, *args, **kwargs):
                 respawn_delay=2.0,
                 parameters=controller_params,
                 arguments=['--ros-args', '--log-level', log_level] + controller_log_args,
-                remappings=remappings + [('cmd_vel', 'cmd_vel_nav')],
+                remappings=controller_remappings,
             ),
             Node(
                 package='nav2_planner',

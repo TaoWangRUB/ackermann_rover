@@ -18,6 +18,10 @@
 // of the region "own lane + bay" wins (ties: the shorter one). A candidate whose outline comes
 // closer than min_clearance_m to that edge, or leaves it, is not taken; when none is left the
 // path is refused with the reason.
+// Beside an occupied bay that is not enough: the controller's collision check, which looks at the
+// padded footprint against the costmap's cells, stops the rover on such a path. With a
+// ParkPathCheck (park_path_check.hpp) a path into or out of a perpendicular bay is only taken when
+// that check stays free along it with room for the rover's tracking error.
 #ifndef ACKERMANN_NAV2_BRINGUP__BAY_PARKING_HPP_
 #define ACKERMANN_NAV2_BRINGUP__BAY_PARKING_HPP_
 
@@ -26,6 +30,8 @@
 
 namespace ackermann_nav2_bringup
 {
+
+class ParkPathCheck;   // park_path_check.hpp
 
 struct Pose2
 {
@@ -137,6 +143,14 @@ struct BayPathResult
   std::size_t cusp_index{0};
   double clearance_m{0.0};         ///< smallest distance of the swept outline from the region's edge
   double length_m{0.0};
+  /// Planned with a ParkPathCheck: the path's room to the obstacles' cells (ParkPathCheck::room).
+  /// Below 0: not looked at.
+  double room_m{-1.0};
+  /// Another path than without the ParkPathCheck, or none (no_room): the room of the path without it.
+  /// Below 0: the path is the one without it, or not looked at.
+  double first_room_m{-1.0};
+  /// Not ok because no path inside the region keeps the check's allowance beside the obstacles.
+  bool no_room{false};
   std::string description;         ///< pieces and lengths, for the log
   /// planBayExit with the whole road: the swept outline crosses the line to the oncoming lane, by
   /// up to oncoming_m. oncoming_area is the part of the oncoming lane that has to be free then:
@@ -172,8 +186,18 @@ private:
 /// The rover's outline at pose (x, y, yaw) sampled along its edges (at most step_m apart).
 std::vector<Point2> outlinePoints(const Outline & o, double x, double y, double yaw, double step_m);
 
-/// The path from start into the bay (see the file comment).
-BayPathResult planBayPath(const Pose2 & start, const Bay & bay, const BayPathParams & params);
+/// The path from start into the bay (see the file comment). With a check (the costmap's obstacles)
+/// and a perpendicular bay: the same path where it keeps the check's tracking allowance (always
+/// without an obstacle near); else, of the same candidates that keep min_clearance_m (forward only
+/// and with every reverse arc first), the one with the most room of those that keep the
+/// allowance; else no path, error says so.
+/// A parallel bay's path does not depend on the check: beside a box in the next bay the plan itself
+/// is free of the controller's check, and no allowance measured there leaves the path on every
+/// position of the costmap's cells, though the rover parked so 3 of 3 times
+/// (park_parallel_beside_parked, 2026-12-28; artifacts/ai/open-tasks-sim/wp2c/explore5.txt, explore6.txt).
+BayPathResult planBayPath(
+  const Pose2 & start, const Bay & bay, const BayPathParams & params,
+  const ParkPathCheck * check = nullptr);
 
 /// The way out of a bay (design D8, as built): from start (base_link in the bay, where the rover
 /// stands) to exit (a pose on the bay's lane centre heading along the lane; BayExit gives the
@@ -195,9 +219,11 @@ BayPathResult planBayPath(const Pose2 & start, const Bay & bay, const BayPathPar
 /// lane has to be free (oncoming_area); the caller has to check that before the rover moves.
 /// A way out inside the own lane is always taken first. The way in (planBayPath) never uses the
 /// oncoming lane.
+/// check: as in planBayPath, on the way out as it is driven; a way out inside the own lane that does
+/// not keep the allowance counts as none.
 BayPathResult planBayExit(
   const Pose2 & start, const Pose2 & exit, const Bay & bay, const BayPathParams & params,
-  bool whole_road = false);
+  bool whole_road = false, const ParkPathCheck * check = nullptr);
 
 /// Where a pose stands against the bay's parked pose: along and across the parked heading,
 /// heading difference (rad, (-pi, pi]).
@@ -219,6 +245,9 @@ struct ParkLimits
 bool parkedWithin(const ParkError & e, const ParkLimits & limits, std::string & text);
 
 double wrapAngle(double a);
+
+/// What the ParkPathCheck found on a planned path, for the log: "" when it was not looked at.
+std::string roomText(const BayPathResult & r);
 
 /// What a costmap holds inside an area (its cells whose centre lies in the polygon): Nav2's costs,
 /// 254 an obstacle, 255 never seen; every other value is seen and no obstacle.

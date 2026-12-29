@@ -51,6 +51,39 @@ std::string globalFrame(const rclcpp::Node::SharedPtr & node, const std::string 
 
 }  // namespace
 
+CostmapReader::CostmapReader(
+  const rclcpp::Node::SharedPtr & node, const std::string & service, const std::string & name)
+: name_(name)
+{
+  callback_group_ = node->create_callback_group(
+    rclcpp::CallbackGroupType::MutuallyExclusive, false);
+  executor_.add_callback_group(callback_group_, node->get_node_base_interface());
+  client_ = node->create_client<nav2_msgs::srv::GetCostmap>(
+    service, rclcpp::ServicesQoS(), callback_group_);
+}
+
+bool CostmapReader::read(int timeout_ms, nav2_msgs::msg::Costmap & map, std::string & error)
+{
+  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  error = "the " + name_ + " (" + client_->get_service_name() +
+    ") gave no answer within " + std::to_string(timeout_ms) + " ms";
+  if (!client_->wait_for_service(std::chrono::milliseconds(timeout_ms))) {
+    return false;
+  }
+  auto request = client_->async_send_request(
+    std::make_shared<nav2_msgs::srv::GetCostmap::Request>());
+  if (executor_.spin_until_future_complete(request.future,
+    std::max(std::chrono::steady_clock::duration::zero(), until - std::chrono::steady_clock::now())) !=
+    rclcpp::FutureReturnCode::SUCCESS)
+  {
+    client_->remove_pending_request(request.request_id);
+    return false;
+  }
+  map = request.future.get()->map;
+  error.clear();
+  return true;
+}
+
 BayParkingBase::BayParkingBase(const std::string & name, const BT::NodeConfiguration & conf)
 : BT::SyncActionNode(name, conf)
 {
@@ -170,6 +203,61 @@ BayPathParams BayParkingBase::pathParams()
   return params;
 }
 
+std::unique_ptr<ParkPathCheck> BayParkingBase::pathCheck(
+  const std::string & frame, std::string & error)
+{
+  std::string service = "/local_costmap/get_costmap";
+  int timeout_ms = 1000;
+  double heading_deg = 3.0;
+  ParkCheckParams params;
+  getInput("costmap_service", service);
+  getInput("timeout_ms", timeout_ms);
+  getInput("footprint_padding_m", params.padding_m);
+  getInput("lookahead_m", params.lookahead_m);
+  getInput("allowance_offset_m", params.offset_m);
+  getInput("allowance_heading_deg", heading_deg);
+  params.heading_rad = heading_deg * M_PI / 180.0;
+  params.outline = pathParams().outline;
+  if (!costmap_) {
+    costmap_ = std::make_unique<CostmapReader>(node_, service, "controller's costmap");
+  }
+  nav2_msgs::msg::Costmap map;
+  if (!costmap_->read(timeout_ms, map, error)) {
+    return nullptr;
+  }
+  Pose2 to_costmap;
+  try {
+    const auto t = tf_->lookupTransform(
+      map.header.frame_id, frame, tf2::TimePointZero, tf2::durationFromSec(0.5));
+    to_costmap = {t.transform.translation.x, t.transform.translation.y,
+      tf2::getYaw(t.transform.rotation)};
+  } catch (const tf2::TransformException & e) {
+    error = "the obstacles on the controller's costmap cannot be placed (no transform " + frame + " -> " +
+      map.header.frame_id + ": " + e.what() + ")";
+    return nullptr;
+  }
+  auto check = std::make_unique<ParkPathCheck>(
+    map.data, map.metadata.size_x, map.metadata.size_y, map.metadata.resolution,
+    map.metadata.origin.position.x, map.metadata.origin.position.y, to_costmap, params);
+  if (!check->ok()) {
+    error = "the controller's costmap has no usable cells (" + std::to_string(map.metadata.size_x) + " x " +
+      std::to_string(map.metadata.size_y) + ", " + std::to_string(map.data.size()) + " values)";
+    return nullptr;
+  }
+  return check;
+}
+
+bool BayParkingBase::checkCovers(
+  const ParkPathCheck * check, const BayPathResult & r, std::string & error)
+{
+  if (check == nullptr || check->covers(r)) {
+    return true;
+  }
+  error = "the controller's costmap does not reach over the whole path: what stands beside the rest "
+    "of it is not known";
+  return false;
+}
+
 BT::NodeStatus BayParkingBase::fail(uint16_t code, const std::string & msg)
 {
   RCLCPP_ERROR(node_->get_logger(), "%s: %s", name().c_str(), msg.c_str());
@@ -268,17 +356,24 @@ BT::NodeStatus BayParkingPath::tick()
   if (!robotPose(map->frame_id, start, error)) {
     return fail(kBayNoPath, "no manoeuvre into bay " + bay->id + ": " + error);
   }
+  std::unique_ptr<ParkPathCheck> check;
+  if (!bay->parallel) {   // a parallel bay's path does not depend on it (planBayPath)
+    check = pathCheck(map->frame_id, error);
+    if (!check) {
+      return fail(kBayNoPath, "no manoeuvre into bay " + bay->id + ": " + error);
+    }
+  }
   const BayPathParams params = pathParams();
   const auto t0 = std::chrono::steady_clock::now();
-  const BayPathResult r = planBayPath(start, *bay, params);
+  const BayPathResult r = planBayPath(start, *bay, params, check.get());
   const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   if (!r.ok) {
     return fail(kBayNoPath, "no manoeuvre into bay " + bay->id + ": " + r.error);
   }
-  RCLCPP_INFO(node_->get_logger(), "BayParkingPath: bay %s from (%.3f, %.3f, %.1f deg): %s; "
+  RCLCPP_INFO(node_->get_logger(), "BayParkingPath: bay %s from (%.3f, %.3f, %.1f deg): %s%s; "
     "computed in %.3f s", bay->id.c_str(), start.x, start.y, start.yaw * 180.0 / M_PI,
-    r.description.c_str(), took);
-  if (!setPathOutputs(r, map->frame_id, error)) {
+    r.description.c_str(), roomText(r).c_str(), took);
+  if (!checkCovers(check.get(), r, error) || !setPathOutputs(r, map->frame_id, error)) {
     return fail(kBayNoPath, "no manoeuvre into bay " + bay->id + ": " + error);
   }
   return succeed();
@@ -338,13 +433,20 @@ BT::NodeStatus BayExit::tick()
   if (!handoverPose(*bay, perpendicular_m, parallel_m, exit, error)) {
     return fail(kBayNoPath, "no path out of bay " + bay->id + ": " + error);
   }
-  const BayPathResult r = planBayExit(here, exit, *bay, pathParams(), true);
+  std::unique_ptr<ParkPathCheck> check;
+  if (!bay->parallel) {
+    check = pathCheck(map->frame_id, error);
+    if (!check) {
+      return fail(kBayNoPath, "no path out of bay " + bay->id + ": " + error);
+    }
+  }
+  const BayPathResult r = planBayExit(here, exit, *bay, pathParams(), true, check.get());
   if (!r.ok) {
     return fail(kBayNoPath, r.error);   // "no path out of bay X to the exit pose (...): why"
   }
-  RCLCPP_INFO(node_->get_logger(), "BayExit: from (%.3f, %.3f, %.1f deg) %s", here.x, here.y,
-    here.yaw * 180.0 / M_PI, r.description.c_str());
-  if (!setPathOutputs(r, map->frame_id, error)) {
+  RCLCPP_INFO(node_->get_logger(), "BayExit: from (%.3f, %.3f, %.1f deg) %s%s", here.x, here.y,
+    here.yaw * 180.0 / M_PI, r.description.c_str(), roomText(r).c_str());
+  if (!checkCovers(check.get(), r, error) || !setPathOutputs(r, map->frame_id, error)) {
     return fail(kBayNoPath, "no path out of bay " + bay->id + ": " + error);
   }
   if (r.uses_oncoming_lane) {
@@ -380,11 +482,7 @@ OncomingLaneFree::OncomingLaneFree(const std::string & name, const BT::NodeConfi
   node_ = config().blackboard->get<rclcpp::Node::SharedPtr>("node");
   std::string service = "/global_costmap/get_costmap";
   getInput("costmap_service", service);
-  callback_group_ = node_->create_callback_group(
-    rclcpp::CallbackGroupType::MutuallyExclusive, false);
-  executor_.add_callback_group(callback_group_, node_->get_node_base_interface());
-  client_ = node_->create_client<nav2_msgs::srv::GetCostmap>(
-    service, rclcpp::ServicesQoS(), callback_group_);
+  costmap_ = std::make_unique<CostmapReader>(node_, service, "global costmap");
 }
 
 BT::NodeStatus OncomingLaneFree::tick()
@@ -405,22 +503,11 @@ BT::NodeStatus OncomingLaneFree::tick()
   if (!getInput("area", area) || area.polygon.points.size() < 3) {
     return refuse("the part of it to look at is not given");
   }
-  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
-  const std::string no_answer = std::string("the global costmap (") + client_->get_service_name() +
-    ") gave no answer within " + std::to_string(timeout_ms) + " ms";
-  if (!client_->wait_for_service(std::chrono::milliseconds(timeout_ms))) {
-    return refuse(no_answer);
+  nav2_msgs::msg::Costmap map;
+  std::string error;
+  if (!costmap_->read(timeout_ms, map, error)) {
+    return refuse(error);
   }
-  auto request = client_->async_send_request(
-    std::make_shared<nav2_msgs::srv::GetCostmap::Request>());
-  if (executor_.spin_until_future_complete(request.future,
-    std::max(std::chrono::steady_clock::duration::zero(), until - std::chrono::steady_clock::now())) !=
-    rclcpp::FutureReturnCode::SUCCESS)
-  {
-    client_->remove_pending_request(request.request_id);
-    return refuse(no_answer);
-  }
-  const nav2_msgs::msg::Costmap map = request.future.get()->map;
   if (map.header.frame_id != area.header.frame_id) {
     return refuse("the global costmap is in frame '" + map.header.frame_id + "', the area in '" +
              area.header.frame_id + "'");

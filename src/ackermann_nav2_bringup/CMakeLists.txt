@@ -37,12 +37,14 @@ find_package(nlohmann_json REQUIRED)
 add_library(${PROJECT_NAME}_lane_goal STATIC
   src/course_position_status.cpp
   src/end_path_at_goal.cpp
-  src/bay_parking.cpp)
+  src/bay_parking.cpp
+  src/park_path_check.cpp)
 set_target_properties(${PROJECT_NAME}_lane_goal PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # The path search runs while the tree waits. Built without a build type (plain colcon build) the way
 # out over the whole road takes 3.4 s, longer than a course status may be old (3.0 s); with -O2 0.6 s.
 if(NOT CMAKE_BUILD_TYPE)
-  set_source_files_properties(src/bay_parking.cpp PROPERTIES COMPILE_OPTIONS -O2)
+  set_source_files_properties(src/bay_parking.cpp src/park_path_check.cpp
+    PROPERTIES COMPILE_OPTIONS -O2)
 endif()
 target_include_directories(${PROJECT_NAME}_lane_goal PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -143,16 +145,19 @@ if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
 
   # Status parsing and decision, the path ending at the goal: no ROS graph.
-  foreach(t test_course_position_status test_end_path_at_goal test_bay_parking)
+  foreach(t test_course_position_status test_end_path_at_goal test_bay_parking
+      test_park_path_check)
     ament_add_gtest(${t} test/${t}.cpp)
     if(TARGET ${t})
       target_link_libraries(${t} ${PROJECT_NAME}_lane_goal)
     endif()
   endforeach()
-  if(TARGET test_bay_parking)
-    target_compile_definitions(test_bay_parking PRIVATE
-      HALL_LANE_MAP="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/lane_map_hall.json")
-  endif()
+  foreach(t test_bay_parking test_park_path_check)
+    if(TARGET ${t})
+      target_compile_definitions(${t} PRIVATE
+        HALL_LANE_MAP="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/lane_map_hall.json")
+    endif()
+  endforeach()
 
   # The two nodes loaded from the plugin library, in small trees and in the package's lane trees
   # (Nav2's control nodes and conditions, stand-ins for its action nodes), with fake status

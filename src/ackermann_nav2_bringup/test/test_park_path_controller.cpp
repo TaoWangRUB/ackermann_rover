@@ -5,13 +5,16 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "geometry_msgs/msg/transform_stamped.hpp"
+#include "geometry_msgs/msg/twist_stamped.hpp"
 #include "nav2_core/controller.hpp"
 #include "nav2_core/controller_exceptions.hpp"
 #include "nav2_core/goal_checker.hpp"
@@ -48,6 +51,27 @@ TEST(YawRateAtSpeed, UnchangedInReverseStoppedAndWithoutASpeed)
   EXPECT_EQ(yawRateAtSpeed(-0.30, 0.66, 0.0), 0.66);
   EXPECT_EQ(yawRateAtSpeed(0.0, 0.5, 0.2), 0.5);
   EXPECT_EQ(yawRateAtSpeed(0.30, 0.66, std::numeric_limits<double>::quiet_NaN()), 0.66);
+}
+
+TEST(YawRateAtSpeed, TheCurvatureSurvivesTheCollisionMonitorsRatio)
+{
+  // Nav2's collision monitor multiplies linear.x and angular.z by one ratio. What reaches PX4 must
+  // still be curvature * measured speed (park_beside_parked, 2026-12-28: it was 0.42 of that).
+  const double k = -1.0 / kRadius;
+  for (const double ratio : {1.0, 11.0 / 12.0, 0.75, 5.0 / 12.0}) {
+    const double driven = 0.30 * ratio;
+    for (const double measured : {0.0, 0.4 * driven, 0.8 * driven, driven}) {
+      const double sent = yawRateAtSpeed(0.30, 0.30 * k, measured, driven);
+      EXPECT_NEAR(ratio * sent, k * measured, 1e-12) << ratio << ", " << measured;
+      EXPECT_LE(std::fabs(sent), std::fabs(0.30 * k) + 1e-12);
+    }
+    // Still faster than asked (just slowed): never harder than Regulated Pure Pursuit's own.
+    EXPECT_NEAR(yawRateAtSpeed(0.30, 0.30 * k, 0.30, driven), 0.30 * k, 1e-12);
+  }
+  // No drive command, one of zero, of the way back or above this one: as if not slowed.
+  for (const double driven : {0.0, -0.30, 0.50, std::numeric_limits<double>::quiet_NaN()}) {
+    EXPECT_NEAR(yawRateAtSpeed(0.30, 0.30 * k, 0.15, driven), 0.15 * k, 1e-12) << driven;
+  }
 }
 
 /// A goal checker that is never reached (Regulated Pure Pursuit asks it for its tolerances only).
@@ -99,6 +123,9 @@ protected:
       overrides.push_back({n + ".max_robot_pose_search_dist", 2.0});
     }
     options.parameter_overrides(overrides);
+    // The controller server's remappings with bay_parking (nav2_bringup.launch.py).
+    options.arguments({"--ros-args", "-r", "cmd_vel:=cmd_vel_nav", "-r",
+        std::string(ackermann_nav2_bringup::ParkPathController::kDriveCommandTopic) + ":=cmd_vel"});
     node_ = std::make_shared<rclcpp_lifecycle::LifecycleNode>("park_path_controller_test", options);
     tf_ = std::make_shared<tf2_ros::Buffer>(node_->get_clock());
     tf_->setUsingDedicatedThread(true);
@@ -180,6 +207,36 @@ TEST_F(AgainstRegulatedPurePursuit, ForwardTheYawRateBelongsToTheMeasuredSpeed)
   EXPECT_NEAR(slow.angular.z, 0.5 * own.angular.z, 1e-9);   // half the speed: the same circle
   const auto full = ask(*park_, 0.30);
   EXPECT_NEAR(full.angular.z, own.angular.z, 1e-9);
+}
+
+TEST_F(AgainstRegulatedPurePursuit, SlowedByTheMonitorTheYawRateMakesUpForItsRatio)
+{
+  // The command behind the collision monitor, on /cmd_vel, at half this controller's speed.
+  setArc(1);
+  const auto own = ask(*rpp_, 0.12);
+  auto drive = std::make_shared<rclcpp::Node>("drive_command");
+  auto pub = drive->create_publisher<geometry_msgs::msg::TwistStamped>("/cmd_vel", 1);
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node_->get_node_base_interface());
+  geometry_msgs::msg::TwistStamped m;
+  m.twist.linear.x = 0.15;
+  geometry_msgs::msg::Twist slowed = ask(*park_, 0.12);
+  EXPECT_NEAR(slowed.angular.z, 0.4 * own.angular.z, 1e-9);   // none heard yet: 0.12 / 0.30
+  const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (std::fabs(slowed.angular.z) < 0.6 * std::fabs(own.angular.z) &&
+    std::chrono::steady_clock::now() < end)
+  {
+    pub->publish(m);
+    executor.spin_some(std::chrono::milliseconds(20));
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    slowed = ask(*park_, 0.12);
+  }
+  EXPECT_DOUBLE_EQ(slowed.linear.x, own.linear.x);
+  EXPECT_NEAR(slowed.angular.z, 0.8 * own.angular.z, 1e-9);   // 0.12 / 0.15; half of it arrives
+  // The command stops coming: as before it came.
+  std::this_thread::sleep_for(std::chrono::duration<double>(
+      ackermann_nav2_bringup::ParkPathController::kDriveCommandTimeoutS + 0.1));
+  EXPECT_NEAR(ask(*park_, 0.12).angular.z, 0.4 * own.angular.z, 1e-9);
 }
 
 TEST_F(AgainstRegulatedPurePursuit, InReverseTheCommandIsTheSame)

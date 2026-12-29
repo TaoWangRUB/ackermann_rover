@@ -13,7 +13,7 @@ session's environment; see there for the commands.
 One JSON object per line, k = kind, t = Gazebo's time (s). Speeds m/s forward positive, yaw rates
 rad/s to the left positive, poses in the course frame:
   truth x y yaw roll pitch   Gazebo's pose of base_link
-  odom v w                   /odom, what the controller server reads
+  odom v w                   the odometry the controller server reads (ODOM_TOPIC)
   nav, smooth, cmd v w       /cmd_vel_nav, /cmd_vel_smoothed, /cmd_vel
   sp_v v, sp_w w             PX4's rover speed and rate setpoints (/fmu/in/rover_*_setpoint)
   px4 v w                    PX4's own speed and yaw rate (/fmu/out/vehicle_odometry)
@@ -47,6 +47,11 @@ ARC_OFFSET_MAX = 0.013       # m towards the inside: 0.019 .. 0.024 before, 0.00
 END_HEADING_MAX_DEG = 7.0    # 12.7 .. 17.0 before, about 1 expected
 YAW_RATE_BAND = 0.10         # sent / (curvature * measured speed): 1 with ParkPathController; before,
 #                              1.54 to 1.64 in the median on the arc of five recorded runs
+# Nav2's odom is remapped to this one in nav2_bringup.launch.py; nothing publishes /odom, the name
+# in Nav2's parameter files.
+ODOM_TOPIC = '/t265/odom_base'
+CMD_DELAY_S = 0.06       # from a look-ahead point to its yaw rate on /cmd_vel (smoother, monitor); the
+#                          ratio judged moves by about 0.01 between 0 and 0.12 s
 REVERSE_RADIUS_SLACK_M = 0.0225   # the least clearance of the eight ways out (exit_cause_output.txt, R2)
 
 KEEP_LOG = re.compile(r'collision ahead|BayGoal|BayExit|BayParkingPath|ParkedInBay|OncomingLaneFree|'
@@ -127,6 +132,16 @@ def park_parts(rec):
     return [tuple(p) for p in parts if p[1] - p[0] > 0.2]
 
 
+def standstill(truth, t0, t1):
+    """The first pose between t0 and t1 from which the rover stands (less than 2 mm in 0.2 s), None
+    when it drives on (out of a bay, FollowLane takes over at once)."""
+    for p in truth.between(t0, t1):
+        later = truth.between(p['t'] + 0.2, t1 + 0.5)
+        if later and math.hypot(later[0]['x'] - p['x'], later[0]['y'] - p['y']) < 0.002:
+            return p
+    return None
+
+
 def median(v):
     v = sorted(v)
     return v[len(v) // 2] if v else None
@@ -147,7 +162,7 @@ def report_parking(rec):
                      r['text']):
             lines.append(f"t {r['t']:.2f} {r['text']}")
     lines.append('part  t start  dir  s     speed min..max  | on the arc: curvature asked / driven median, '
-                 'tightest; yaw rate sent/(k*0.30), sent/(k*v) | offset from the path min..max m, heading at '
+                 'tightest; yaw rate asked/(k*0.30), on /cmd_vel/(k*v) | offset from the path min..max m, heading at '
                  'the end deg | run-on m, deg | monitor slowed to')
     for i, (a, b, d) in enumerate(parts):
         rows = []
@@ -155,13 +170,15 @@ def report_parking(rec):
             dist2 = r['x'] ** 2 + r['y'] ** 2
             m, odom = motion(S['truth'], r['t']), S['odom'].before(r['t'], 0.3)
             nav = next(iter(S['nav'].between(r['t'] - 0.001, r['t'] + 0.15)), None)
-            if m is None or odom is None or nav is None:
+            cmd = S['cmd'].before(r['t'] + CMD_DELAY_S, 0.2)
+            if m is None or nav is None:
                 continue
             # Near the end the look-ahead point is the path's end itself: not the arc's curvature.
             k = 2.0 * r['y'] / dist2 if dist2 > 0.15 ** 2 else None
-            rows.append({'t': r['t'], 'v': m[0], 'w': m[1], 'k': k, 'odom': odom['v'], 'nav': nav['w']})
+            rows.append({'t': r['t'], 'v': m[0], 'w': m[1], 'k': k, 'odom': odom and odom['v'],
+                         'nav': nav['w'], 'cmd': cmd and cmd['w']})
         plan = S['plan'].before(a + 0.5)
-        end = S['truth'].before(b + 3.0)
+        end = standstill(S['truth'], b, b + 3.0)
         stop = S['truth'].before(b)
         moving = [abs(r['v']) for r in rows if r['t'] > a + 1.0]
         arc = [r for r in rows if r['k'] is not None and abs(r['k']) > 0.5 / RADIUS_M and abs(r['v']) > 0.1]
@@ -169,11 +186,11 @@ def report_parking(rec):
         # Three samples in a row (0.3 s at 10 Hz) as tight as this: no single noisy one counts.
         tight = max((min(abs(x) for x in driven[j:j + 3]) for j in range(len(driven) - 2)), default=None)
         full = median([r['nav'] / (d * SPEED * r['k']) for r in arc])
-        real = median([r['nav'] / (r['odom'] * r['k']) for r in arc if abs(r['odom']) > 0.05])
+        # What reaches PX4, behind the collision monitor, against the speed the controller read.
+        real = median([r['cmd'] / (r['odom'] * r['k']) for r in arc
+                       if r['cmd'] is not None and r['odom'] is not None and abs(r['odom']) > 0.05])
         offs = [path_error(plan['poses'], p, d) for p in S['truth'].between(a, b)] if plan else []
         heading = None
-        if plan and end and i + 1 < len(parts) and parts[i + 1][0] - b < 3.0:
-            end = S['truth'].before(parts[i + 1][0])
         if plan and end:
             heading = path_error(plan['poses'], end, d)[1]
         run = (None if not end or not stop else
@@ -188,8 +205,11 @@ def report_parking(rec):
                      f"{f(min((o[0] for o in offs), default=None), 3, True)}.."
                      f"{f(max((o[0] for o in offs), default=None), 3, True)}, {f(heading, 1, True)} | "
                      f"{f(run and run[0])}, {f(run and run[1], 1, True)} | {f(min(slowed, default=None), 2)}")
-        turn = sum(abs(r['w']) for r in rows) * (b - a) / max(1, len(rows))
-        if d > 0 and turn > math.radians(45):     # the arc into the bay, not the short arc onto the lane
+        first = S['truth'].before(a + 0.1)
+        turn = abs(wrap(stop['yaw'] - first['yaw'])) if first and stop and first['t'] >= a - 0.5 else None
+        if d > 0 and turn is None:
+            verdicts.append(('arc', 'INCONCLUSIVE', f"part {i} (forward): no pose of the rover from Gazebo"))
+        elif d > 0 and turn > math.radians(45):   # the arc into the bay; the way onto the lane turns back
             name = f'part {i} (forward, {math.degrees(turn):.0f} deg)'
             side = -math.copysign(1.0, median([r['k'] for r in arc]) or 1.0) if arc else 0
             inward = max((-side * o[0] for o in offs), default=None)
@@ -198,7 +218,8 @@ def report_parking(rec):
                 verdicts.append((what, 'INCONCLUSIVE' if value is None else 'PASS' if ok else 'FAIL',
                                  f'{name}: {text}'))
             judge('yaw_rate_belongs_to_speed', real, real is not None and abs(real - 1) <= YAW_RATE_BAND,
-                  f'sent {f(real, 2)} of curvature * measured speed (1 +- {YAW_RATE_BAND})')
+                  f'sent {f(real, 2)} of curvature * measured speed (1 +- {YAW_RATE_BAND})' +
+                  ('' if real is not None else f' (no {ODOM_TOPIC} or no /cmd_vel on the arc)'))
             judge('arc_curvature', tight, tight is not None and tight <= ARC_CURVATURE_MAX,
                   f'tightest driven {f(tight, 2)} 1/m (at most {ARC_CURVATURE_MAX}; path {1 / RADIUS_M:.2f})')
             judge('arc_offset', inward, inward is not None and inward <= ARC_OFFSET_MAX,
@@ -215,6 +236,8 @@ def report_parking(rec):
                                  'PASS' if worst < float(room.group(1)) else 'FAIL',
                                  f'part {i} (backing out): {f(worst)} m beside the path at most, its outline has '
                                  f'{room.group(1)} m'))
+    if parts and not any(S['odom'].between(a, b) for a, b, _ in parts):
+        verdicts.append(('odometry', 'INCONCLUSIVE', f'no {ODOM_TOPIC} while ParkPath drove'))
     if not parts:
         verdicts.append(('parts', 'INCONCLUSIVE', 'no part driven by ParkPath in the recording (no look-ahead point)'))
     hits = [r for r in S['log'].r if 'collision ahead' in r['text']]
@@ -289,7 +312,7 @@ def report(path):
     print(f'{path}: ' + (', '.join(f'{k} {n}' for k, n in sorted(counts.items())) or 'empty'))
     print('\n'.join(lines))
     for name, verdict, text in verdicts:
-        print(f'VERDICT {name}: {verdict}: {text}')
+        print(f"VERDICT {name}: {'NOT MEASURED' if verdict == 'INCONCLUSIVE' else verdict}: {text}")
     kinds = {v[1] for v in verdicts}
     return 1 if 'FAIL' in kinds else 3 if 'INCONCLUSIVE' in kinds or not verdicts else 0
 
@@ -337,7 +360,7 @@ class Recorder:
             return lambda m: self.write(kind, v=m.twist.linear.x, w=m.twist.angular.z)
         for topic, kind in (('/cmd_vel_nav', 'nav'), ('/cmd_vel_smoothed', 'smooth'), ('/cmd_vel', 'cmd')):
             sub(TwistStamped, topic, twist(kind))
-        sub(Odometry, '/odom', lambda m: self.write('odom', v=m.twist.twist.linear.x, w=m.twist.twist.angular.z))
+        sub(Odometry, ODOM_TOPIC, lambda m: self.write('odom', v=m.twist.twist.linear.x, w=m.twist.twist.angular.z))
         sub(RoverSpeedSetpoint, '/fmu/in/rover_speed_setpoint', lambda m: self.write('sp_v', v=m.speed_body_x))
         sub(RoverRateSetpoint, '/fmu/in/rover_rate_setpoint', lambda m: self.write('sp_w', w=-m.yaw_rate_setpoint))
         sub(VehicleOdometry, '/fmu/out/vehicle_odometry', self._on_px4)

@@ -12,6 +12,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 import sys
 import tempfile
 
@@ -41,9 +42,9 @@ def look_ahead(plan, x, y, yaw, dist=0.20):
     return dx * math.cos(yaw) + dy * math.sin(yaw), -dx * math.sin(yaw) + dy * math.cos(yaw)
 
 
-def forward_run(driven_factor, at_measured_speed, collisions=0, t0=100.0):
+def forward_run(driven_factor, at_measured_speed, collisions=0, t0=100.0, monitor=1.0):
     """The rover follows the path's curvature times driven_factor; 0.30 m/s on the straight, 0.15 on
-    the arc; ends when the path's length is driven."""
+    the arc; ends when the path's length is driven. monitor: the collision monitor's ratio."""
     plan = path()
     rec = [{'k': 'plan', 't': t0 - 1.0, 'poses': plan}]
     x = y = yaw = s = 0.0
@@ -59,7 +60,9 @@ def forward_run(driven_factor, at_measured_speed, collisions=0, t0=100.0):
             lx, ly = look_ahead(plan, x, y, yaw)
             asked = 2 * ly / (lx * lx + ly * ly)
             rec.append({'k': 'look', 't': t, 'x': lx, 'y': ly})
-            rec.append({'k': 'nav', 't': t + 0.001, 'v': 0.30, 'w': asked * (v if at_measured_speed else 0.30)})
+            w = asked * (v if at_measured_speed else 0.30)
+            rec.append({'k': 'nav', 't': t + 0.001, 'v': 0.30, 'w': w})
+            rec.append({'k': 'cmd', 't': t + 0.04, 'v': 0.30 * monitor, 'w': w * monitor})
         yaw += v * k * DT
         x += v * math.cos(yaw) * DT
         y += v * math.sin(yaw) * DT
@@ -157,9 +160,52 @@ def test_what_was_not_measured_is_not_a_pass():
     assert verdicts([])[1]['parts'][0] == 'INCONCLUSIVE'
     assert verdicts([{'k': 'mark', 't': 1.0, 'text': 'abort: the rover tilts 9 deg'}], True)[1]['reverse'] == \
         ('INCONCLUSIVE', 'abort: the rover tilts 9 deg')
-    # Without the odometry the yaw rate cannot be judged: no row, no pass.
-    _, v = verdicts([r for r in forward_run(1.0, True) if r['k'] != 'odom'])
-    assert 'arc_curvature' not in v or v['arc_curvature'][0] != 'PASS', v
+
+
+def exit_code(rec):
+    with tempfile.TemporaryDirectory() as d:
+        name = os.path.join(d, 'r.jsonl')
+        with open(name, 'w') as fh:
+            fh.write('\n'.join(json.dumps(r) for r in sorted(rec, key=lambda r: r['t'])))
+        return pp.report(name)
+
+
+def test_a_recording_without_odometry_is_not_measured():
+    # The 14 recordings of 2026-12-28: a run that is good in everything else, and exit code 0.
+    good = forward_run(1.0, True)
+    assert exit_code(good) == 0
+    rec = [r for r in good if r['k'] != 'odom']
+    text, v = verdicts(rec)
+    # Curvature, offset and heading come from Gazebo's pose; the yaw rate needs the speed the
+    # controller read.
+    assert {k: x[0] for k, x in v.items()} == {
+        'yaw_rate_belongs_to_speed': 'INCONCLUSIVE', 'arc_curvature': 'PASS', 'arc_offset': 'PASS',
+        'end_heading': 'PASS', 'odometry': 'INCONCLUSIVE', 'collision_check_stops': 'PASS'}, v
+    assert exit_code(rec) == 3
+    # The same where no arc into a bay was driven at all (park_parallel's short last part).
+    short = [r for r in rec if r['t'] < 101.0 or r['k'] == 'plan']
+    assert set(verdicts(short)[1]) == {'odometry', 'collision_check_stops'}
+    assert exit_code(short) == 3
+
+
+def test_a_recording_without_poses_or_drive_commands_is_not_measured():
+    for kind, missing in (('truth', 'arc'), ('cmd', 'yaw_rate_belongs_to_speed')):
+        rec = [r for r in forward_run(1.0, True) if r['k'] != kind]
+        assert verdicts(rec)[1][missing][0] == 'INCONCLUSIVE', kind
+        assert exit_code(rec) == 3, kind
+
+
+def test_the_yaw_rate_is_judged_behind_the_collision_monitor():
+    # park_beside_parked, 2026-12-28: right at the controller, half of it after the monitor.
+    _, v = verdicts(forward_run(1.0, True, monitor=0.5))
+    assert v['yaw_rate_belongs_to_speed'][0] == 'FAIL', v
+    assert 'sent 0.50 of' in v['yaw_rate_belongs_to_speed'][1], v
+
+
+def test_the_odometry_topic_is_the_one_nav2_gets():
+    launch = os.path.join(HERE, '..', '..', '..', 'src', 'ackermann_nav2_bringup', 'launch', 'nav2_bringup.launch.py')
+    with open(launch) as fh:
+        assert re.findall(r"\('odom', '([^']+)'\)", fh.read()) == [pp.ODOM_TOPIC]
 
 
 def test_file_last_session_and_exit_code():
