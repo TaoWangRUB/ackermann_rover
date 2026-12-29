@@ -392,7 +392,8 @@ has its geometry and designed numbers.
 | `crossing_box_nearside_borrow`, `crossing_box_behind_parked_borrow` | check_one_b | outer lane | as the two above, 1.50 m further along the straight, past J2's no-borrow zone: with lane borrowing on the rover waits in its lane and does not go round the walker | as above | true (no oncoming traffic) |
 | `park_nose_in`, `park_parallel` | start | J1 left, cross road, J2 left, top straight | a goal in bay A2 (nose in) and in bay P1 (parallel) | ISO 23374-1 (automated valet parking; not checked in detail) | any |
 | `park_bay_occupied` | start | as `park_nose_in` | a box of the rover's size stands in A2; the goal must be refused (error 94) while the rover is still on the lane | ISO 23374-1 (as above) | any |
-| `park_beside_parked`, `park_parallel_beside_parked` | start | as `park_nose_in`, `park_parallel` | park in A2 between boxes in A1 and A3, and in P1 with a box in P2, without touching them | ISO 23374-1 (as above) | any |
+| `park_beside_parked` | start | as `park_nose_in` | boxes of the rover's size stand in A1 and A3; the goal in A2 between them must be refused (error 94) while the rover is still on the lane, without touching them | ISO 23374-1 (as above) | any |
+| `park_parallel_beside_parked` | start | as `park_parallel` | park in P1 with a box in P2, without touching it | ISO 23374-1 (as above) | any |
 | `park_and_leave` | start | A2, back to the start, P1, back to the start | park, leave the bay, park, leave the bay: each drive away from a bay starts with the way out of it | ISO 23374-1 (as above) | any |
 
 The six `park_*` files need `bay_parking: true`: `run_scenario.sh` starts their session with

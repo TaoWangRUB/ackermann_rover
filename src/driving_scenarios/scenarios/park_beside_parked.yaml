@@ -1,21 +1,28 @@
-# Parking nose in between two parked rovers: as park_nose_in (a goal in perpendicular bay A2),
-# with a rover-sized box in each neighbour bay, A1 and A3. The rover must park within the same
-# limits without touching either box.
+# A bay between two parked rovers: a goal in perpendicular bay A2 (as park_nose_in) with a
+# rover-sized box in each neighbour bay, A1 and A3. The stack refuses A2 before the rover leaves
+# the lane, with error 94 and a text that names the bay, and touches neither box; this file asks
+# for that (user's decision, 2026-12-29). The spec delta's scenario "A box beside the bay"
+# (openspec/changes/add-bay-parking/specs/navigation/spec.md) also allows a park: if the course or
+# the planner ever leaves the room a park needs, this file has to change.
 #
 # The stack (openspec change add-bay-parking, design D11 item 4; a session with --bay-parking):
 # as park_nose_in. The path into A2 keeps the rover's outline 0.01 m inside the own lane and A2,
 # so it never enters A1 or A3; before the rover leaves the lane the path is checked against the
 # global costmap (Nav2's IsPathValid). With the boxes centred in their bays the padded footprint
 # (0.05 m) stays 0.10 m from the box in A1 and 0.066 m from the box in A3 along the planned path
-# (geometry, clearance_output.txt below): IsPathValid passes unless a box is marked more than
-# one costmap cell (0.05 m) off. Should it refuse, the run fails here (this file asks for a park).
+# (geometry, artifacts/ai/close-open-tasks/bay/geom/clearance_output.txt, agent C 2026-12-26), so
+# IsPathValid would pass unless a box is marked more than one costmap cell (0.05 m) off. The
+# refusal comes before that check: BayParkingPath finds no path into A2 that leaves room beside
+# the boxes on the parking controller's own, local costmap (its collision check has to stay free
+# with the rover a little beside the path and off its heading too).
 # Limits: where each comes from is said beside it (geometry, a parameter or design value of
 # the stack, or the lead's own rule).
 format: 1
 name: park_beside_parked
 description: >
-  Drive from the start into perpendicular bay A2, nose in, with a parked rover (a box of its
-  size) in each neighbour bay, A1 and A3, without touching them.
+  A parked rover (a box of its size) stands in each neighbour bay of perpendicular bay A2, A1
+  and A3. A goal in A2 must be refused (error 94, naming the bay) while the rover still stands on
+  the lane, without touching the boxes.
 course: hall
 session:
   lane_controller: frenet
@@ -52,25 +59,16 @@ story:
     # Safety stop (sim s): as park_nose_in, about 140 s with every retry; 300 s.
     timeout_s: 300
     expect:
-      goal: succeeded
-      # Geometry of the perpendicular bays (course file): 0.123 m each end, 0.082 m each side of
-      # the rover's outline ((0.38 - 0.216) / 2); the outline leaves the bay at a heading error of
-      # 22.4 deg (turned about base_link, no offset; scen_geometry.py of step 8, recomputed
-      # 2026-12-17 for the half width 0.108 m; 0.103 m and 28.7 deg with 0.087 m before).
-      stop_error:
-        along_m: 0.123     # geometry: room at each end of the bay (above)
-        across_m: 0.082    # geometry: room at each side of the bay (above)
-        yaw_deg: 22        # geometry: the outline inside the bay (above), rounded down
-      # Stack: one reverse arc before nose in (add-bay-parking, design D3 as built; A2 has no
-      # forward-only path that keeps 0.01 m): the arc planned from A2's hand-over pose, 0.086 m
-      # (test_bay_parking, NoseIn/handover: reverse 11 deg at 0.45 m), plus the run-on after a
-      # stop from 0.30 m/s, 0.062 m (px4brake, the figure park_goal_checker's comment in
-      # nav2_params_bay_parking.yaml cites); 0.02 m before ("nose in needs no reversing").
-      backward_m: 0.149
+      goal: aborted
+      # Stack: kBayNoPath (bay_parking_nodes.hpp), from BayParkingPath: no path leaves room beside
+      # the boxes (3 of 3 runs, 2026-12-29). BayPathBlocked gives the same code and start of the text.
+      error_code: 94
+      reason_contains: no manoeuvre into bay A2   # stack: the start of BayParkingPath's text (above)
       # Stack: footprint_padding 0.05 m (nav2_params.yaml), the distance the costmaps keep the
-      # outline from an obstacle. Planned body clearance to the boxes: 0.152 m (A1) and 0.116 m (A3)
-      # (artifacts/ai/close-open-tasks/bay/geom/clearance_output.txt, agent C 2026-12-26).
+      # outline from an obstacle.
       min_clearance_m: 0.05
+      lane_deviation:
+        max_m: 0.20        # geometry: half the lane's width (0.40 m): base_link stays on the lane
 expect:
   position_state: confirmed   # stack: lane goals need a confirmed position (add-lane-goal-rules)
   tilt_deg: 5              # lead's own rule: the hall floor is flat (the runner's upright check)

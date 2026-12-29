@@ -122,8 +122,9 @@ As built (2026-12-26; unit tests, and one simulator run per scenario, listed aft
     `park_bay_occupied` and `park_beside_parked` were refused with 94 on the lane, 3 of 3 each,
     0.6 to 1.9 s after planning began; `park_nose_in` and `park_and_leave` kept their paths ("room
     to the obstacles' cells 0.52 m, path as without obstacles"). So between a box in A1 and one in
-    A3 the rover does not park in A2 on this course, and `park_beside_parked`, which asks for a
-    park, fails as written: the user's decision (tasks.md 6.4).
+    A3 the rover does not park in A2 on this course, and `park_beside_parked`, which asked for a
+    park, failed as written. The user decided on 2026-12-29 that the file asks for the refusal
+    (tasks.md 6.4): it has `park_bay_occupied`'s limits since, and one run with it passed.
 - D8, leaving. At the start of each goal `BayExit` reads base_link:
   - in a bay, with the goal in that same bay: straight to the judge, no motion;
   - in a bay, with the goal elsewhere: the way out to the bay's hand-over pose. That is
@@ -717,6 +718,10 @@ profile, `--bay-parking`, a session `sim_doctor.sh` passes, three runs each unle
 4. New `park_beside_parked` (rover-sized boxes centred in A1 and A3, goal A2) and
    `park_parallel_beside_parked` (one in P2, goal P1) PASS: goal succeeded within the limits
    of 1 and 2, no contact.
+   Changed 2026-12-29 by the user's decision: `park_beside_parked` PASS means the goal aborted
+   with error code 94 before the rover leaves the lane, no contact, as in 3. Between two
+   rover-sized boxes the stack finds no way into A2 that leaves the parking controller's
+   check free (D5); the spec delta's scenario takes a park or this refusal.
 5. New `park_and_leave` (A2, then `start`, then P1, then `start`) PASS: four goals
    succeeded.
 6. `run_scenario.sh --all`: no scenario that passed before the change fails, the six at the

@@ -175,7 +175,7 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       round, each round in the decision log.
 - [x] 6.3 As built: no tuning, no MPPI. Designed: `park_parallel` three runs; if RPP does not hold 0.043 m across after the correction
       attempt: MPPI with `enforce_path_inversion` as `ParkPath`, then the lead.
-- [ ] 6.4 `park_bay_occupied`, `park_beside_parked` and `park_parallel_beside_parked`, three
+- [x] 6.4 `park_bay_occupied`, `park_beside_parked` and `park_parallel_beside_parked`, three
       runs each.
       2026-12-26, one run each (not three), tree a65e570 with this change, PX4's speed and rate
       mode, simulator speed profile, each on its own session (`artifacts/ai/close-open-tasks/bay/sim/`):
@@ -337,6 +337,27 @@ with what differs from the task's text after "As built:". Not ticked = not done.
         left: the lane map's fields `handover`, `exit`, `zone` and `room`, the hand-over skip
         within 0.20 m, the parking tolerances with their margin and second attempt, and the
         runner's zone.
+      2026-12-29, the user's decision ("accept the refusal"): `park_beside_parked` asks for the
+      refusal. Its act now expects the goal aborted with 94, the text "no manoeuvre into bay A2",
+      at least 0.05 m to the boxes and base_link at most 0.20 m from the lane centre, the limits
+      of `park_bay_occupied`; the park's limits (`stop_error`, `backward_m`) left the file
+      (`test_bay_parking.py` pins the new block and that it equals `park_bay_occupied`'s; README
+      row). The spec delta's scenario "A box beside the bay" still takes a park as well, so the
+      file has to change again if the course or the planner ever leaves the room for one. Done:
+      - The three recorded runs of this day (`s13/B1` to `B3`, the file then asking for a park)
+        read against the new limits from their result files: each aborted with 94 and that text,
+        0.360, 0.344 and 0.355 m to the nearer box, base_link at most 0.022, 0.023 and 0.023 m
+        from the lane centre. Three refusals inside the limits.
+      - One run with the changed file, on the tree with the review's changes built (bc40371 with
+        the file's change uncommitted; PX4's speed and rate mode, simulator profile, its own
+        session; `artifacts/ai/open-tasks-sim/night/P1.*`): PASS. Aborted with 94 ("... none of the
+        45 paths inside the own lane and the bay"), 0.345 m to the box in A1, at most 0.020 m
+        from the lane centre, 202 of 202 samples confirmed; real-time factor 0.53 / 0.55, the
+        doctor without FAIL.
+      - The other two on that tree, once each in the suite of 8.1 (effd5da with uncommitted
+        records): `park_bay_occupied` PASS, `park_parallel_beside_parked` PASS.
+      So each of the three scenarios was met three times before the review's changes and once
+      after them. Not shown: a park between two boxes; on this course the stack refuses it.
 
 - [x] 6.5 `park_nose_in` with the reverse arc first (design D3 as built, 2026-12-19), one run:
       the reverse part is driven (not ended by `park_goal_checker` within a few mm, see Open
@@ -424,6 +445,47 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       launch log, both doctors 12 PASS (`artifacts/ai/close-open-tasks/final/`). Not run:
       `--all --fresh`. It belongs to the build that closes 6.4 and 7.1; its new rule (a session
       is stopped after every bay-parking scenario, header item 5a) has unit tests only.
+      2026-12-29: `run_scenario.sh --all --fresh` with the change built, once (19:00 to 20:37,
+      tree effd5da with uncommitted records, PX4's speed and rate mode, each scenario at its own
+      speed profile; `artifacts/ai/open-tasks-sim/sf/`): 33 scenarios, 28 PASS, 5 FAIL. The
+      doctor every 5 minutes: no FAIL or SKIP other than the real-time factor (lowest 0.25; the
+      story factors lie between 0.14 and 0.49 and are in `sf/`, those below 0.40 counted). The
+      session was stopped after each of the six bay-parking scenarios, so the new rule is seen
+      working. With `bay_parking` false on the same tree, rover profile: `drive_and_stop` PASS
+      (stop errors +0.081 and +0.097 m; 0.30) and `lane_keep_lap` PASS (+0.089 and +0.054 m,
+      lane deviation at most 0.010 m; 0.21) (`sf/H1.*`, `sf/H2.*`). The five failures:
+      - `park_beside_parked`: refused with 94, as in 6.4. Settled there: the file asks for the
+        refusal since, and one run with it passed.
+      - `lane_keep_lap` (rover profile): the stop at `to_the_bays` 0.103 m along against 0.100.
+        The same lap passed on this tree's build an hour before (0.089 m in `sf/H2`) and on
+        2026-12-26 (0.089, 0.085 m): PX4's speed mode lets the rover run on by 0.08 to 0.10 m
+        at 0.30 m/s (add-driving-scenarios design, add-sim-speed-rate-drive 5.3a), so the
+        limit has 0 to 0.02 m of room. Not from this change (bay parking is off in that
+        session). The limit is the user's to decide.
+      - `stop_on_cancel` (rover profile): 0.175 m against 0.123. It failed the same way before
+        this change (0.166 to 0.194 m on 2026-12-10 and 11 in this drive mode, same sources).
+      - `race_lap_monza` and `race_lap_original`: the goal aborted with 91, the position no
+        longer backed by lane frames, 1.8 s and about 3 s after the start. Both passed on
+        2026-12-17. One recorded lap of `race_lap_original` (`night/R1.*`, bag `night/bag_race`,
+        real-time factor 0.43): top speed 10.03 m/s reached, then 91 again after the first
+        curve at 6 to 7 m/s. The lane localizer refused 29 of the 447 frames in the recording,
+        22 for too few points on a line (43 to 59 % against 60 %; 4 of them while the rover
+        still stood at the start) and 7 for a correction above its limit (0.16 to 0.57 m);
+        five in a row (0.6 s) took the state back. base_link was at most 0.133 m from the
+        lane centre, as on 2026-12-17 (0.127 m), so the path driven is the December one. The
+        cause is not shown. Read from the git log and the diff against `main`: bay parking
+        and lane borrowing are off in a race session; the lane fit's sources have no commit
+        since 2026-12-12 and `src/course_map/src` none on this branch, where the course
+        generator changed only by an option that is on by default as before
+        (`marker_plates`); so the frames refused while the rover stood, with the controller
+        idle, are not this branch's. For the frames refused while driving that is a
+        hypothesis: the controller changed since the laps last passed, on `main` (a605880,
+        df848e5) and on this branch, and so did the start without markers (0cafe13), and no
+        race lap is recorded between 2026-12-17 and this suite. What would settle it: the
+        same lap with the recorder on a build of `main`, and a frame dump of the refused
+        frames (add-global-course-start 2.12 asks the localizer the same question).
+      Design D11 item 6 (no scenario that passed before the change fails) is therefore not
+      shown for the two race laps, and `lane_keep_lap` passes or fails by millimetres. Open.
 - [x] 8.2 Review of the diff by an agent that has not seen the work, against the finish condition
       (design D11).
       Done 2026-12-26 (`artifacts/ai/close-open-tasks/bay/review.md`): eleven findings, nothing
