@@ -15,7 +15,9 @@ with the command, the drive mode and the speed profile.
       2026-12-28: launch argument `course_marker_plates` (default true) and session option
       `--marker-plates on|off`. Generated worlds, measured: 20 `course_marker_` models by default, 0 with
       the plates off, both valid SDF (`artifacts/ai/open-tasks-sim/wp4/1.2_world_without_plates.txt`).
-      No simulator session has run with it yet.
+      No simulator session had run with it at that commit (9b62743). Since then: the mapping
+      session of 2026-12-28 12:53 ran with the plates off (`MARKER_PLATES=off` in its `session.env`,
+      `artifacts/ai/add-global-course-start/map_hall_a_20261228_125305/mapping/`).
 - [ ] 1.3 Session options for a kept database and for localization mode in `scripts/start_sim_session.sh`, off by default; a wipe is never combined with a kept database. Proof: `shellcheck`; a session without them ends without `FAILED`, `scripts/sim_doctor.sh` shows no FAIL and `session.env` differs only in new keys; with them RTAB-Map reports `Mem/IncrementalMemory` false and the kept file.
 - [ ] 1.4 The probe script: starts RTAB-Map fresh per trial, records every match (time, matched node, pose, inliers), `map -> odom` and Gazebo's true pose. Proof: its evaluation has a unit test with a made-up trial of a known error.
   - 2026-12-28, after the independent review of 7868f4a: eight defects in the verdicts of `scripts/global_start/` fixed, each with a test that fails without it (`artifacts/ai/open-tasks-sim/wp4c/mutations.txt`; 149 tests pass, 94 before; not in git). Python and unit tests only: no simulator session has run with the changed tool yet. What a verdict means now, where it differs:
