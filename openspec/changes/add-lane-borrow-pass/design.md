@@ -2472,8 +2472,10 @@ stack change. Evidence `log/scenario_checks/knowngaps/` (`NOTES.md`, `res_<tag>/
   separately. Since then (2026-12-29, tasks.md 5.3): the lane trees hold no
   costmap clear, and in one simulator run each, beside a box in the own lane
   and inside a pass, the recoveries left the box's cells in the local costmap
-  as they were. A clear from elsewhere (a service call, a tree off the lanes)
-  would still do what this point says.
+  as they were. A clear of the whole costmap from elsewhere (a service call,
+  the trees for a goal through poses) would still do what this point says;
+  the trees for one goal off the lanes keep a square of 1.0 m around
+  base_link (keep-marks-beside-rover).
 - A rover whose footprint already touches a lethal cell stays held by
   version 1's stop (every candidate is in contact at its first pose); Nav2's
   progress checker then ends the attempt and the recovery (wait, or back up)
