@@ -372,7 +372,19 @@ and, when no candidate kept the clearance, the band poses of the chosen
 one; a debug line while the own lane is blocked (station, time); one INFO
 line when a borrow starts (end offset, station) and one when the rover is
 back in its lane, both throttled to 2 s. The configure line names the
-clearance. The optional MarkerArray of the candidates is not done.
+clearance.
+
+With `candidate_markers` (default false) the controller also publishes the
+candidates of every re-plan as a `MarkerArray` on `/FollowLane/candidates`, in
+the trajectory's frame, only while someone subscribes: one line per candidate
+over the checked length, its namespace saying what became of it (taken; taken
+although nothing is free, the rover stops on it; overruled by the controller;
+free or refused inside the clearance; collision; corridor; limits; not walked).
+Off, there is no topic and the planner collects nothing. Race plans are not
+shown. The last plan stays on screen until the next one. A debugging aid for the
+simulator and the bench: the message (up to about 0.4 MB) is sent in the control
+cycle, and its cost is not measured on a rover computer or over a wireless link
+(built and unit-tested 2026-12-29, tasks.md 2.5).
 
 ### D9. Persistence before a borrow (lead's rule)
 

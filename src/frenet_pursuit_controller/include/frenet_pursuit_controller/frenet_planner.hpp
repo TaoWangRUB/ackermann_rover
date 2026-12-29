@@ -180,6 +180,35 @@ struct PlanStats
   int fine_candidates{0};
 };
 
+/// What became of a candidate of a plan, for display (FrenetPlanner::plan with candidates given;
+/// candidate_markers.hpp names and colours them).
+enum class CandidateOutcome
+{
+  kTaken,             ///< the planner's choice: free over the checked length (with poses in the
+                      ///< clearance band when no valid one is clear of it)
+  kTakenStop,         ///< the planner's choice when every candidate is in contact or leaves the
+                      ///< road: the one that gets furthest; the rover stops on it before that place
+  kOverruled,         ///< the planner's choice, but the controller drives another trajectory (set by
+                      ///< FrenetPursuit: the held pass kept, the held pass the rover stops on, or
+                      ///< no sight for oncoming traffic)
+  kFreeInBand,        ///< valid, but with a pose in the clearance band: another one was taken
+  kRefusedInBand,     ///< a move out or a way back with a pose in the clearance band: refused
+  kCollision,         ///< in contact on the checked length
+  kCorridor,          ///< the body leaves the corridor, or outside the own lane before it is slow
+  kLimits,            ///< beyond the curvature or lateral acceleration limit, or a move out beyond
+                      ///< its share of the curvature limit
+  kNotWalked,         ///< not looked at: one before it in the order of choice was taken
+};
+
+/// A candidate as a plan hands it out: its outcome, its end offset, and base_link's positions on it
+/// (path frame) every check_step_m over the checked length, the poses the collision check looks at.
+struct PlannedCandidate
+{
+  CandidateOutcome outcome{CandidateOutcome::kNotWalked};
+  double d_end{0.0};
+  std::vector<Point2> points;
+};
+
 class FrenetPlanner
 {
 public:
@@ -194,11 +223,17 @@ public:
   /// reference line, or null (none). allow_borrow false: no end offset outside the own lane.
   /// in_band: true if the footprint grown by the pass clearance touches an obstacle at
   /// (x, y, yaw); used with an active corridor only; empty: no band.
+  /// candidates: null (nothing is collected, the plan does the work it always did), or filled with
+  /// every candidate of this plan and its outcome, for display: with a corridor the grid's in the
+  /// order of choice (PlanStats::candidates), then the fine fallback's (fine_candidates), then,
+  /// when none of them is valid (own_offsets_only), those of the plan on lateral_end_offsets_m.
+  /// The plan is the same either way.
   Trajectory plan(
     const ReferenceLine & ref, const FrenetState & start, double v_target, double s_path_end,
     const CollisionFn & collides, PlanStats * stats = nullptr,
     const LaneCorridor * corridor = nullptr, bool allow_borrow = true,
-    const CollisionFn & in_band = CollisionFn()) const;
+    const CollisionFn & in_band = CollisionFn(),
+    std::vector<PlannedCandidate> * candidates = nullptr) const;
 
   /// Race sampling round the race line (race_planner.hpp; SIMULATOR ONLY, only when the caller
   /// enables it; plan() is untouched): candidates to end offsets over the room that path (the
@@ -279,16 +314,20 @@ private:
   double firstCheckStation(double s_from, double grid_s0) const;
 
   /// The plan on lateral_end_offsets_m (without a corridor). road: the corridor whose edge
-  /// counts like an obstacle (see firstBlocked; null: none).
+  /// counts like an obstacle (see firstBlocked; null: none). candidates: null, or its candidates
+  /// are appended.
   Trajectory planOwnOffsets(
     const ReferenceLine & ref, const FrenetState & start, double v_target, double s_path_end,
-    const CollisionFn & collides, PlanStats * stats, const LaneCorridor * road) const;
+    const CollisionFn & collides, PlanStats * stats, const LaneCorridor * road,
+    std::vector<PlannedCandidate> * candidates) const;
 
-  /// The plan within an active corridor; false if no candidate is valid.
+  /// The plan within an active corridor; false if no candidate is valid. candidates: null, or its
+  /// candidates are appended.
   bool planInCorridor(
     const ReferenceLine & ref, const FrenetState & start, double v_target, double s_path_end,
     const CollisionFn & collides, const CollisionFn & in_band, const LaneCorridor & corridor,
-    bool allow_borrow, PlanStats * stats, Trajectory * out) const;
+    bool allow_borrow, PlanStats * stats, Trajectory * out,
+    std::vector<PlannedCandidate> * candidates) const;
 
   PlannerParams params_;
 };

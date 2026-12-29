@@ -233,6 +233,7 @@ void FrenetPursuit::reset()
   apply_known_ = false;   // known_ is kept (D19): its place is in the path frame
   clock_s_ = 0.0;
   held_ = Trajectory{};
+  dropCandidates();
   new_path_ = false;
   speed_limit_changed_ = false;
   located_ = false;
@@ -509,6 +510,11 @@ StepResult FrenetPursuit::step(
       start = measuredState(pose, v, yaw_rate, proj.s);
     }
     PlanStats stats;
+    std::vector<PlannedCandidate> * const candidates =
+      collect_candidates_ ? &candidates_ : nullptr;
+    if (candidates != nullptr) {
+      candidates->clear();
+    }
     const LaneCorridor * corridor = corridor_.active() ? &corridor_ : nullptr;
     // A borrow in progress goes on as long as it is needed; a new one needs the confirmation.
     Trajectory planned;
@@ -563,7 +569,7 @@ StepResult FrenetPursuit::step(
     }
     if (!race_planned) {
       planned = planner_.plan(ref_, start, targetSpeed(), ref_.length(), collides,
-          &stats, corridor, borrowing_, in_band);
+          &stats, corridor, borrowing_, in_band, candidates);
       // The next race plan's switch term compares with the end offset this plan really took.
       race_prev_d_end_ = planned.d_end;
     }
@@ -665,7 +671,7 @@ StepResult FrenetPursuit::step(
           PlanStats again;
           const Trajectory own_stop = held_;
           held_ = planner_.plan(ref_, start, targetSpeed(), ref_.length(), collides, &again,
-              corridor, true, in_band);
+              corridor, true, in_band, candidates);
           again.collision_checks += stats.collision_checks;
           again.band_checks += stats.band_checks;
           again.fine_fallbacks += stats.fine_fallbacks;
@@ -861,6 +867,15 @@ StepResult FrenetPursuit::step(
           held_.profile.capFromStart(std::min(targetSpeed(), params_.borrow.max_speed_mps),
             params_.planner.speed.forObstacle().decel_max);
           held_.view_stop = true;
+        }
+      }
+    }
+    // The planner's choice is not what is driven: the held pass was kept or stopped on, or the pass
+    // has no sight for oncoming traffic.
+    if (candidates != nullptr && (r.held_kept || r.held_stop || r.sight_not_seen)) {
+      for (PlannedCandidate & c : *candidates) {
+        if (c.outcome == CandidateOutcome::kTaken || c.outcome == CandidateOutcome::kTakenStop) {
+          c.outcome = CandidateOutcome::kOverruled;
         }
       }
     }

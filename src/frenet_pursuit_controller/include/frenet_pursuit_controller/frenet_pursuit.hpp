@@ -388,6 +388,21 @@ public:
   bool borrowing() const {return borrowing_;}
   bool viewPending() const {return view_pending_;}
 
+  /// For display: from the next step() on every re-plan keeps its candidates (off by default:
+  /// nothing is collected). Switched off, what was collected is dropped. The commands are the same
+  /// either way.
+  void collectCandidates(bool on)
+  {
+    if (collect_candidates_ && !on) {
+      dropCandidates();
+    }
+    collect_candidates_ = on;
+  }
+  /// The candidates of the last re-plan made while collecting: those of the plan whose stats
+  /// StepResult::plan_stats holds (the confirming plan where one was made, never the wait's probe).
+  /// Empty when not collecting, after reset(), and after a race plan (its samples file has them).
+  const std::vector<PlannedCandidate> & candidates() const {return candidates_;}
+
   /// The held trajectory as poses from s_from on, every step metres, up to
   /// the horizon (at least min_length) and at most max_points.
   std::vector<Pose2> trajectoryPoses(
@@ -494,6 +509,10 @@ private:
   bool apply_known_{false};
   double clock_s_{0.0};   // cycle time when the caller gives none
   Trajectory held_;
+  /// Empties candidates_ and frees its memory (clear() would keep it).
+  void dropCandidates() {std::vector<PlannedCandidate>().swap(candidates_);}
+  bool collect_candidates_{false};
+  std::vector<PlannedCandidate> candidates_;
   bool new_path_{false};
   bool speed_limit_changed_{false};
   bool located_{false};

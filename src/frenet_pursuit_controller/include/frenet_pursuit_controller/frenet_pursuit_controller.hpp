@@ -6,7 +6,8 @@
 // collision checks use the costmap frame. Publishes the held trajectory as
 // nav_msgs/Path (default topic `optimal_trajectory`, where the Control
 // Center's ego view reads the controller's trajectory) and the look-ahead
-// point as a visualization marker.
+// point as a visualization marker. With candidate_markers (off by default) also every candidate of a
+// plan with what became of it, as a MarkerArray on <plugin id>/candidates (candidate_markers.hpp).
 //
 // With lane_borrow the planner may pass a blocked lane through the oncoming
 // lane (see lane_corridor.hpp). The lane geometry and the junction zones where
@@ -73,6 +74,7 @@
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "tf2_ros/buffer.h"
 #include "visualization_msgs/msg/marker.hpp"
+#include "visualization_msgs/msg/marker_array.hpp"
 
 namespace frenet_pursuit_controller
 {
@@ -109,6 +111,8 @@ public:
   /// The control period the tracking uses: measured from the calls (control_period.hpp), the
   /// nominal 1 / controller_frequency until then (for tests).
   double controlPeriod() const {return core_.params().control_period_s;}
+  /// Candidates held from the last plan made while collecting (0 when not collecting; for tests).
+  std::size_t collectedCandidates() const {return core_.candidates().size();}
 
   /// The tracking and speed-profile parameters that can be changed at run time (ros2 param set,
   /// for tuning): pure pursuit (look-ahead, latencies, speed hold, stop_run_on_s) and the speed
@@ -125,6 +129,10 @@ private:
   rcl_interfaces::msg::SetParametersResult onParameters(
     const std::vector<rclcpp::Parameter> & parameters);
   void publishTrajectory(const StepResult & result, const rclcpp::Time & stamp);
+  /// candidate_markers on or off: makes the publisher (active when the plugin is) or drops it.
+  void setCandidateMarkers(bool on);
+  /// The candidates of this cycle's plan (after core_.step() with collecting on).
+  void publishCandidates(const rclcpp::Time & stamp);
   /// The footprint at (x, y, yaw) in the path frame touches a lethal cell of the costmap.
   bool touches(double x, double y, double yaw, const std::vector<geometry_msgs::msg::Point> & fp);
   /// Marks the scans queued since the last cycle in the seen space (D17, with view_rule) and feeds
@@ -245,6 +253,9 @@ private:
   std::shared_ptr<rclcpp_lifecycle::LifecyclePublisher<nav_msgs::msg::Path>> trajectory_pub_;
   std::shared_ptr<rclcpp_lifecycle::LifecyclePublisher<visualization_msgs::msg::Marker>>
   lookahead_pub_;
+  // Null unless candidate_markers is on (used under mutex_: it can change at run time).
+  std::shared_ptr<rclcpp_lifecycle::LifecyclePublisher<visualization_msgs::msg::MarkerArray>>
+  candidates_pub_;
 };
 
 }  // namespace frenet_pursuit_controller

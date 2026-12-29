@@ -4,11 +4,15 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <functional>
+#include <future>
 #include <memory>
 #include <string>
 #include <thread>
@@ -44,9 +48,12 @@ using TimedOutError = nav2_core::PlannerException;
 #endif
 
 #include "camera_model.hpp"
+#include "frenet_pursuit_controller/candidate_markers.hpp"
 #include "obstacles.hpp"
 #include "rcutils/logging.h"
 #include "sensor_msgs/msg/laser_scan.hpp"
+#include "visualization_msgs/msg/marker.hpp"
+#include "visualization_msgs/msg/marker_array.hpp"
 
 namespace
 {
@@ -1365,6 +1372,362 @@ TEST_F(PluginBorrowViewTest, WarnsWhenTheViewMemoryIsShorterThanTheWaitLimit)
   ctrl_->configure(node_, "FollowLane", tf_, costmap_);
   ctrl_->activate();
   EXPECT_EQ(log.count("borrow_view_memory_s (30 s) is shorter than borrow_wait_limit_s (120 s)"), 1);
+}
+
+// ------------------------------------------------------------------------------------------------
+// The candidates of a plan as markers (openspec change add-lane-borrow-pass, task 2.5, design D8).
+
+namespace
+{
+
+constexpr char kCandidatesTopic[] = "/FollowLane/candidates";
+
+// Lane borrowing on, the plugin's default re-plan every 5 cycles.
+class PluginCandidatesTest : public PluginTest
+{
+protected:
+  PluginCandidatesTest()
+  {
+    given_ = borrowParams("course");
+    given_.push_back(rclcpp::Parameter("FollowLane.candidate_markers", true));
+  }
+};
+
+/// A subscriber on the candidates' topic, on a node of its own.
+class CandidatesListener
+{
+public:
+  CandidatesListener()
+  {
+    sub_node_ = std::make_shared<rclcpp::Node>("frenet_candidates_test_sub");
+    sub_ = sub_node_->create_subscription<visualization_msgs::msg::MarkerArray>(kCandidatesTopic,
+        rclcpp::QoS(10), [this](visualization_msgs::msg::MarkerArray::ConstSharedPtr m) {
+          messages.push_back(m);
+        });
+  }
+
+  /// Takes what arrives within 20 ms.
+  void take()
+  {
+    for (int i = 0; i < 10; ++i) {
+      rclcpp::spin_some(sub_node_);
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+  }
+
+  std::vector<visualization_msgs::msg::MarkerArray::ConstSharedPtr> messages;
+
+private:
+  rclcpp::Node::SharedPtr sub_node_;
+  rclcpp::Subscription<visualization_msgs::msg::MarkerArray>::SharedPtr sub_;
+};
+
+/// One control cycle with the rover standing at course (0.2, 0).
+void cycleAtTheStart(nav2_core::Controller & ctrl)
+{
+  (void)ctrl.computeVelocityCommands(odomPose(0.2, 0.0, 0.0), geometry_msgs::msg::Twist(), nullptr);
+}
+
+/// Cycles until the first message has arrived (the two ends have found each other).
+bool cycleUntilHeard(nav2_core::Controller & ctrl, CandidatesListener & listener)
+{
+  for (int i = 0; i < 250 && listener.messages.empty(); ++i) {
+    cycleAtTheStart(ctrl);
+    listener.take();
+  }
+  return !listener.messages.empty();
+}
+
+/// Waits up to 2 s until the graph shows n publishers on the topic.
+bool publishersBecome(
+  rclcpp_lifecycle::LifecycleNode & node, const std::string & topic, std::size_t n)
+{
+  for (int i = 0; i < 200 && node.count_publishers(topic) != n; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  return node.count_publishers(topic) == n;
+}
+
+}  // namespace
+
+// Off by default: the topic does not exist, also after a plan. It can be switched on and off while
+// the controller runs (ros2 param set, for one session).
+TEST_F(PluginDefaultsTest, CandidateMarkersAreOffByDefaultAndSwitchAtRunTime)
+{
+  const auto * fpc =
+    dynamic_cast<const frenet_pursuit_controller::FrenetPursuitController *>(ctrl_.get());
+  ASSERT_NE(fpc, nullptr);
+  EXPECT_FALSE(node_->get_parameter("FollowLane.candidate_markers").as_bool());
+  ctrl_->setPlan(straightPath(4.0));
+  cycleAtTheStart(*ctrl_);
+  // The graph knows this node's publishers (the look-ahead point's), and none for the candidates.
+  ASSERT_TRUE(publishersBecome(*node_, "/FollowLane/lookahead_point", 1u));
+  EXPECT_EQ(node_->count_publishers(kCandidatesTopic), 0u);
+  EXPECT_EQ(fpc->collectedCandidates(), 0u);
+
+  // On, but nobody listens: planned again (a new path), nothing collected.
+  ASSERT_TRUE(node_->set_parameter(
+    rclcpp::Parameter("FollowLane.candidate_markers", true)).successful);
+  EXPECT_TRUE(publishersBecome(*node_, kCandidatesTopic, 1u));
+  ctrl_->reset();
+  ctrl_->setPlan(straightPath(4.0));
+  cycleAtTheStart(*ctrl_);
+  EXPECT_EQ(fpc->collectedCandidates(), 0u);
+  ASSERT_TRUE(node_->set_parameter(
+    rclcpp::Parameter("FollowLane.candidate_markers", false)).successful);
+  EXPECT_TRUE(publishersBecome(*node_, kCandidatesTopic, 0u));
+
+  auto listener = std::make_unique<CandidatesListener>();
+  EXPECT_FALSE(node_->set_parameter(
+    rclcpp::Parameter("FollowLane.candidate_markers", "x")).successful);
+  LogCapture log;
+  ASSERT_TRUE(node_->set_parameter(
+    rclcpp::Parameter("FollowLane.candidate_markers", true)).successful);
+  EXPECT_EQ(log.count("candidate_markers set to true at run time"), 1);
+  EXPECT_TRUE(publishersBecome(*node_, kCandidatesTopic, 1u));
+  ASSERT_TRUE(cycleUntilHeard(*ctrl_, *listener));
+  // Without lane borrowing: the 13 horizons to the lane centre.
+  EXPECT_EQ(listener->messages.front()->markers.size(), 1u + 13u);
+  EXPECT_EQ(fpc->collectedCandidates(), 13u);
+
+  // The last subscriber leaves: what was collected is dropped (once the publisher knows, at most 2 s).
+  listener.reset();
+  for (int i = 0; i < 200 && fpc->collectedCandidates() > 0; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    cycleAtTheStart(*ctrl_);
+  }
+  EXPECT_EQ(fpc->collectedCandidates(), 0u);
+  ctrl_->setPlan(straightPath(3.0));
+  cycleAtTheStart(*ctrl_);   // one more plan (a new path)
+  EXPECT_EQ(fpc->collectedCandidates(), 0u);
+
+  // Heard again, then reset, as after a goal: dropped.
+  listener = std::make_unique<CandidatesListener>();
+  ASSERT_TRUE(cycleUntilHeard(*ctrl_, *listener));
+  EXPECT_EQ(fpc->collectedCandidates(), 13u);
+  ctrl_->reset();
+  EXPECT_EQ(fpc->collectedCandidates(), 0u);
+
+  // Heard again, then switched off: dropped at once.
+  ctrl_->setPlan(straightPath(4.0));
+  listener->take();
+  listener->messages.clear();
+  ASSERT_TRUE(cycleUntilHeard(*ctrl_, *listener));
+  EXPECT_EQ(fpc->collectedCandidates(), 13u);
+  ASSERT_TRUE(node_->set_parameter(
+    rclcpp::Parameter("FollowLane.candidate_markers", false)).successful);
+  EXPECT_EQ(fpc->collectedCandidates(), 0u);
+  EXPECT_EQ(log.count("candidate_markers set to false at run time"), 1);
+  EXPECT_TRUE(publishersBecome(*node_, kCandidatesTopic, 0u));
+  cycleAtTheStart(*ctrl_);
+}
+
+// Switched on and off from another thread while the controller plans and publishes (the parameter
+// service and the control loop are two threads in the controller server), then around deactivate
+// and activate: no deadlock (a deadline, not an endless test), no publisher left after "off".
+TEST_F(PluginCandidatesTest, SwitchingWhileTheControllerRunsNeitherHangsNorLeavesAPublisher)
+{
+  ctrl_->setPlan(straightPath(8.0));
+  CandidatesListener listener;
+  ASSERT_TRUE(cycleUntilHeard(*ctrl_, listener));
+
+  // f in a thread of its own; a hang ends the test program, as a blocked thread cannot be joined.
+  const auto within = [](const char * what, const std::function<void()> & f) {
+      std::packaged_task<void()> task(f);
+      auto done = task.get_future();
+      std::thread t(std::move(task));
+      if (done.wait_for(std::chrono::seconds(30)) != std::future_status::ready) {
+        std::fprintf(stderr, "[plugin candidates] %s: not done after 30 s (a deadlock)\n", what);
+        std::abort();
+      }
+      t.join();
+      done.get();
+    };
+  constexpr int kSwitches = 200;
+  const auto switchOnAndOff = [this]() {
+      for (int i = 0; i < kSwitches; ++i) {
+        EXPECT_TRUE(node_->set_parameter(
+          rclcpp::Parameter("FollowLane.candidate_markers", i % 2 == 1)).successful);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
+      EXPECT_TRUE(node_->set_parameter(
+        rclcpp::Parameter("FollowLane.candidate_markers", false)).successful);
+    };
+
+  std::atomic<bool> stop{false};
+  std::atomic<int> cycles{0};
+  within("switching while the controller runs", [&]() {
+      std::thread control([&]() {
+        while (!stop) {
+          EXPECT_NO_THROW(cycleAtTheStart(*ctrl_));
+          ++cycles;
+          // A pause as between two control cycles: without it the loop hardly lets go of the lock.
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+      });
+      switchOnAndOff();
+      stop = true;
+      control.join();
+    });
+  EXPECT_GT(cycles.load(), 0);
+  EXPECT_TRUE(publishersBecome(*node_, kCandidatesTopic, 0u));
+
+  within("switching around deactivate and activate", [&]() {
+      std::thread lifecycle([&]() {
+        for (int i = 0; i < kSwitches; ++i) {
+          ctrl_->deactivate();
+          ctrl_->activate();
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+      });
+      switchOnAndOff();
+      lifecycle.join();
+    });
+  EXPECT_TRUE(publishersBecome(*node_, kCandidatesTopic, 0u));
+
+  // Still usable: on again, a plan is heard again.
+  ASSERT_TRUE(node_->set_parameter(
+    rclcpp::Parameter("FollowLane.candidate_markers", true)).successful);
+  ctrl_->setPlan(straightPath(8.0));
+  listener.take();
+  listener.messages.clear();
+  EXPECT_TRUE(cycleUntilHeard(*ctrl_, listener));
+  std::printf("[plugin candidates] %d switches during %d cycles\n", kSwitches, cycles.load());
+}
+
+// The lifecycle: silent while inactive, no publisher after cleanup, one after a second configure.
+TEST_F(PluginCandidatesTest, FollowsTheLifecycle)
+{
+  const auto cyclesHeard = [this](CandidatesListener & listener) {
+      ctrl_->reset();
+      ctrl_->setPlan(straightPath(8.0));
+      listener.take();
+      listener.messages.clear();
+      for (int i = 0; i < 10; ++i) {
+        cycleAtTheStart(*ctrl_);
+        listener.take();
+      }
+      return listener.messages.size();
+    };
+  ctrl_->setPlan(straightPath(8.0));
+  CandidatesListener listener;
+  ASSERT_TRUE(cycleUntilHeard(*ctrl_, listener));
+  ctrl_->deactivate();
+  EXPECT_EQ(cyclesHeard(listener), 0u);
+  ctrl_->activate();
+  EXPECT_EQ(cyclesHeard(listener), 2u);
+
+  ctrl_->deactivate();
+  ctrl_->cleanup();
+  EXPECT_TRUE(publishersBecome(*node_, kCandidatesTopic, 0u));
+  LogCapture log;
+  ctrl_->configure(node_, "FollowLane", tf_, costmap_);
+  EXPECT_EQ(log.count("candidate_markers set to"), 0);   // not a switch at run time
+  EXPECT_TRUE(publishersBecome(*node_, kCandidatesTopic, 1u));
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  EXPECT_EQ(node_->count_publishers(kCandidatesTopic), 1u);   // no second one shows up
+  ctrl_->activate();
+  ctrl_->setPlan(straightPath(8.0));
+  listener.messages.clear();
+  EXPECT_TRUE(cycleUntilHeard(*ctrl_, listener));
+}
+
+// More points than the cap (40 end offsets, 13 horizons, 41 poses: 21320): some lines are left out,
+// with a warning, and the choice is there.
+class PluginManyCandidatesTest : public PluginTest
+{
+protected:
+  PluginManyCandidatesTest()
+  {
+    std::vector<double> offsets;
+    for (int i = 0; i < 40; ++i) {
+      offsets.push_back(0.001 * i);
+    }
+    given_ = {rclcpp::Parameter("FollowLane.candidate_markers", true),
+      rclcpp::Parameter("FollowLane.lateral_end_offsets_m", offsets)};
+  }
+};
+
+TEST_F(PluginManyCandidatesTest, WarnsWhenCandidatesAreLeftOut)
+{
+  ctrl_->setPlan(straightPath(8.0));
+  CandidatesListener listener;
+  LogCapture log;
+  ASSERT_TRUE(cycleUntilHeard(*ctrl_, listener));
+  EXPECT_GE(log.count("candidates left out of the candidate markers"), 1);
+  const auto & markers = listener.messages.front()->markers;
+  std::size_t points = 0;
+  int chosen = 0;
+  for (const auto & m : markers) {
+    points += m.points.size();
+    chosen += m.ns == "taken" ? 1 : 0;
+  }
+  EXPECT_LE(points, frenet_pursuit_controller::kMaxCandidatePoints);
+  EXPECT_LT(markers.size(), 1u + 40u * 13u);
+  EXPECT_EQ(chosen, 1);
+}
+
+// On, with a subscriber: a message per plan (not per cycle), a strip per candidate of the plan.
+TEST_F(PluginCandidatesTest, OneMessagePerPlanWithAStripPerCandidate)
+{
+  using frenet_pursuit_controller::CollisionFn;
+  using visualization_msgs::msg::Marker;
+  const auto * fpc =
+    dynamic_cast<const frenet_pursuit_controller::FrenetPursuitController *>(ctrl_.get());
+  ASSERT_NE(fpc, nullptr);
+  const nav_msgs::msg::Path path = straightPath(8.0);
+  ctrl_->setPlan(path);
+  CandidatesListener listener;
+  ASSERT_TRUE(cycleUntilHeard(*ctrl_, listener));
+
+  // A new path: planned in its first cycle, then every 5th.
+  ctrl_->reset();
+  ctrl_->setPlan(path);
+  listener.take();
+  listener.messages.clear();
+  for (int i = 0; i < 10; ++i) {
+    cycleAtTheStart(*ctrl_);
+    listener.take();
+  }
+  EXPECT_EQ(listener.messages.size(), 2u);
+  ASSERT_FALSE(listener.messages.empty());
+
+  // The plan's own count: the library's planner with the plugin's parameters on the same path, the
+  // lane free (39: the end offsets inside the own lane, no borrow in progress).
+  std::vector<frenet_pursuit_controller::Point2> points;
+  for (const auto & ps : path.poses) {
+    points.push_back({ps.pose.position.x, ps.pose.position.y});
+  }
+  frenet_pursuit_controller::ReferenceLine ref;
+  ASSERT_EQ(ref.build(points, fpc->params().reference), "");
+  frenet_pursuit_controller::LaneCorridor corridor;
+  corridor.build(ref, fpc->params().borrow, true);
+  ASSERT_TRUE(corridor.active());
+  frenet_pursuit_controller::FrenetState start;
+  start.s = 0.2;
+  frenet_pursuit_controller::PlanStats stats;
+  const frenet_pursuit_controller::FrenetPlanner planner(fpc->params().planner);
+  planner.plan(ref, start, fpc->params().planner.speed.v_max, ref.length(), CollisionFn(), &stats,
+    &corridor, false);
+  ASSERT_FALSE(stats.own_offsets_only);
+
+  const auto & msg = *listener.messages.back();
+  ASSERT_EQ(static_cast<int>(msg.markers.size()), 1 + stats.candidates);
+  EXPECT_EQ(msg.markers[0].action, Marker::DELETEALL);
+  int chosen = 0;
+  for (std::size_t i = 0; i < msg.markers.size(); ++i) {
+    const Marker & m = msg.markers[i];
+    EXPECT_EQ(m.header.frame_id, "course");
+    EXPECT_EQ(m.header.stamp, msg.markers[0].header.stamp);
+    if (i > 0) {
+      EXPECT_EQ(m.type, Marker::LINE_STRIP);
+      EXPECT_EQ(m.points.size(), 41u);
+      chosen += m.ns == "taken" ? 1 : 0;
+    }
+  }
+  EXPECT_EQ(chosen, 1);
+  std::printf("[plugin candidates] %zu messages in 10 cycles, %d candidates\n",
+    listener.messages.size(), stats.candidates);
 }
 
 // ------------------------------------------------------------------------------------------------

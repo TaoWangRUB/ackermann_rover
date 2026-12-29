@@ -80,6 +80,26 @@ Candidate makeCandidate(
   return c;
 }
 
+/// The candidate as plan() hands it out: base_link's positions from its start up to s_to (at least
+/// one step), step apart, the last one at s_to.
+PlannedCandidate describe(
+  const ReferenceLine & ref, const Trajectory & t, double s_to, double step,
+  CandidateOutcome outcome)
+{
+  PlannedCandidate c;
+  c.outcome = outcome;
+  c.d_end = t.d_end;
+  const double length = std::max(step, s_to - t.s0);
+  // Less a rounding error's part of a step, so a length of n steps gives n + 1 points.
+  const int n = std::max(1, static_cast<int>(std::ceil(length / step - 1e-6)));
+  c.points.reserve(static_cast<std::size_t>(n) + 1);
+  for (int i = 0; i <= n; ++i) {
+    const double s = t.s0 + std::min(length, i * step);
+    c.points.push_back(ref.toCartesian(s, t.d(s)));
+  }
+  return c;
+}
+
 /// True if fails(i) for one of i = 0 .. n, tried from coarse to fine: 0, n, then every
 /// stride-th index with the stride halved each round. A long obstacle or a zone ahead is then
 /// found after a few tries.
@@ -339,7 +359,8 @@ bool FrenetPlanner::slowOutsideOwnLane(
 bool FrenetPlanner::planInCorridor(
   const ReferenceLine & ref, const FrenetState & start, double v_target, double s_path_end,
   const CollisionFn & collides, const CollisionFn & in_band, const LaneCorridor & corridor,
-  bool allow_borrow, PlanStats * stats, Trajectory * out) const
+  bool allow_borrow, PlanStats * stats, Trajectory * out,
+  std::vector<PlannedCandidate> * candidates) const
 {
   SpeedProfile profile;
   profile.build(ref, start.s, start.v, v_target, s_path_end, params_.speed);
@@ -417,17 +438,29 @@ bool FrenetPlanner::planInCorridor(
   int move_out_band_refusals = 0;
   bool found = false;
   std::vector<std::size_t> in_band_only;
+  // For display only: the outcome of each candidate; stays empty when none are collected.
+  std::vector<CandidateOutcome> outcomes;
+  if (candidates != nullptr) {
+    outcomes.assign(cands.size(), CandidateOutcome::kNotWalked);
+  }
+  const auto note = [&](std::size_t i, CandidateOutcome o) {
+      if (candidates != nullptr) {
+        outcomes[i] = o;
+      }
+    };
   // Free of contact, the move-out margin, inside the corridor; then free of the band (found) or
   // kept for the band count.
   const auto valid = [&](std::size_t i) {
       Candidate & c = cands[i];
       if (start_in_own_lane && c.ends_outside && c.traj.max_abs_kappa > move_out_kappa + 1e-9) {
         ++move_out_rejections;
+        note(i, CandidateOutcome::kLimits);
         return false;
       }
       Trajectory & t = c.traj;
       t.profile = c.leaves_own_lane ? capped : profile;
       if (!collisionFree(ref, t, start.s, check_to, collides, &checks)) {
+        note(i, CandidateOutcome::kCollision);
         return false;
       }
       // From inside the own lane to an end inside it: inside the own lane all along. Out of it:
@@ -446,6 +479,7 @@ bool FrenetPlanner::planInCorridor(
       }
       if (!inside) {
         ++rejected;
+        note(i, CandidateOutcome::kCorridor);
         return false;
       }
       if (in_band && !collisionFree(ref, t, start.s, check_to, in_band, &band_checks)) {
@@ -454,6 +488,7 @@ bool FrenetPlanner::planInCorridor(
         // plan (or the rover stops on it) until a way back with the clearance fits.
         if (allow_borrow && !start_in_own_lane && !c.ends_outside) {
           ++way_back_refusals;
+          note(i, CandidateOutcome::kRefusedInBand);
           return false;
         }
         // So must a move out of the own lane: a pass is not started without room for the
@@ -461,11 +496,14 @@ bool FrenetPlanner::planInCorridor(
         // the lane a re-plan does not swap the held move out for one inside the clearance.
         if (start_in_own_lane && c.ends_outside) {
           ++move_out_band_refusals;
+          note(i, CandidateOutcome::kRefusedInBand);
           return false;
         }
         in_band_only.push_back(i);
+        note(i, CandidateOutcome::kFreeInBand);
         return false;
       }
+      note(i, CandidateOutcome::kTaken);
       *out = t;
       return true;
     };
@@ -481,6 +519,7 @@ bool FrenetPlanner::planInCorridor(
       checkLimits(c, ref, start, c.leaves_own_lane ? capped : profile, params_, step);
       ++evaluated;
       if (!c.traj.feasible) {
+        note(i, CandidateOutcome::kLimits);
         continue;
       }
       any_feasible = true;
@@ -541,11 +580,15 @@ bool FrenetPlanner::planInCorridor(
     fine_candidates = static_cast<int>(cands.size() - n_grid);
     std::stable_sort(cands.begin() + static_cast<std::ptrdiff_t>(n_grid), cands.end(),
       [](const Candidate & a, const Candidate & b) {return a.traj.cost < b.traj.cost;});
+    if (candidates != nullptr) {
+      outcomes.resize(cands.size(), CandidateOutcome::kNotWalked);
+    }
     for (std::size_t i = n_grid; i < cands.size() && !found; ++i) {
       Candidate & c = cands[i];
       checkLimits(c, ref, start, capped, params_, step);
       ++evaluated;
       if (!c.traj.feasible) {
+        note(i, CandidateOutcome::kLimits);
         continue;
       }
       ++feasible;
@@ -567,9 +610,15 @@ bool FrenetPlanner::planInCorridor(
         best = i;
       }
     }
+    note(best, CandidateOutcome::kTaken);
     *out = cands[best].traj;
     found = true;
     fine_taken = cands[best].fine;
+  }
+  if (candidates != nullptr) {
+    for (std::size_t i = 0; i < cands.size(); ++i) {
+      candidates->push_back(describe(ref, cands[i].traj, check_to, step, outcomes[i]));
+    }
   }
   if (stats) {
     stats->evaluated = evaluated;
@@ -592,13 +641,16 @@ bool FrenetPlanner::planInCorridor(
 Trajectory FrenetPlanner::plan(
   const ReferenceLine & ref, const FrenetState & start, double v_target, double s_path_end,
   const CollisionFn & collides, PlanStats * stats, const LaneCorridor * corridor,
-  bool allow_borrow, const CollisionFn & in_band) const
+  bool allow_borrow, const CollisionFn & in_band, std::vector<PlannedCandidate> * candidates) const
 {
+  if (candidates != nullptr) {
+    candidates->clear();
+  }
   if (corridor != nullptr && corridor->active()) {
     Trajectory t;
     PlanStats in_corridor;
     if (planInCorridor(ref, start, v_target, s_path_end, collides, in_band, *corridor,
-      allow_borrow, &in_corridor, &t))
+      allow_borrow, &in_corridor, &t, candidates))
     {
       if (stats) {
         *stats = in_corridor;
@@ -609,7 +661,7 @@ Trajectory FrenetPlanner::plan(
     // end offsets as without a corridor, which ends in the obstacle stop if the lane is blocked,
     // and before the road's edge if that plan would leave the road.
     PlanStats own;
-    t = planOwnOffsets(ref, start, v_target, s_path_end, collides, &own, corridor);
+    t = planOwnOffsets(ref, start, v_target, s_path_end, collides, &own, corridor, candidates);
     if (t.obstacle_stop) {
       // The own lane is blocked: down to the borrow speed at decel_max for as long as it stays
       // blocked, so a pass can start at that speed once the block is confirmed.
@@ -627,12 +679,13 @@ Trajectory FrenetPlanner::plan(
     }
     return t;
   }
-  return planOwnOffsets(ref, start, v_target, s_path_end, collides, stats, nullptr);
+  return planOwnOffsets(ref, start, v_target, s_path_end, collides, stats, nullptr, candidates);
 }
 
 Trajectory FrenetPlanner::planOwnOffsets(
   const ReferenceLine & ref, const FrenetState & start, double v_target, double s_path_end,
-  const CollisionFn & collides, PlanStats * stats, const LaneCorridor * road) const
+  const CollisionFn & collides, PlanStats * stats, const LaneCorridor * road,
+  std::vector<PlannedCandidate> * candidates) const
 {
   SpeedProfile profile;
   profile.build(ref, start.s, start.v, v_target, s_path_end, params_.speed);
@@ -671,10 +724,30 @@ Trajectory FrenetPlanner::planOwnOffsets(
       return a.traj.cost < b.traj.cost;
     });
 
+  // For display only: the outcome of each candidate; stays empty when none are collected.
+  std::vector<CandidateOutcome> outcomes;
+  if (candidates != nullptr) {
+    for (const Candidate & c : cands) {
+      outcomes.push_back(
+        c.traj.feasible ? CandidateOutcome::kNotWalked : CandidateOutcome::kLimits);
+    }
+  }
+  const auto hand_out = [&](std::size_t taken, CandidateOutcome as) {
+      if (candidates == nullptr) {
+        return;
+      }
+      outcomes[taken] = as;
+      const double to = std::min(start.s + params_.collision_check_length_m, s_path_end);
+      for (std::size_t i = 0; i < cands.size(); ++i) {
+        candidates->push_back(describe(ref, cands[i].traj, to, step, outcomes[i]));
+      }
+    };
+
   if (road != nullptr && !road->active()) {
     road = nullptr;
   }
   if (!collides && road == nullptr) {
+    hand_out(0, CandidateOutcome::kTaken);
     Trajectory t = cands.front().traj;
     t.profile = profile;
     return t;
@@ -700,7 +773,11 @@ Trajectory FrenetPlanner::planOwnOffsets(
       if (stats) {
         stats->collision_checks = checks;
       }
+      hand_out(i, CandidateOutcome::kTaken);
       return t;
+    }
+    if (candidates != nullptr) {
+      outcomes[i] = on_road ? CandidateOutcome::kCorridor : CandidateOutcome::kCollision;
     }
     // Rejected; remember the one that gets furthest (feasible ones sort first).
     if (sc > best_s + 1e-6) {
@@ -714,6 +791,7 @@ Trajectory FrenetPlanner::planOwnOffsets(
   }
   // Every candidate collides (or leaves the road): take the one that gets furthest and stop
   // before the obstacle.
+  hand_out(best, CandidateOutcome::kTakenStop);
   Trajectory t = cands[best].traj;
   t.obstacle_stop = true;
   t.s_collision = best_s;
