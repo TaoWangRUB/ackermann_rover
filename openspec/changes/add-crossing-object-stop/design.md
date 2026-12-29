@@ -127,10 +127,11 @@ A stop line ends 0.6 s (`hold_s`) after its object enters the band, a walker at 
 to cross it. So a track that passed D3's approach test, whether or not it set a line, is followed on over
 the road, the band included: in each scan the group of hits nearest to its expected place (within
 `match_m`) carries it on; the slope of the group's middle over `window_s` is its speed across the lane;
-unseen, it moves on at its last speed. It holds a pass while its far end is in the oncoming lane or it
-moves towards that lane. It is dropped when its rear is beyond the oncoming lane's outer edge, when it
+unseen, it moves on at its last speed. It holds a pass while its far end is beyond the band on the oncoming
+side (the padded footprint's half width from the lane centre, 0.158 m; the oncoming lane's edge is at
+0.20 m) or it moves towards that lane. It is dropped when its rear is beyond the oncoming lane's outer edge, when it
 has left the own lane on the outer side, when base_link has passed it, or when it stands and has not been
-seen for `horizon_s`. Not moving for `hold_s` it stands, and holds a pass only in the oncoming lane.
+seen for `horizon_s`. Not moving for `hold_s` it stands, and holds a pass only with its far end beyond the band.
 No new parameter. Every object followed counts, not only those within the pass's length: the watch
 reaches 2.5 m.
 
@@ -150,6 +151,34 @@ Limits, what the watch cannot see or does not do:
 - A pass already begun, or waiting at its commit point, is not stopped by it; the collision check and the
   stop lines act there.
 - A false approach track delays a pass until it is dropped.
+- The hold has no time limit of its own (2026-12-29, after the review of D7's code). An object that
+  crossed and stands with its far end beyond the band holds a pass for as long as a scan shows it, and
+  `horizon_s` (3 s) after the last one (test `StandingWithItsFarEndBeyondTheBandHoldsAPassWhileItIsSeen`,
+  125 s). What ends the wait is add-lane-borrow-pass D19's limit (`borrow_wait_limit_s`, 120 s: the goal
+  ends with 107).
+- A walker lost right beside a standing box (the box's nearest hit within `match_m`, 0.15 m, of where the
+  walker should be) hands its place to the box (test `BoxTakenForTheWalkerItHidesHoldsAPassByItsOwnPlace`,
+  a box 0.10 m deep, the walker 0.02 m behind it). With the box's far edge beyond the band the box holds
+  the pass for as long as it is seen, though the walker is gone. With its far edge inside the band the
+  hold ends while the walker is still crossing behind it (3.2 s; it leaves the road at 7.3 s). A box
+  0.20 m deep is not taken for the walker.
+- A slow walker cut off by the field's edge or hidden by a box is fitted at about half its speed (the
+  middle of what is still seen). Below about 0.12 m/s it then counts as standing and the hold can end
+  with it on the road: behind a 0.20 m box in the own lane, at 0.07 to 0.10 m/s, 7.7 to 11.5 s too early,
+  before it has crossed the own lane; at the field's edge only for a thin one (0.02 m deep), up to 2.7 s
+  too early (0.07 m/s). This is the one gap here that errs towards starting a pass. Not built (lead,
+  2026-12-29): the rule would have to know which end of an object is cut off, and something wholly hidden
+  behind the box is forgotten after `horizon_s` in any case, so the general answer (something went behind
+  the box and has not come out) needs a design of its own. The scenarios' walker (a 0.10 m box at
+  0.15 m/s) is held until it is off the road, at 0.07 to 0.15 m/s, 0.6 and 0.9 m ahead: its side is seen
+  last and moves at its true speed. At 0.12 and 0.15 m/s no hold ended early; some ended late (up to
+  1.9 s; 5.1 s behind an off-centre box). Tests `SlowWalkerWithASideIsHeldUntilItHasLeftTheRoad` and,
+  not passing, `DISABLED_SlowWalkerWithoutASideIsHeldUntilItHasLeftTheRoad`.
+- An object that comes in beyond the path's end gets its stop line 0.05 m before the end, not at its
+  place (seen up to about 0.5 m beyond): the rover stops short of its goal until the line is gone, also
+  for one the footprint at the goal would not reach (test
+  `DISABLED_WalkerBeyondThePathsEndDoesNotStopTheRoverShortOfIt`; present before D7, errs towards
+  stopping).
 
 ### As built (2026-12-12, deviations found in the simulator and the review)
 

@@ -676,11 +676,16 @@ TEST_F(RunOutClosedLoop, BorrowingOnWithTheDefaultSightWaitsForTheWalker)
   }
 }
 
-// FINDING (2026-12-22, not diagnosed): the same with the walker started 4.00 m ahead, period 0.1 s:
-// in 2 of 3 seeds a borrow starts as the line goes and the outline then leaves the road (0.66 m
-// left and 0.22 m right of the lane centre; 0.50 and 0.63 m, no goal), the walker 0.18 m away.
-// None in the other 70 of the 72 runs at that latency.
-TEST_F(RunOutClosedLoop, DISABLED_BorrowingOnWithTheDefaultSightStaysOnTheRoad)
+// The same with the walker started 4.00 m ahead, period 0.1 s. On 2026-12-22 a borrow started here
+// in 2 of 3 seeds as the line went, was given up at the lane's edge, and the outline then left the
+// road (0.66 m left and 0.22 m right of the lane centre; 0.50 and 0.63 m, no goal). Since D7 no
+// borrow starts while the walker is on the road, and the runs stay in the lane: this case guards
+// that, not the cause of the swing. The cause (2026-12-28, add-crossing-object-stop task 4.8) is
+// still there: at 2.0 m/s with the period 0.1 s the yaw acceleration the velocity smoother lets
+// through (3.2 rad/s^2, delay chain above) is less than the lane tracking asks for, and a sideways
+// error of about 0.04 m or more grows; with that limit taken out all three seeds of 2026-12-22
+// stayed on the road.
+TEST_F(RunOutClosedLoop, BorrowingOnWithTheDefaultSightStaysOnTheRoad)
 {
   for (const unsigned seed : {1u, 2u, 3u}) {
     Crossing sc = borrowCrossing(1.0, 4.0);

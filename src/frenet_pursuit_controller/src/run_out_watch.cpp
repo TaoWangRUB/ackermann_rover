@@ -102,7 +102,12 @@ bool RunOutWatch::project(double x, double y, double * s, double * d) const
       continue;
     }
     const double u = ((x - r[i].x) * vx + (y - r[i].y) * vy) / l2;
-    // Beyond the ends of the reference: not on it.
+    // Beyond the ends of the reference the end segment is left out. With three stations or more
+    // the segment beside it then takes the point, held at its end: a point behind base_link gets
+    // the second station, one beyond the path's end the last but one (its distance is still that
+    // from the line). Only a reference of two stations returns false. evaluate() uses no track
+    // whose last place is at most the footprint's front ahead; the crossing objects ask
+    // behindBase().
     if ((i == 0 && u < 0.0) || (i + 2 == r.size() && u > 1.0)) {
       continue;
     }
@@ -118,6 +123,19 @@ bool RunOutWatch::project(double x, double y, double * s, double * d) const
     }
   }
   return found;
+}
+
+bool RunOutWatch::behindBase(const Point2 & q) const
+{
+  const auto & r = c_.reference;
+  double s = 0.0, d = 0.0;
+  if (project(q.x, q.y, &s, &d) && s > r[1].s + 1e-9) {
+    return false;   // beside a later part of the path (one that turns back): ahead
+  }
+  const double vx = r[1].x - r[0].x;
+  const double vy = r[1].y - r[0].y;
+  const double l = std::max(1e-12, std::hypot(vx, vy));
+  return r[0].s + ((q.x - r[0].x) * vx + (q.y - r[0].y) * vy) / l < c_.s_base;
 }
 
 void RunOutWatch::pointAt(double s, Point2 * p, Point2 * n) const
@@ -165,12 +183,17 @@ void RunOutWatch::addScan(double t, double sx, double sy, double syaw, const Sca
   const std::size_t n = rays.ranges.size();
   // The ray before (or after) ray k returns something in front of its hit at range r (more than
   // edge_m nearer) or nothing measurable (too near for the sensor), or ray k lies at the field's
-  // edge (its first or last three rays): part of the object may be hidden there.
+  // edge (its first or last three rays): part of the object may be hidden there. One ray alone
+  // without a value (NaN) says nothing: depthimage_to_laserscan leaves the bins empty that no image
+  // column falls into (single ones, about the image's middle), so the ray behind it is asked.
   const auto hides = [&](std::size_t k, bool before, double r) {
       if (before ? k <= 2 : k + 3 >= n) {
         return true;
       }
-      const double rj = static_cast<double>(rays.ranges[before ? k - 1 : k + 1]);
+      double rj = static_cast<double>(rays.ranges[before ? k - 1 : k + 1]);
+      if (std::isnan(rj)) {
+        rj = static_cast<double>(rays.ranges[before ? k - 2 : k + 2]);
+      }
       return std::isnan(rj) || rj < rays.range_min || rj < r - p_.edge_m;
     };
   std::size_t last_k = 0;
@@ -555,8 +578,9 @@ void RunOutWatch::evaluateCrossers(double t_now)
     const bool left_road = e_near > c_.road_half_width;
     const bool left_own_lane = e_far < -c_.half_width && v <= 0.0;
     const bool lost = stands && t_now - x.t_seen > p_.horizon_s;
-    // The reference starts at base_link: what is not on it any more is behind the rover.
-    if (!on_reference || left_road || left_own_lane || lost) {
+    // base_link has passed it: both ends of what was last seen of it are behind.
+    const bool passed = behindBase(extents.back().right) && behindBase(extents.back().left);
+    if (!on_reference || passed || left_road || left_own_lane || lost) {
       crossers_.erase(crossers_.begin() + static_cast<std::ptrdiff_t>(i));
       crosser_extents_.erase(crosser_extents_.begin() + static_cast<std::ptrdiff_t>(i));
       continue;

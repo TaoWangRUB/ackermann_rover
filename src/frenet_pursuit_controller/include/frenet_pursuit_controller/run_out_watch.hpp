@@ -27,15 +27,16 @@
 //   visible hit moves with the cut, not with the object: a group is not used when a hit within
 //   edge_m of the range limit lies more than edge_tolerance_m nearer to the lane than the place
 //   (the nearest hit short of it), or when its first or last hit, next to a ray that returns
-//   something more than edge_m in front of it, nothing measurable or lies at the field's edge (the
-//   first and last three rays), is within edge_tolerance_m as near to the lane as the place: there
-//   the object may go on towards the lane behind the cut (simulator 2026-12-12: course markers,
-//   0.20 m boards 0.50 m from the lane centre, turned to it, came in at 0.3-0.4 m/s while they
-//   entered the 2.5 m range, and on a curve while the shadow of a car the rover followed moved
-//   across them). Where the cut lies on the side away from the lane, the place is a true extreme:
-//   a walker stepping out from behind a parked van is followed while the van still hides its far
-//   side; a face parallel to the lane, whose nearest hit falls anywhere along it with the depth
-//   noise, stays in view.
+//   something more than edge_m in front of it, nothing measurable (nearer than range_min, or two
+//   rays in a row without a value; a single one is a bin the converter left empty and the ray
+//   behind it is asked) or lies at the field's edge (the first and last three rays), is within
+//   edge_tolerance_m as near to the lane as the place: there the object may go on towards the lane
+//   behind the cut (simulator 2026-12-12: course markers, 0.20 m boards 0.50 m from the lane
+//   centre, turned to it, came in at 0.3-0.4 m/s while they entered the 2.5 m range, and on a curve
+//   while the shadow of a car the rover followed moved across them). Where the cut lies on the side
+//   away from the lane, the place is a true extreme: a walker stepping out from behind a parked van
+//   is followed while the van still hides its far side; a face parallel to the lane, whose nearest
+//   hit falls anywhere along it with the depth noise, stays in view.
 // - Groups are matched from scan to scan to the track whose last place is nearest (within
 //   match_m). A track keeps its places (costmap frame) of the last window_s, in the order of the
 //   scans' times also when a scan is given after a newer one (the plugin tries a scan whose
@@ -67,9 +68,13 @@
 //   scan the group of hits on the road nearest to where it should be by now (within match_m)
 //   carries its place on, and the slope of that place's middle over window_s is its speed across
 //   the lane. While no hit shows it, it is carried on at its last speed. It holds a pass
-//   (crossingAhead()) while it is in the oncoming lane or moving towards it, until its rear has
-//   left the road on the far side or it is behind base_link. One that has not moved across for
-//   hold_s stands: it holds a pass only in the oncoming lane itself.
+//   (crossingAhead()) while it moves towards the oncoming lane or its far end is beyond the band
+//   on that side (the footprint's half width from the lane centre, so already a little before the
+//   oncoming lane's edge: 0.158 m against 0.20 m here), until its rear has left the road on the far
+//   side or base_link has passed it. One that has not moved across for hold_s stands: it holds a
+//   pass only with its far end beyond the band, then for as long as a scan shows it (no time limit
+//   here; the caller's wait limit, borrow.wait_limit_s, ends the wait) and horizon_s after the
+//   last one. A standing thing whose hits it was taken for (within match_m) counts the same.
 #ifndef FRENET_PURSUIT_CONTROLLER__RUN_OUT_WATCH_HPP_
 #define FRENET_PURSUIT_CONTROLLER__RUN_OUT_WATCH_HPP_
 
@@ -173,7 +178,7 @@ struct RunOutCrosser
   double speed_mps{0.0};      ///< across the lane (left positive)
   double t_seen{0.0};         ///< the last scan that showed it
   double t_moving{0.0};       ///< the last scan that showed it moving across
-  bool holds_pass{false};     ///< in the oncoming lane or moving towards it
+  bool holds_pass{false};     ///< beyond the band on the oncoming side, or moving towards it
 };
 
 /// The lines this cycle set and dropped.
@@ -211,8 +216,8 @@ public:
   const std::vector<RunOutStrip> & strips() const {return strips_;}
   /// The crossing objects followed at the last evaluate().
   const std::vector<RunOutCrosser> & crossers() const {return crossers_;}
-  /// One of them is in the oncoming lane or moving towards it, ahead of base_link: no pass may
-  /// start now.
+  /// One of them reaches beyond the band on the oncoming side or moves towards it, and base_link
+  /// has not passed it: no pass may start now.
   bool crossingAhead() const;
   /// The polygon (costmap frame, vertices in order) touches a stop line or a strip.
   bool touches(const std::vector<Point2> & polygon) const;
@@ -248,9 +253,12 @@ private:
     Point2 p;
     double d;
   };
-  /// Station and signed lateral offset (left positive) of (x, y) on the cycle's reference; false
-  /// beyond its ends.
+  /// Station and signed lateral offset (left positive) of (x, y) on the cycle's reference. Beyond
+  /// its ends the station is that of the second or the last but one station (false only with a
+  /// reference of two stations): behindBase() tells what base_link has passed.
   bool project(double x, double y, double * s, double * d) const;
+  /// (x, y) lies behind base_link, along the reference's first segment.
+  bool behindBase(const Point2 & q) const;
   /// The reference's point and unit normal (left) at s.
   void pointAt(double s, Point2 * p, Point2 * n) const;
   /// D20: the strip of a track that closes on the rover in the oncoming lane (set or refreshed).

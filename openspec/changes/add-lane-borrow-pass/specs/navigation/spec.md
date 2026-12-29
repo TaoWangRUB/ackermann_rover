@@ -225,7 +225,7 @@ With `lane_borrow` true, when a plan finds the own lane blocked by an obstacle (
 - **THEN** the rover SHALL stop where it stops without borrowing
 
 #### Scenario: The wait point lies just behind the rover
-- **WHEN** a blockage becomes the first contact while the wait point for it lies less than one costmap cell behind the nearest station the rover can stop at
+- **WHEN** a blockage becomes the first contact while the wait point for it lies at most one costmap cell behind the nearest station the rover can stop at
 - **THEN** the rover SHALL stop at that nearest station and wait there; with the wait point more than one cell behind it SHALL stop as before
 
 ### Requirement: The wait before a blocked lane holds

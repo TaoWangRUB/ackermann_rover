@@ -6,6 +6,7 @@
 // frame is the course frame unless a case moves the reference (a correction of the localisation).
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -48,6 +49,11 @@ struct Case
   double stop_at{-1.0};
   /// Depth noise: a normal error of this standard deviation on every return (0: none).
   double range_noise_m{0.0};
+  /// The time between two scans (the camera's 30 Hz; the simulator's /scan came at 17-23 Hz of
+  /// simulation time in the runs recorded 2026-12-22).
+  double scan_period_s{1.0 / 30.0};
+  /// NaN in the bins depthimage_to_laserscan leaves empty (emptyBins()).
+  bool empty_bins{false};
   /// D20: the cycle names the oncoming lane's side (left), lane geometry of the hall.
   bool oncoming{false};
   /// The plugin's scan queue (markQueuedScans in frenet_pursuit_controller.cpp): a queued scan
@@ -96,12 +102,44 @@ struct Out
 
 const obstacles::Footprint kFp = obstacles::footprint();
 
+/// The rays of the simulator's /scan that no column of the depth image falls into:
+/// depthimage_to_laserscan (2.5.1) starts every range as NaN and writes one bin per image column;
+/// 640 columns of a pinhole camera (80 deg wide) into 640 bins of equal angle leave single bins
+/// empty about the image's middle, where a column spans more than a bin. The converter's own index
+/// arithmetic with the angles of the simulator's scan. It gives 44; the recorded scans have 45, the
+/// same ones but for one (artifacts/ai/open-tasks-sim/wp1d/2_scan_sim.txt, not in git).
+const std::vector<std::size_t> & emptyBins()
+{
+  static const std::vector<std::size_t> empty = [] {
+      std::vector<bool> filled(640, false);
+      const double fx = 320.0 / std::tan(40.0 * M_PI / 180.0);
+      const double angle_min = -0.6965892314910889;
+      const double increment = 0.002182659227401018;
+      for (int u = 0; u < 640; ++u) {
+        const int i = static_cast<int>((-std::atan2(u - 320.0, fx) - angle_min) / increment);
+        if (i >= 0 && i < 640) {
+          filled[static_cast<std::size_t>(i)] = true;
+        }
+      }
+      std::vector<std::size_t> e;
+      for (std::size_t i = 0; i < filled.size(); ++i) {
+        if (!filled[i]) {
+          e.push_back(i);
+        }
+      }
+      return e;
+    }();
+  return empty;
+}
+
 Out run(const Case & c)
 {
   ReferenceLine ref;
   EXPECT_TRUE(ref.build(hall::routePath(c.route), ReferenceLineParams{}).empty());
   RunOutWatch watch(c.params);
-  camera::CameraModel cam;
+  camera::CameraParams camera_params;
+  camera_params.scan_period_s = c.scan_period_s;
+  camera::CameraModel cam(camera_params);
   Out out;
   double s = c.s_start;
   double v = c.v;
@@ -129,6 +167,11 @@ Out run(const Case & c)
     if (cam.due(t)) {
       cam.scan(t, base, c.boxes(t));
       queued.push_back({t, cam.sensor(), cam.rays(), 0});
+      if (c.empty_bins) {
+        for (const std::size_t i : emptyBins()) {
+          queued.back().rays.ranges.at(i) = std::numeric_limits<float>::quiet_NaN();
+        }
+      }
       if (c.range_noise_m > 0.0) {
         for (auto & r : queued.back().rays.ranges) {
           if (std::isfinite(r)) {
@@ -565,7 +608,8 @@ namespace
 {
 
 /// The watch driven by hand, for the cases that ask for the lines at chosen times: the rover
-/// stands at station s of the straight lane. give(t) starts a cycle and gives the watch the
+/// stands at station s of the straight lane (from t_go on it drives at v).
+/// give(t) starts a cycle and gives the watch the
 /// camera's scans due up to t (one every 1/30 s from time 0, none after scans_until; the boxes
 /// where they are at each scan's time); ask(t) asks for the lines at t.
 struct ByHand
@@ -579,13 +623,17 @@ struct ByHand
     EXPECT_TRUE(ref.build(hall::routePath(straightLane()), ReferenceLineParams{}).empty());
   }
 
+  /// base_link's station at time t.
+  double station(double t) const {return s + v * std::max(0.0, t - t_go);}
+
   void give(double t)
   {
     RunOutCycle cy;
-    cy.reference = frenet_pursuit_controller::runOutReference(ref, s, s + 3.0, 0.05, 0.0, 0.0,
-        0.0);
-    cy.s_base = s;
-    cy.v = 0.0;
+    const double s_now = station(t);
+    cy.reference = frenet_pursuit_controller::runOutReference(ref, s_now, s_now + 3.0, 0.05, 0.0,
+        0.0, 0.0);
+    cy.s_base = s_now;
+    cy.v = t >= t_go ? v : 0.0;
     cy.front = kFp.front;
     cy.rear = kFp.rear;
     cy.half_width = kFp.half_width;
@@ -595,10 +643,10 @@ struct ByHand
       cy.road_half_width = 1.5 * 0.40 + 0.02;
     }
     watch.beginCycle(cy);
-    const auto q = ref.at(s);
     for (double ts = next_scan / 30.0; ts <= t + 1e-9 && ts <= scans_until + 1e-9;
       ts = ++next_scan / 30.0)
     {
+      const auto q = ref.at(station(ts));
       cam.scan(ts, Pose2{q.x, q.y, q.theta}, boxes(ts));
       watch.addScan(ts, cam.sensor().x, cam.sensor().y, cam.sensor().yaw, cam.rays());
       t_newest_scan = ts;
@@ -614,6 +662,8 @@ struct ByHand
   RunOutWatch watch;
   double scans_until{1e9};
   bool oncoming{false};   ///< the cycle names the oncoming lane's side (left), as Case::oncoming
+  double v{0.0};          ///< the rover's speed from t_go on
+  double t_go{0.0};
   double t_newest_scan{-1.0};
 
 private:
@@ -779,6 +829,103 @@ std::function<std::vector<obstacles::Rect>(double)> walkerInside(
 
 }  // namespace
 
+// The bins the converter leaves empty (emptyBins()): single NaN rays in every scan of the
+// simulator. Such a ray says nothing about what is beside a group; taken as something that hides
+// the object it dropped the walker's group in every scan in which its lane-side end lay next to
+// one, and at the simulator's scan rates too few places were left (the finding of 2026-12-22,
+// add-crossing-object-stop 4.8: "rays without a return as NaN"). The spec's walker from both sides,
+// from 0.20 to 0.30 m beside the band (where its end falls among the bins depends on the gap), at
+// the camera's rate and those of the simulator's /scan: a line before it is in the band, at least
+// 1.5 m ahead.
+TEST(RunOutWatch, WalkerGetsALineInTimeWithTheConvertersEmptyBins)
+{
+  ASSERT_EQ(emptyBins().size(), 44u);
+  for (const double hz : {30.0, 23.0, 20.0, 17.2}) {
+    int runs = 0;
+    int none = 0;
+    int late = 0;
+    double least = std::numeric_limits<double>::infinity();
+    for (const double side : {1.0, -1.0}) {
+      for (int g = 0; g <= 20; ++g) {
+        for (const double period : {0.05, 0.1}) {
+          Case c;
+          c.route = straightLane();
+          c.s_start = 1.8;
+          c.period = period;
+          c.scan_period_s = 1.0 / hz;
+          c.empty_bins = true;
+          const auto w = walker(5.0, 0.20 + 0.005 * g, 0.15);
+          c.boxes = [w, side](double t) {
+              auto b = w(t);
+              b[0].cy *= side;
+              return b;
+            };
+          c.t_end = 1.4;
+          const Out o = run(c);
+          ++runs;
+          if (o.t_first_line < 0.0) {
+            ++none;
+            continue;
+          }
+          EXPECT_GT(o.gap_at_line, 0.0);
+          least = std::min(least, o.ahead_at_line);
+          late += o.ahead_at_line < 1.5 ? 1 : 0;
+        }
+      }
+    }
+    std::printf("[run-out watch] empty bins, %.1f Hz: %d runs, %d without a line, %d with a line "
+      "less than 1.5 m ahead, least %.2f m\n", hz, runs, none, late, least);
+    SCOPED_TRACE(hz);
+    EXPECT_EQ(none, 0);
+    EXPECT_EQ(late, 0);
+  }
+}
+
+// The other side of it: with the empty bins at the simulator's rates the shadow of a car ahead
+// still hides the markers behind it (MarkersBehindACarAheadGiveNoLine) and a board beside the lane
+// stays a standing one: no line.
+TEST(RunOutWatch, StandingThingsGiveNoLineWithTheConvertersEmptyBins)
+{
+  const auto arc = hall::route({"loop/F2"});
+  ReferenceLine ref;
+  ASSERT_TRUE(ref.build(hall::routePath(arc), ReferenceLineParams{}).empty());
+  const auto marker = [](double x, double y, double facing_deg) {
+      return obstacles::box(x, y, (facing_deg + 90.0) * M_PI / 180.0, 0.20, 0.02);
+    };
+  const std::vector<obstacles::Rect> markers = {marker(3.77, 2.38, -63.9),
+    marker(3.11, 2.63, -49.0), marker(4.71, -1.55, -161.0), marker(5.04, -0.92, -145.9)};
+  for (const double hz : {30.0, 23.0, 20.0, 17.2}) {
+    for (const double gap : {1.5, 2.0, 2.5}) {
+      Case c;
+      c.route = arc;
+      c.v = 0.5;
+      c.t_end = 14.0;
+      c.scan_period_s = 1.0 / hz;
+      c.empty_bins = true;
+      c.boxes = [ref, markers, gap](double t) {
+          auto b = markers;
+          const auto q = ref.at(gap + 0.15 + 0.5 * t);
+          b.push_back(obstacles::box(q.x, q.y, q.theta, 0.30, 0.20));
+          return b;
+        };
+      SCOPED_TRACE(testing::Message() << "markers, " << hz << " Hz, car " << gap << " m ahead");
+      EXPECT_EQ(run(c).lines_set, 0);
+    }
+    for (const double y : {-0.50, -0.35, 0.35, 0.50}) {
+      Case c;
+      c.route = straightLane();
+      c.t_end = 2.4;
+      c.scan_period_s = 1.0 / hz;
+      c.empty_bins = true;
+      c.boxes = [y](double) {
+          return std::vector<obstacles::Rect>{obstacles::box(5.0, y, M_PI / 2.0, 0.20, 0.02)};
+        };
+      SCOPED_TRACE(testing::Message() << "board at " << y << " m, " << hz << " Hz");
+      EXPECT_EQ(run(c).lines_set, 0);
+    }
+  }
+}
+
 // A pole nearer the lane than the walker (DISABLED: the rule hides the walker; kept as the
 // measure, see below). The spec's walker (WalkerSetsALineWithinItsWindow) with a 0.05 m pole on
 // the centre line (0.20 m from the lane centre), 0.8, 0.6 and 0.4 m before it. As the rover comes
@@ -800,6 +947,14 @@ std::function<std::vector<obstacles::Rect>(double)> walkerInside(
 // git): the step in range to the pole is what holds the line back, not the part of the walker
 // it hides. The rule and its constants are not changed here: they were set from simulator runs
 // of false stops (run_out_watch.hpp), which this workspace cannot repeat.
+//
+// Measured again 2026-12-28 (container; the footprint's half width now 0.108 m, so the walker
+// starts 0.02 m farther out): 0.8 m before: 1.22-1.30 m ahead, 0.6 m: 1.02 m, 0.4 m: 1.99-2.04 m
+// (enough). A limit of the rule: the pole covers the walker's lane-side corner until 0.60 s (0.8 m)
+// and from 0.43 to 0.73 s (0.6 m), and min_time_s (0.25 s) starts anew behind it. Without the rule
+// the markers behind a car ahead give false lines (MarkersBehindACarAheadGiveNoLine: 4 at 1.5 m
+// and 4 at 2.0 m); a window of 0.55 s gives 1.43-1.46 m for the pole at 0.6 m, nothing better at
+// 0.8 m.
 TEST(RunOutWatch, DISABLED_WalkerBehindAPoleNearerTheLaneGetsALineInTime)
 {
   for (const double before : {0.8, 0.6, 0.4}) {
@@ -887,6 +1042,14 @@ TEST(RunOutWatch, WalkerInsideTheCurveGetsALineInTime)
 // 0.85-0.90 s, 0.89-1.07 m ahead: not the rule's doing, the field's width (+-40 deg) on the
 // tighter curve. The shortfall is 0.08 m against a bound that is arithmetic, not a measure
 // (stopNeeds()). At 2.0 m/s from 3.2 m (a scratch run): 1.05 m ahead, 1.44 m needed.
+//
+// Measured again 2026-12-28 (container; the footprint's half width now 0.108 m, so the walker
+// starts 0.02 m farther inside the curve): no line at all. The field's edge lies on the walker from
+// its first return (0.67 s) until it is out of view (1.10 s), so the rule drops it in every scan;
+// without the rule the line comes at 0.98-1.00 s, 0.86-0.89 m ahead, too late as well. With the
+// walker 0.02 m nearer the lane the numbers of 2026-12-22 come back. A limit of the camera's field:
+// at +-43.5 deg the line comes 1.15-1.22 m ahead, at +-40 deg driving slower (1.2 to 0.6 m/s, the
+// walker again 1.6 s ahead) gives none.
 TEST(RunOutWatch, DISABLED_WalkerInsideTheTighterCurveGetsALineInTime)
 {
   const auto arc = hall::route({"loop/B2"});
@@ -1119,5 +1282,284 @@ TEST(RunOutWatchCrossing, NothingHeldWithoutTheOncomingSideOrForAStandingBox)
       SCOPED_TRACE(v);
       EXPECT_EQ(oncomingRun(v, crossingWalker(3.5, y, 0.0), 0.05).crossing_cycles, 0);
     }
+  }
+}
+
+// The rover drives past the crosser in its own lane (1.0 m/s, from when the walker is 0.05 m clear
+// of the band): the pass is held until base_link has passed it and free from then on, with the
+// walker still on the road. Walking on at 0.15 and 0.07 m/s, and standing in the oncoming lane.
+// Before 2026-12-28 the crosser stayed: project() never says that a point is behind.
+TEST(RunOutWatchCrossing, WalkerThatBaseLinkHasPassedHoldsNoPass)
+{
+  struct S
+  {
+    const char * name;
+    double u;
+    double y_stop;   ///< its centre stops here
+  };
+  const double y_clear = kFp.half_width + 0.05 + 0.05;
+  for (const S & sc : {S{"walks on at 0.15 m/s", 0.15, 1e9}, S{"walks on at 0.07 m/s", 0.07, 1e9},
+      S{"stands in the oncoming lane", 0.15, 0.32}})
+  {
+    SCOPED_TRACE(sc.name);
+    ByHand h(3.0, crossingWalker(4.2, -0.42, sc.u, (sc.y_stop + 0.42) / sc.u));
+    h.oncoming = true;
+    h.v = 1.0;
+    h.t_go = (std::min(y_clear, sc.y_stop) + 0.42) / sc.u;
+    const double t_left = sc.y_stop < 1.0 ? 1e9 : (0.42 + 0.62 + 0.05) / sc.u;
+    double t_first = -1.0;
+    double t_last = -1.0;
+    double t_passed = -1.0;
+    for (int n = 0; n * 0.05 <= h.t_go + 6.0; ++n) {
+      const double t = n * 0.05;
+      h.cycle(t);
+      const bool held = h.watch.crossingAhead();
+      t_first = held && t_first < 0.0 ? t : t_first;
+      t_last = held ? t : t_last;
+      // The walker's box: x 4.15 .. 4.25.
+      if (t_first >= 0.0 && h.station(t) < 4.15) {
+        EXPECT_TRUE(held) << "at " << t;
+      }
+      if (h.station(t) > 4.25) {
+        t_passed = t_passed < 0.0 ? t : t_passed;
+        EXPECT_FALSE(held) << "at " << t;
+        EXPECT_TRUE(h.watch.crossers().empty()) << "at " << t;
+      }
+    }
+    std::printf("[run-out crossing] driven past, %s: held %.2f-%.2f s, base_link past it at "
+      "%.2f s, it is off the road at %.2f s\n", sc.name, t_first, t_last, t_passed, t_left);
+    ASSERT_GE(t_first, 0.0);
+    ASSERT_GE(t_passed, 0.0);
+    EXPECT_LT(t_passed, t_left);
+  }
+}
+
+// What the tracks do with a kept place that is behind base_link (project() puts it on the
+// reference's second station, 0.05 m ahead): nothing. A walker comes in beside the band and is
+// passed before it is in it, a car comes towards the rover in the oncoming lane: every line lies at
+// the walker, every strip ends at the car, both only while the object is ahead of the footprint's
+// front.
+TEST(RunOutWatch, PassedObjectSetsNoLineOrStrip)
+{
+  for (const double v : {0.5, 1.0, 2.0}) {
+    SCOPED_TRACE(v);
+    const double x = 3.0 + 2.6;
+    const double u = 0.15;
+    // Still 0.03 m beside the band when base_link has passed it.
+    const double y0 = -(kFp.half_width + 0.03 + 0.05 + u * 2.65 / v);
+    ByHand h(3.0, [&](double t) {
+        return std::vector<obstacles::Rect>{obstacles::box(x, y0 + u * t, 0.0, 0.10, 0.10),
+        obstacles::box(x + 1.0 - 0.5 * t, 0.40, 0.0, 0.30, 0.20)};
+      });
+    h.oncoming = true;
+    h.v = v;
+    int lines = 0;
+    int strips = 0;
+    double last_line_ahead = 1e9;
+    double last_strip_ahead = 1e9;
+    for (int n = 0; n * 0.05 <= 2.7 / v + 1.0; ++n) {
+      const double t = n * 0.05;
+      const RunOutEvents ev = h.cycle(t);
+      lines += static_cast<int>(ev.set.size());
+      strips += static_cast<int>(ev.strips_set.size());
+      for (const auto & l : h.watch.lines()) {
+        EXPECT_NEAR(l.s, x, 0.10) << "at " << t;
+        if (l.t_qualified == t) {
+          EXPECT_GT(x + 0.05 - h.station(t), kFp.front) << "at " << t;
+          last_line_ahead = l.ahead_m;
+        }
+      }
+      for (const auto & st : h.watch.strips()) {
+        if (st.t_qualified == t) {
+          const double car_front = x + 1.0 - 0.15 - 0.5 * t;
+          EXPECT_NEAR(st.s_to, car_front, 0.10) << "at " << t;
+          EXPECT_GT(st.ahead_m, kFp.front) << "at " << t;
+          last_strip_ahead = st.ahead_m;
+        }
+      }
+    }
+    std::printf("[run-out watch] objects passed at %.1f m/s: lines set %d, last qualified %.2f m "
+      "ahead; strips set %d, last %.2f m ahead\n", v, lines, last_line_ahead, strips,
+      last_strip_ahead);
+    EXPECT_GE(lines, 1);
+    EXPECT_GE(strips, 1);
+  }
+}
+
+// FINDING (2026-12-28, DISABLED, not built): an object beyond the path's end. project() puts it on
+// the last station but one, so a walker that comes in beyond the end gets its stop line 0.05 m
+// before the end, wherever it is (seen up to about 0.5 m beyond: the box of beginCycle). The rover
+// then stops short of its goal for a walker the footprint at the goal would not reach, until the
+// line is gone. Asked for here: the footprint at the path's end is free of the line when the
+// walker's near face lies beyond it, and touches it when the walker comes in before its front. A
+// fix: carry the last segment on in project() and in pointAt().
+TEST(RunOutWatch, DISABLED_WalkerBeyondThePathsEndDoesNotStopTheRoverShortOfIt)
+{
+  const double s_end = 12.0;
+  for (const double beyond : {0.10, 0.25, 0.35, 0.45}) {
+    SCOPED_TRACE(beyond);
+    ByHand h(10.4, crossingWalker(s_end + beyond + 0.05, -0.42, 0.15));
+    int lines = 0;
+    double line_s = std::numeric_limits<double>::quiet_NaN();
+    bool touches = false;
+    for (int n = 0; n * 0.05 <= 3.0; ++n) {
+      const RunOutEvents ev = h.cycle(n * 0.05);
+      lines += static_cast<int>(ev.set.size());
+      line_s = ev.set.empty() ? line_s : ev.set.front().s;
+      touches = touches || h.watch.touches(camera::footprintPolygon(s_end, 0.0, 0.0));
+    }
+    std::printf("[run-out watch] walker's near face %.2f m beyond the path's end (%.1f m): lines "
+      "set %d, at s %.2f; the footprint at the path's end (front %.3f m) touches it: %d\n", beyond,
+      s_end, lines, line_s, kFp.front, touches);
+    EXPECT_EQ(touches, beyond < kFp.front);
+  }
+}
+
+// LIMIT (2026-12-28): the hold has no end of its own. "Beyond the band" is the footprint's half
+// width (0.158 m) from the lane centre, not the oncoming lane's edge (0.20 m): a walker that has
+// crossed and stands with its far end at 0.18 m holds a pass for as long as a scan shows it, here
+// longer than borrow_wait_limit_s (120 s, after which the controller ends the goal), and horizon_s
+// after the last scan that did. With its far end at 0.14 m it holds none once it stands.
+TEST(RunOutWatchCrossing, StandingWithItsFarEndBeyondTheBandHoldsAPassWhileItIsSeen)
+{
+  const RunOutWatch w;
+  const double t_away = 125.0;
+  for (const double far_end : {0.18, 0.14}) {
+    const double t_stop = (far_end - 0.05 + 0.42) / 0.15;
+    const auto stops = crossingWalker(4.2, -0.42, 0.15, t_stop);
+    ByHand h(3.0, [&](double t) {
+        return t < t_away ? stops(t) : std::vector<obstacles::Rect>{};
+      });
+    h.oncoming = true;
+    const auto held = heldStretches(h, t_away + 5.0);
+    printHeld("stands with its far end at " + std::to_string(far_end) + " m", held);
+    SCOPED_TRACE(far_end);
+    ASSERT_EQ(held.size(), 1u);
+    if (far_end > kFp.half_width) {
+      EXPECT_NEAR(held[0].second, t_away + w.params().horizon_s, 0.15);
+    } else {
+      EXPECT_LE(held[0].second, t_stop + w.params().window_s + w.params().hold_s + 0.1);
+    }
+  }
+}
+
+// LIMIT (2026-12-28): a walker lost beside a standing box. It crosses 0.02 m behind a box in the
+// own lane; once the box hides it, the nearest hits to where it should be are the box's when the
+// box's face is within match_m (a box 0.10 m deep; one 0.20 m deep is not taken, the walker is
+// carried on, at half its speed when the box had cut its front off: the hold then ends up to 5 s
+// late). The box is then the crosser: with its far edge beyond the band it holds the pass for as
+// long as it is seen, though the walker has left the road; with its far edge inside the band the
+// hold ends while the walker is still crossing behind it.
+TEST(RunOutWatchCrossing, BoxTakenForTheWalkerItHidesHoldsAPassByItsOwnPlace)
+{
+  struct S
+  {
+    double deep;
+    double far_edge;
+    bool taken;
+  };
+  const double t_left = (0.42 + 0.62 + 0.05) / 0.15;   // the walker is off the road
+  const double t_end = 125.0;
+  for (const S & sc : {S{0.10, 0.20, true}, S{0.10, 0.10, true}, S{0.20, 0.20, false},
+      S{0.20, 0.10, false}})
+  {
+    const obstacles::Rect box = obstacles::box(3.95 + 0.5 * sc.deep, 0.5 * (sc.far_edge - 0.10),
+        0.0, sc.deep, sc.far_edge + 0.10);
+    const auto walks = crossingWalker(3.95 + sc.deep + 0.02 + 0.05, -0.42, 0.15);
+    ByHand h(3.0, [&](double t) {
+        auto b = walks(t);
+        b.push_back(box);
+        return b;
+      });
+    h.oncoming = true;
+    const auto held = heldStretches(h, t_end);
+    printHeld("walker behind a box " + std::to_string(sc.deep) + " m deep, far edge " +
+      std::to_string(sc.far_edge) + " m (off the road at " + std::to_string(t_left) + " s)", held);
+    SCOPED_TRACE(testing::Message() << "deep " << sc.deep << " far edge " << sc.far_edge);
+    ASSERT_GE(held.size(), 1u);
+    if (sc.taken && sc.far_edge > kFp.half_width) {
+      EXPECT_GE(held.back().second, t_end - 0.05 - 1e-9);
+    } else if (sc.taken) {
+      EXPECT_LT(held.back().second, t_left - 1.0);
+    } else {
+      EXPECT_GE(held.back().second, t_left - 0.10);
+      EXPECT_LE(held.back().second, t_left + 5.5);
+    }
+  }
+}
+
+namespace
+{
+
+/// A walker 0.10 m wide and deep m long, its near face ahead m before the standing rover, crosses
+/// from the right at u; from when it is clear of the band the rover drives on at v. Held without a
+/// break until its rear has left the road or base_link has passed it. Standing boxes may hide it.
+void expectHeldUntilOffTheRoad(
+  const std::string & what, double deep, double ahead, double u, double v,
+  const std::vector<obstacles::Rect> & standing = {})
+{
+  ByHand h(3.0, [&](double t) {
+      auto b = standing;
+      b.push_back(obstacles::box(3.0 + ahead + 0.5 * deep, -0.42 + u * t, 0.0, deep, 0.10));
+      return b;
+    });
+  h.oncoming = true;
+  h.v = v;
+  h.t_go = (kFp.half_width + 0.05 + 0.05 + 0.42) / u;
+  const double t_left = (0.42 + 0.62 + 0.05) / u;
+  const double t_until = v > 0.0 ? std::min(t_left, h.t_go + ahead / v) : t_left;
+  const auto held = heldStretches(h, t_left + 6.0);
+  char label[128];
+  std::snprintf(label, sizeof(label), "%s, %.2f m deep, %.2f m ahead, %.2f m/s, rover %.1f m/s",
+    what.c_str(), deep, ahead, u, v);
+  printHeld(label, held);
+  SCOPED_TRACE(label);
+  ASSERT_GE(held.size(), 1u);
+  const double t_end = held.back().second;
+  std::printf("    off the road or passed at %.2f s, the hold ends %+.2f s from it, its rear then "
+    "at %+.3f m\n", t_until, t_end - t_until, -0.42 - 0.05 + u * t_end);
+  EXPECT_EQ(held.size(), 1u);
+  EXPECT_GE(t_end, t_until - 0.10);
+}
+
+}  // namespace
+
+// Slow walkers (0.07 to 0.15 m/s) that leave the camera's view on the far side with their rear
+// still on the road. While the field's edge cuts the front face off, the speed (the slope of the
+// middle of what is seen) is half the walker's, and below about 0.12 m/s it counts as standing; but
+// the scenarios' walker, a 0.10 m box, shows its side after that, all of which moves at the
+// walker's speed, and is carried on at that: held until it has left the road.
+TEST(RunOutWatchCrossing, SlowWalkerWithASideIsHeldUntilItHasLeftTheRoad)
+{
+  for (const double ahead : {0.6, 0.9}) {
+    for (const double v : {0.0, 0.1}) {
+      for (const double u : {0.07, 0.08, 0.10, 0.12, 0.15}) {
+        expectHeldUntilOffTheRoad("walker", 0.10, ahead, u, v);
+      }
+    }
+  }
+}
+
+// FINDING (2026-12-28, DISABLED, not built): the same without a side to see. A thin walker (0.02 m
+// deep) at the field's edge, or the 0.10 m walker behind a box in the own lane (0.20 m deep, its
+// edges 0.10 m either side of the lane centre): what is last seen of it is the front face being cut
+// off, so a walker below about 0.12 m/s counts as standing. Beyond the band it is dropped horizon_s
+// after its last scan, with its rear still on the road (thin, 0.07 m/s, 0.45 m ahead: 2.7 s early,
+// its rear at 0.43 m). Behind the box it has not reached the band's far side yet and holds nothing
+// from then on: at 0.07 to 0.10 m/s the hold ends with it at the band's near edge, 7.7 to 11.5 s
+// before it has left the road. At 0.12 and 0.15 m/s the hold never ends early, but up to 1.9 s
+// late.
+TEST(RunOutWatchCrossing, DISABLED_SlowWalkerWithoutASideIsHeldUntilItHasLeftTheRoad)
+{
+  for (const double ahead : {0.45, 0.6, 0.9}) {
+    for (const double v : {0.0, 0.1}) {
+      for (const double u : {0.07, 0.08, 0.10, 0.12, 0.15}) {
+        expectHeldUntilOffTheRoad("thin walker", 0.02, ahead, u, v);
+      }
+    }
+  }
+  for (const double u : {0.07, 0.08, 0.10, 0.12, 0.15}) {
+    expectHeldUntilOffTheRoad("walker behind a box", 0.10, 1.17, u, 0.0,
+      {obstacles::box(4.05, 0.0, 0.0, 0.20, 0.20)});
   }
 }
