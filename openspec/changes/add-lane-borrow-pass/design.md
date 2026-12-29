@@ -2469,7 +2469,11 @@ stack change. Evidence `log/scenario_checks/knowngaps/` (`NOTES.md`, `res_<tag>/
   memory of the box. A costmap clear while the rover is beside the box
   removes the box, and the next plan sees a free own lane and returns into
   it. No workaround in the plugin; the recoveries are being changed
-  separately.
+  separately. Since then (2026-12-29, tasks.md 5.3): the lane trees hold no
+  costmap clear, and in one simulator run each, beside a box in the own lane
+  and inside a pass, the recoveries left the box's cells in the local costmap
+  as they were. A clear from elsewhere (a service call, a tree off the lanes)
+  would still do what this point says.
 - A rover whose footprint already touches a lethal cell stays held by
   version 1's stop (every candidate is in contact at its first pose); Nav2's
   progress checker then ends the attempt and the recovery (wait, or back up)
