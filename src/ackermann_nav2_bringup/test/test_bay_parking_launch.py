@@ -198,8 +198,9 @@ def test_the_check_before_the_drive_is_the_check_during_it(course):
         # (park_beside_parked, 2026-12-28: kept by the rule, stopped by the check).
         assert node.get('costmap_service') == '/local_costmap/get_costmap'
         assert node.get('timeout_ms') == '1000'
-        assert float(node.get('allowance_heading_deg')) == 3.0
-    assert [float(n.get('allowance_offset_m')) for n in nodes] == [0.010, 0.025]
+    # The way in, then the way out: the largest error seen backing out, rounded up.
+    assert [float(n.get('allowance_offset_m')) for n in nodes] == [0.010, 0.030]
+    assert [float(n.get('allowance_heading_deg')) for n in nodes] == [3.0, 6.0]
     assert controller['ParkPath.use_velocity_scaled_lookahead_dist'] is False
     assert default('speed_mps') == controller['ParkPath.desired_linear_vel']
     assert default('horizon_s') == controller['ParkPath.max_allowed_time_to_collision_up_to_carrot']

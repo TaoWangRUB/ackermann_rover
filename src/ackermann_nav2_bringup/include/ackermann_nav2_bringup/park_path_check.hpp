@@ -19,9 +19,13 @@
 // stopped the rover (park_beside_parked, 4 of 5 runs of 2026-12-28; the recorded one:
 // artifacts/ai/open-tasks-sim/wp2d/).
 //
-// A path "keeps the allowance" when the check stays free
-// from every pose of it, with the rover on the path and off it by every combination of
-// +-offset_m across and +-heading_rad.
+// A path "keeps the allowance" when the check stays free from every pose of it (0.02 m apart) with
+// the rover in nine places there: every combination of 0 and +-offset_m across with 0 and
+// +-heading_rad. That is what is tested, and no more: a rover between two poses, or off the path by
+// less than the limits, can still be stopped. In a desk sample of 150 kept ways into A2 with
+// at most 0.06 m of room, 62 had such a state inside the allowance, always between two poses, at most
+// 0.15 % of a path's states; no recorded run was stopped by one
+// (artifacts/ai/open-tasks-sim/review_bay_parking/findings.md, finding 4).
 #ifndef ACKERMANN_NAV2_BRINGUP__PARK_PATH_CHECK_HPP_
 #define ACKERMANN_NAV2_BRINGUP__PARK_PATH_CHECK_HPP_
 
@@ -45,7 +49,10 @@ struct ParkCheckParams
   /// default is the way into a perpendicular bay, from the runs into A2 of 2026-12-28 (PX4 speed
   /// and rate mode, simulator profile; 492 control cycles on the last arc of six runs,
   /// artifacts/ai/open-tasks-sim/wp2c/p1_3_errors.txt): 95 % of the cycles were within 8.0 mm and
-  /// 2.9 deg (largest 9.3 mm, 4.1 deg), rounded up. The way out has its own (BayExit's ports).
+  /// 2.9 deg (largest 9.3 mm, 4.1 deg), rounded up. A seventh run is left out of that sample: s4/R3,
+  /// 95 % within 18.6 mm and 7.5 deg (largest 19.6 mm, 8.0 deg). It was driven before the yaw rate
+  /// rule divided by the speed behind the collision monitor (park_path_controller.hpp), beside a
+  /// parked rover where the monitor slowed it. The way out has its own allowance (BayExit's ports).
   /// Not measured on the rover.
   double offset_m{0.010};
   double heading_rad{3.0 * M_PI / 180.0};
@@ -71,7 +78,8 @@ public:
     const Pose2 & rover, const std::vector<PathPose2> & path, std::size_t from, std::size_t to) const;
 
   /// Whether every pose of the path (a part before and one after the cusp, each driven on its own)
-  /// keeps the allowance.
+  /// keeps the allowance: the nine combinations of the file comment at the path's own poses, nothing
+  /// between them.
   bool keepsAllowance(const BayPathResult & path) const;
 
   /// Whether the costmap reaches over everything the check can look at along the path: beyond its
@@ -81,7 +89,8 @@ public:
 
   /// The least distance between the padded footprint's edge and an obstacle's cell (a square) over
   /// the poses the check looks at along the path, without tracking error; 0 when it touches one;
-  /// kFar where no obstacle is nearer than that.
+  /// kFar where no obstacle is nearer than that. planBayPath ranks the paths that keep the allowance
+  /// by it and the log says it; it does not decide whether a path is taken.
   double room(const BayPathResult & path) const;
   static constexpr double kFar = 1.0;
 

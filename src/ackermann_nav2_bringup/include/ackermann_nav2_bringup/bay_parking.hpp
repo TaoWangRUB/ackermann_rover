@@ -144,9 +144,11 @@ struct BayPathResult
   double clearance_m{0.0};         ///< smallest distance of the swept outline from the region's edge
   double length_m{0.0};
   /// Planned with a ParkPathCheck: the path's room to the obstacles' cells (ParkPathCheck::room).
-  /// Below 0: not looked at.
+  /// It ranks the paths that keep the allowance and goes to the log; it does not decide whether a
+  /// path is taken. Below 0: not looked at.
   double room_m{-1.0};
-  /// Another path than without the ParkPathCheck, or none (no_room): the room of the path without it.
+  /// Another path than without the ParkPathCheck, or none (no_room): the room of the path without
+  /// it, the one with the largest lane clearance, chosen without looking at obstacles.
   /// Below 0: the path is the one without it, or not looked at.
   double first_room_m{-1.0};
   /// Not ok because no path inside the region keeps the check's allowance beside the obstacles.
@@ -190,7 +192,8 @@ std::vector<Point2> outlinePoints(const Outline & o, double x, double y, double 
 /// and a perpendicular bay: the same path where it keeps the check's tracking allowance (always
 /// without an obstacle near); else, of the same candidates that keep min_clearance_m (forward only
 /// and with every reverse arc first), the one with the most room of those that keep the
-/// allowance; else no path, error says so.
+/// allowance; else no path, error says so. What keeping the allowance tests and what it does not:
+/// park_path_check.hpp.
 /// A parallel bay's path does not depend on the check: beside a box in the next bay the plan itself
 /// is free of the controller's check, and no allowance measured there leaves the path on every
 /// position of the costmap's cells, though the rover parked so 3 of 3 times

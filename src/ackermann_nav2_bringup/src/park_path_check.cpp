@@ -118,9 +118,11 @@ bool ParkPathCheck::touches(const Pose2 & p) const
     cy[k] = static_cast<long>(std::floor((poly[k].y - oy_) / res_));
   }
   for (std::size_t k = 0; k < 4; ++k) {
-    // nav2_util::LineIterator between the corners' cells.
-    long x = cx[k], y = cy[k];
-    const long x1 = cx[(k + 1) % 4], y1 = cy[(k + 1) % 4];
+    // nav2_util::LineIterator between the corners' cells. The direction matters, a line back can take
+    // other cells: footprintCost draws the closing edge from the first corner to the last one.
+    const std::size_t first = k < 3 ? k : 0, last = k < 3 ? k + 1 : 3;
+    long x = cx[first], y = cy[first];
+    const long x1 = cx[last], y1 = cy[last];
     const long dx = std::labs(x1 - x), dy = std::labs(y1 - y);
     const long sx = x1 >= x ? 1 : -1, sy = y1 >= y ? 1 : -1;
     const bool along_x = dx >= dy;

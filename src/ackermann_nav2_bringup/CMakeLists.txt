@@ -220,7 +220,8 @@ if(BUILD_TESTING)
 
   # The bay parking controller: the rule, and its command against Regulated Pure Pursuit's own on
   # the same pose, path and costmap, forward and in reverse; both loaded by name through
-  # pluginlib. A ROS domain of its own (76, this machine only).
+  # pluginlib. And ParkPathCheck against Regulated Pure Pursuit's collision check. A ROS domain of
+  # its own (76, this machine only).
   ament_add_gtest(test_park_path_controller test/test_park_path_controller.cpp
     TIMEOUT 60
     APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
@@ -228,6 +229,7 @@ if(BUILD_TESTING)
   if(TARGET test_park_path_controller)
     target_include_directories(test_park_path_controller PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(test_park_path_controller ${PROJECT_NAME}_lane_goal)   # ParkPathCheck
     ament_target_dependencies(test_park_path_controller
       rclcpp rclcpp_lifecycle geometry_msgs nav_msgs nav2_core nav2_costmap_2d
       nav2_regulated_pure_pursuit_controller pluginlib tf2_ros)

@@ -225,6 +225,8 @@ std::unique_ptr<ParkPathCheck> BayParkingBase::pathCheck(
   if (!costmap_->read(timeout_ms, map, error)) {
     return nullptr;
   }
+  // Taken as it came: neither its age nor whether the costmap is current is known here, and a grid
+  // just cleared reads as free. IsPathValid and the controller's own check remain.
   Pose2 to_costmap;
   try {
     const auto t = tf_->lookupTransform(
@@ -250,6 +252,8 @@ std::unique_ptr<ParkPathCheck> BayParkingBase::pathCheck(
 bool BayParkingBase::checkCovers(
   const ParkPathCheck * check, const BayPathResult & r, std::string & error)
 {
+  // Asked after the search, whose room rule reads what lies beyond the edge as free: that cannot bite
+  // with the 8 m window around the rover, 4 m to each side of a manoeuvre about 1.7 m long.
   if (check == nullptr || check->covers(r)) {
     return true;
   }

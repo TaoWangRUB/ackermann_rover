@@ -1,5 +1,7 @@
 // ParkPathController (park_path_controller.hpp): the rule alone, and the plugin against Nav2's
-// Regulated Pure Pursuit on the same pose, path, parameters and costmap. Both controllers are
+// Regulated Pure Pursuit on the same pose, path, parameters and costmap; and ParkPathCheck, the copy
+// of Regulated Pure Pursuit's collision check the planner uses (park_path_check.hpp), against the
+// original. Both controllers are
 // loaded by name through pluginlib as the controller server loads them (this test does not link
 // the plugin library). ROS_DOMAIN_ID 76, this machine only (CMakeLists.txt).
 
@@ -9,6 +11,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -26,6 +29,7 @@
 #include "rclcpp_lifecycle/lifecycle_node.hpp"
 #include "tf2_ros/buffer.h"
 
+#include "ackermann_nav2_bringup/park_path_check.hpp"
 #include "ackermann_nav2_bringup/park_path_controller.hpp"
 
 using ackermann_nav2_bringup::yawRateAtSpeed;
@@ -177,6 +181,25 @@ protected:
     park_->setPlan(p);
   }
 
+  /// The rover at a pose in the map frame: TF and the pose the controller server hands over.
+  geometry_msgs::msg::PoseStamped putRover(double x, double y, double yaw)
+  {
+    geometry_msgs::msg::TransformStamped t;
+    t.header.frame_id = "map";
+    t.child_frame_id = "base_link";
+    t.transform.translation.x = x;
+    t.transform.translation.y = y;
+    t.transform.rotation.z = std::sin(yaw / 2);
+    t.transform.rotation.w = std::cos(yaw / 2);
+    tf_->setTransform(t, "test", true);
+    geometry_msgs::msg::PoseStamped here;
+    here.header.frame_id = "map";
+    here.pose.position.x = x;
+    here.pose.position.y = y;
+    here.pose.orientation = t.transform.rotation;
+    return here;
+  }
+
   geometry_msgs::msg::Twist ask(nav2_core::Controller & c, double speed)
   {
     geometry_msgs::msg::PoseStamped here;
@@ -279,6 +302,92 @@ TEST_F(AgainstRegulatedPurePursuit, StopsBeforeTheSameObstacles)
   }
   EXPECT_GT(stopped, 10);
   EXPECT_GT(drove, 10);
+}
+
+TEST_F(AgainstRegulatedPurePursuit, TheCheckBeforeTheDriveIsTheControllersOwn)
+{
+  // ParkPathCheck::stops says before the drive what Regulated Pure Pursuit's collision check does
+  // during it. It is a copy (Nav2 1.3.11): an update of Nav2 that changes the look-ahead point, the
+  // projection or the footprint check has to fail here. Random paths in one direction (a straight,
+  // then an arc of the parking radius or wider), rovers beside them and turned against them by up to
+  // the way out's allowance, one to three lethal cells near the rover, and cells of cost 253, which
+  // stop neither. No 255: the two differ there on purpose (test_park_path_check.cpp).
+  using ackermann_nav2_bringup::ParkCheckParams;
+  using ackermann_nav2_bringup::ParkPathCheck;
+  using ackermann_nav2_bringup::PathPose2;
+  using ackermann_nav2_bringup::Pose2;
+  std::mt19937 random(20261229);
+  auto between = [&random](double lo, double hi) {
+      return std::uniform_real_distribution<double>(lo, hi)(random);
+    };
+  nav2_costmap_2d::Costmap2D & map = *costmap_->getCostmap();
+  const std::size_t nx = map.getSizeInCellsX(), ny = map.getSizeInCellsY();
+  int stopped[2] = {0, 0}, drove[2] = {0, 0};   // forward, reverse
+  for (int k = 0; k < 1500; ++k) {
+    const int reverse = k % 2;
+    const double step = reverse ? -0.02 : 0.02;   // the planner's spacing
+    const double lead = between(0.0, 0.4), curvature = between(-1.0 / kRadius, 1.0 / kRadius);
+    std::vector<PathPose2> path;
+    nav_msgs::msg::Path plan;
+    plan.header.frame_id = "map";
+    double x = between(-1.0, 1.0), y = between(-1.0, 1.0), yaw = between(-M_PI, M_PI);
+    for (int i = 0; i <= 40; ++i) {
+      PathPose2 p;
+      p.x = x;
+      p.y = y;
+      p.yaw = yaw;
+      p.direction = reverse ? -1 : 1;
+      path.push_back(p);
+      geometry_msgs::msg::PoseStamped s;
+      s.header = plan.header;
+      s.pose.position.x = x;
+      s.pose.position.y = y;
+      s.pose.orientation.z = std::sin(yaw / 2);
+      s.pose.orientation.w = std::cos(yaw / 2);
+      plan.poses.push_back(s);
+      const double turn = i * 0.02 < lead ? 0.0 : step * curvature;
+      x += step * std::cos(yaw + turn / 2);
+      y += step * std::sin(yaw + turn / 2);
+      yaw += turn;
+    }
+    const PathPose2 & at = path[std::uniform_int_distribution<std::size_t>(0, path.size() - 1)(random)];
+    const double beside = between(-0.030, 0.030);
+    const Pose2 rover{at.x - beside * std::sin(at.yaw), at.y + beside * std::cos(at.yaw),
+      at.yaw + between(-6.0, 6.0) * M_PI / 180.0};
+
+    map.resetMap(0, 0, static_cast<unsigned int>(nx), static_cast<unsigned int>(ny));
+    auto put = [&](unsigned char cost) {
+        unsigned int i = 0, j = 0;
+        ASSERT_TRUE(map.worldToMap(rover.x + between(-0.6, 0.6), rover.y + between(-0.6, 0.6), i, j));
+        map.setCost(i, j, cost);
+      };
+    for (int n = 0; n < 40; ++n) {
+      put(nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE);
+    }
+    for (int n = 0; n <= k % 3; ++n) {
+      put(nav2_costmap_2d::LETHAL_OBSTACLE);
+    }
+
+    const geometry_msgs::msg::PoseStamped here = putRover(rover.x, rover.y, rover.yaw);
+    rpp_->setPlan(plan);
+    bool theirs = false;
+    try {
+      rpp_->computeVelocityCommands(here, geometry_msgs::msg::Twist(), &checker_);
+    } catch (const nav2_core::NoValidControl &) {
+      theirs = true;
+    }
+    const std::vector<unsigned char> cells(map.getCharMap(), map.getCharMap() + nx * ny);
+    const ParkPathCheck check(cells, nx, ny, map.getResolution(), map.getOriginX(), map.getOriginY(),
+      Pose2{}, ParkCheckParams{});
+    ASSERT_TRUE(check.ok());
+    EXPECT_EQ(check.stops(rover, path, 0, path.size() - 1), theirs) << "case " << k << ": rover at " <<
+      rover.x << ", " << rover.y << ", " << rover.yaw << (reverse ? ", reverse" : ", forward");
+    ++(theirs ? stopped : drove)[reverse];
+  }
+  for (int reverse : {0, 1}) {   // about 2 in 9 stop
+    EXPECT_GT(stopped[reverse], 100) << reverse;
+    EXPECT_GT(drove[reverse], 100) << reverse;
+  }
 }
 
 }  // namespace

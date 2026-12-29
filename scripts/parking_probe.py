@@ -8,7 +8,9 @@ session's environment; see there for the commands.
   reverse OUT             drives the simulated rover with /cmd_vel: reverse at 0.30 m/s, then a yaw
                           rate step to a 0.45 m radius for a quarter turn, then stop; records too.
   report  OUT             tables and VERDICT lines from a recording (no ROS). Exit code 0 every
-                          verdict PASS, 1 a FAIL, 3 none FAIL but something not measured.
+                          verdict PASS, 1 a FAIL, 3 none FAIL but something not measured. PASS
+                          needs the data for it: log lines up to the end of the drive, for every
+                          part the plan's line of the tree, poses and odometry over the part.
 
 One JSON object per line, k = kind, t = Gazebo's time (s). Speeds m/s forward positive, yaw rates
 rad/s to the left positive, poses in the course frame:
@@ -53,6 +55,13 @@ ODOM_TOPIC = '/t265/odom_base'
 CMD_DELAY_S = 0.06       # from a look-ahead point to its yaw rate on /cmd_vel (smoother, monitor); the
 #                          ratio judged moves by about 0.01 between 0 and 0.12 s
 REVERSE_RADIUS_SLACK_M = 0.0225   # the least clearance of the eight ways out (exit_cause_output.txt, R2)
+
+# The rover's outline from base_link (nav2_params.yaml footprint; the self-test compares them).
+OUTLINE_FRONT_M, OUTLINE_REAR_M = 0.237, 0.066
+# A topic covers a part when its samples span this share of it and no gap is longer than this.
+COVERED_SHARE, COVERED_GAP_S = 0.80, 0.5
+# The line the tree logs in the same tick as it publishes the plan into a bay or out of one.
+PLAN_LINE = re.compile(r'(BayParkingPath: bay \S+|BayExit:) from \((-?[\d.]+), (-?[\d.]+), ')
 
 KEEP_LOG = re.compile(r'collision ahead|BayGoal|BayExit|BayParkingPath|ParkedInBay|OncomingLaneFree|'
                       r'BayPathBlocked|Robot to |Reached the goal|Passing new path|Received a goal')
@@ -117,6 +126,47 @@ def path_error(plan, pose, direction):
     return direction * left, math.degrees(wrap(pose['yaw'] - p[2]))
 
 
+def covers(series, a, b):
+    """Whether a topic was recorded over [a, b] (COVERED_SHARE, COVERED_GAP_S), and its samples there."""
+    t = [r['t'] for r in series.between(a, b)]
+    gap = max(q - p for p, q in zip([a] + t, t + [b]))
+    return bool(t) and t[-1] - t[0] >= COVERED_SHARE * (b - a) and gap <= COVERED_GAP_S, len(t)
+
+
+def plan_line(log, plan):
+    """The tree's log line about a plan, and 'in' or 'out' (of a bay): written at the same time and from
+    the plan's first pose. (None, None) without one."""
+    for r in log.between(plan['t'] - 1.0, plan['t'] + 1.0) if plan and plan['poses'] else ():
+        m = PLAN_LINE.search(r['text'])
+        # The line has three decimals, the plan four.
+        if m and math.hypot(float(m[2]) - plan['poses'][0][0], float(m[3]) - plan['poses'][0][1]) < 0.002:
+            return r, 'out' if m[1].startswith('BayExit') else 'in'
+    return None, None
+
+
+def driven_segments(poses, direction):
+    """The pieces (pose, next pose) of a plan that are driven in this direction: one of its two parts
+    where it has a cusp. Beside a cusp the other part's poses lie as near and head elsewhere."""
+    return [(p, q) for p, q in zip(poses, poses[1:])
+            if direction * ((q[0] - p[0]) * math.cos(p[2]) + (q[1] - p[1]) * math.sin(p[2])) > 0]
+
+
+def outline_error(segments, pose):
+    """A pose against the nearest point of the path, between its poses too: offset of base_link to the
+    left of the path's heading (m), heading error (rad), and how far the outline is moved
+    sideways by both (m): the larger of its front's and its rear's."""
+    best = None
+    for p, q in segments:
+        dx, dy = q[0] - p[0], q[1] - p[1]
+        u = min(max(((pose['x'] - p[0]) * dx + (pose['y'] - p[1]) * dy) / (dx * dx + dy * dy), 0.0), 1.0)
+        ex, ey = pose['x'] - p[0] - u * dx, pose['y'] - p[1] - u * dy
+        if best is None or math.hypot(ex, ey) < best[0]:
+            best = math.hypot(ex, ey), ex, ey, p[2] + u * wrap(q[2] - p[2])
+    _, ex, ey, yaw = best
+    left, heading = -ex * math.sin(yaw) + ey * math.cos(yaw), wrap(pose['yaw'] - yaw)
+    return left, heading, max(abs(left + a * math.sin(heading)) for a in (OUTLINE_FRONT_M, -OUTLINE_REAR_M))
+
+
 def park_parts(rec):
     """The parts ParkPath drove, (first, last, direction): runs of look-ahead points (only that
     controller publishes them) without a gap over 0.5 s, cut where the commanded direction turns."""
@@ -151,12 +201,38 @@ def f(v, n=3, sign=False):
     return '-' if v is None else f'{v:{"+" if sign else ""}.{n}f}'
 
 
+def judge_way_out(truth, plan, line, i, a, b, d, end):
+    """The verdict on one part of a way out: how far the rover's outline can have moved sideways, from the
+    part's start until the rover stands, against the clearance the plan's line names."""
+    until = end['t'] + 0.2 if end else b     # standstill() lets 2 mm in these 0.2 s pass
+    segments = driven_segments(plan['poses'], d)
+    errors = [outline_error(segments, p) for p in truth.between(a, until)] if segments else []
+    ok, n = covers(truth, a, until)
+    room = re.search(r'clearance (\d+\.\d+) m\)', line['text'])
+    offset, heading, outline = (max((abs(e[j]) for e in errors), default=None) for j in range(3))
+    why = [text for wrong, text in (
+        (not segments, 'its plan has no such part'), (not room, "no clearance in the plan's line"),
+        (not ok, 'the poses from Gazebo do not cover it'),
+        (not end, 'the rover was not seen to stand after it')) if wrong]
+    if room and outline is not None and outline >= float(room[1]):
+        verdict = 'FAIL'         # seen, whatever else is missing
+    else:
+        verdict = 'INCONCLUSIVE' if why else 'PASS'
+    return 'way_out_outline', verdict, (
+        f"part {i} ({'forward' if d > 0 else 'reverse'}): the outline moved sideways by up to {f(outline)} m, it has "
+        f"{room[1] if room else '-'} m (base_link {f(offset)} m beside the path at most, heading "
+        f"{f(None if heading is None else math.degrees(heading), 1)} deg off it at most; {n} poses until standstill)" +
+        ('; ' + ', '.join(why) if why else ''))
+
+
 def report_parking(rec):
     """Lines and verdicts [(name, 'PASS' | 'FAIL' | 'INCONCLUSIVE', text)] of a parking run."""
     S = {k: Series(rec, k) for k in ('truth', 'odom', 'nav', 'smooth', 'cmd', 'look', 'plan', 'log',
                                      'mon', 'costmap', 'sp_w', 'px4', 'steer')}
     lines, verdicts = [], []
     parts = park_parts(rec)
+    ways_out = {}            # time of a way out's plan -> (the plan, [(part, direction)])
+    without_odom = []
     for r in S['log'].r:
         if re.search(r'BayExit: from|OncomingLaneFree|ParkedInBay|BayPathBlocked|no path|no manoeuvre',
                      r['text']):
@@ -178,7 +254,9 @@ def report_parking(rec):
             rows.append({'t': r['t'], 'v': m[0], 'w': m[1], 'k': k, 'odom': odom and odom['v'],
                          'nav': nav['w'], 'cmd': cmd and cmd['w']})
         plan = S['plan'].before(a + 0.5)
-        end = standstill(S['truth'], b, b + 3.0)
+        line, way = plan_line(S['log'], plan)
+        # At most to the next part's start: what stands after that is not this part's end.
+        end = standstill(S['truth'], b, min([b + 3.0] + [p[0] for p in parts[i + 1:i + 2]]))
         stop = S['truth'].before(b)
         moving = [abs(r['v']) for r in rows if r['t'] > a + 1.0]
         arc = [r for r in rows if r['k'] is not None and abs(r['k']) > 0.5 / RADIUS_M and abs(r['v']) > 0.1]
@@ -196,7 +274,11 @@ def report_parking(rec):
         run = (None if not end or not stop else
                (math.hypot(end['x'] - stop['x'], end['y'] - stop['y']),
                 math.degrees(wrap(end['yaw'] - stop['yaw']))))
-        slowed = [abs(c['v']) / abs(s['v']) for c in S['cmd'].between(a, b)
+        # A zero command from before the part's first other one is left over from the stop before it, not
+        # the monitor's.
+        cmds = S['cmd'].between(a, b)
+        cmds = cmds[next((j for j, c in enumerate(cmds) if c['v'] != 0), 0):]
+        slowed = [abs(c['v']) / abs(s['v']) for c in cmds
                   for s in [S['smooth'].before(c['t'], 0.2)] if s and abs(s['v']) > 0.05]
         lines.append(f"{i:4d}  {a:7.2f}  {'fwd' if d > 0 else 'rev'}  {b - a:4.1f}  "
                      f"{f(min(moving, default=None))}..{f(max(moving, default=None))} | "
@@ -205,6 +287,13 @@ def report_parking(rec):
                      f"{f(min((o[0] for o in offs), default=None), 3, True)}.."
                      f"{f(max((o[0] for o in offs), default=None), 3, True)}, {f(heading, 1, True)} | "
                      f"{f(run and run[0])}, {f(run and run[1], 1, True)} | {f(min(slowed, default=None), 2)}")
+        odom_ok, odom_n = covers(S['odom'], a, b)
+        if not odom_ok:
+            without_odom.append(f'{i} ({odom_n} samples in {b - a:.1f} s)')
+        if way is None:
+            verdicts.append(('plan_line', 'INCONCLUSIVE', f"part {i} ({'forward' if d > 0 else 'reverse'}): no line of "
+                             'BayParkingPath or BayExit about the plan it follows: way in or way out, and what '
+                             'clearance, not known'))
         first = S['truth'].before(a + 0.1)
         turn = abs(wrap(stop['yaw'] - first['yaw'])) if first and stop and first['t'] >= a - 0.5 else None
         if d > 0 and turn is None:
@@ -217,33 +306,46 @@ def report_parking(rec):
             def judge(what, value, ok, text):
                 verdicts.append((what, 'INCONCLUSIVE' if value is None else 'PASS' if ok else 'FAIL',
                                  f'{name}: {text}'))
-            judge('yaw_rate_belongs_to_speed', real, real is not None and abs(real - 1) <= YAW_RATE_BAND,
-                  f'sent {f(real, 2)} of curvature * measured speed (1 +- {YAW_RATE_BAND})' +
-                  ('' if real is not None else f' (no {ODOM_TOPIC} or no /cmd_vel on the arc)'))
-            judge('arc_curvature', tight, tight is not None and tight <= ARC_CURVATURE_MAX,
-                  f'tightest driven {f(tight, 2)} 1/m (at most {ARC_CURVATURE_MAX}; path {1 / RADIUS_M:.2f})')
-            judge('arc_offset', inward, inward is not None and inward <= ARC_OFFSET_MAX,
-                  f'{f(inward)} m inside the arc (at most {ARC_OFFSET_MAX})')
+            cmd_ok, cmd_n = covers(S['cmd'], a, b)
+            known = real if odom_ok and cmd_ok else None
+            judge('yaw_rate_belongs_to_speed', known, known is not None and abs(known - 1) <= YAW_RATE_BAND,
+                  f'sent {f(known, 2)} of curvature * measured speed (1 +- {YAW_RATE_BAND}); {odom_n} samples of '
+                  f'{ODOM_TOPIC} and {cmd_n} of /cmd_vel in {b - a:.1f} s' +
+                  ('' if known is not None else ': not over the whole part, or none on the arc'))
+            truth_ok, truth_n = covers(S['truth'], a, b)
+
+            def judge_poses(what, value, ok, text):   # a value over the limit was seen: FAIL all the same
+                judge(what, None if ok and not truth_ok else value, ok, text + (
+                    '' if truth_ok else f'; {truth_n} poses from Gazebo in {b - a:.1f} s, not over the whole part'))
+            judge_poses('arc_curvature', tight, tight is not None and tight <= ARC_CURVATURE_MAX,
+                        f'tightest driven {f(tight, 2)} 1/m (at most {ARC_CURVATURE_MAX}; path {1 / RADIUS_M:.2f})')
+            judge_poses('arc_offset', inward, inward is not None and inward <= ARC_OFFSET_MAX,
+                        f'{f(inward)} m inside the arc (at most {ARC_OFFSET_MAX})')
             judge('end_heading', heading, heading is not None and abs(heading) <= END_HEADING_MAX_DEG,
                   f'{f(heading, 1, True)} deg at standstill (at most {END_HEADING_MAX_DEG:g})')
-        elif d < 0:
-            out = next((r for r in reversed(S['log'].r) if r['t'] <= a + 0.5 and 'BayExit: from' in r['text']
-                        and a - r['t'] < 10.0), None)
-            room = re.search(r'clearance (\d\.\d+) m\)', out['text']) if out else None
-            if room:
-                worst = max((abs(o[0]) for o in offs), default=None)
-                verdicts.append(('way_out_offset', 'INCONCLUSIVE' if worst is None else
-                                 'PASS' if worst < float(room.group(1)) else 'FAIL',
-                                 f'part {i} (backing out): {f(worst)} m beside the path at most, its outline has '
-                                 f'{room.group(1)} m'))
-    if parts and not any(S['odom'].between(a, b) for a, b, _ in parts):
-        verdicts.append(('odometry', 'INCONCLUSIVE', f'no {ODOM_TOPIC} while ParkPath drove'))
+        if way == 'out':
+            ways_out.setdefault(plan['t'], (plan, []))[1].append((i, d))
+            verdicts.append(judge_way_out(S['truth'], plan, line, i, a, b, d, end))
+    for plan, driven in ways_out.values():
+        for d, word in ((-1, 'reverse'), (1, 'forward')):
+            if driven_segments(plan['poses'], d) and d not in [x[1] for x in driven]:
+                verdicts.append(('way_out_outline', 'INCONCLUSIVE',
+                                 f'the way out of part {driven[0][0]} has a {word} part too, which is not in the '
+                                 'recording (not driven, or for less than 0.2 s)'))
+    if without_odom:
+        verdicts.append(('odometry', 'INCONCLUSIVE',
+                         f'{ODOM_TOPIC} not over the whole of part ' + ', '.join(without_odom)))
     if not parts:
         verdicts.append(('parts', 'INCONCLUSIVE', 'no part driven by ParkPath in the recording (no look-ahead point)'))
     hits = [r for r in S['log'].r if 'collision ahead' in r['text']]
     if parts:
-        verdicts.append(('collision_check_stops', 'FAIL' if hits else 'PASS',
-                         f'{len(hits)} times "detected collision ahead"'))
+        # The recorder's own remarks are no sign that /rosout reached it.
+        heard = [r['t'] for r in S['log'].r if not r['text'].startswith('[recorder]')]
+        missing = ('no log line at all in the recording (/rosout did not reach it)' if not heard else
+                   f'no log line after t {heard[-1]:.2f}, ParkPath drove until {parts[-1][1]:.2f}'
+                   if heard[-1] < parts[-1][1] - 0.1 else None)
+        verdicts.append(('collision_check_stops', 'FAIL' if hits else 'INCONCLUSIVE' if missing else 'PASS',
+                         missing if missing and not hits else f'{len(hits)} times "detected collision ahead"'))
     for c in S['costmap'].r:
         near = sorted((math.hypot(x - c['pose'][0], y - c['pose'][1]), x, y) for x, y in c['lethal'])[:4]
         look, plan = S['look'].before(c['t'], 1.0), S['plan'].before(c['t'])

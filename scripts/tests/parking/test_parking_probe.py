@@ -6,7 +6,9 @@ Usage: python3 scripts/tests/parking/test_parking_probe.py   (or through pytest;
 The recordings: a rover that drives exactly the curvature it is given in the test along a straight and
 a 90 deg arc of 0.45 m radius to the right, with the commands of (a) Regulated Pure Pursuit as it is
 (0.30 * k whatever the speed) and a rover that cuts the arc, (b) the yaw rate at the measured speed and a
-rover on the path; a way out driven backwards; a turn in reverse with a set delay, radius and run-on.
+rover on the path; a way out driven backwards, in one part and with a cusp; a turn in reverse with a
+set delay, radius and run-on. Then the same recordings with a topic, a line or a stretch of it taken
+out: never PASS.
 """
 import importlib.util
 import json
@@ -42,11 +44,21 @@ def look_ahead(plan, x, y, yaw, dist=0.20):
     return dx * math.cos(yaw) + dy * math.sin(yaw), -dx * math.sin(yaw) + dy * math.cos(yaw)
 
 
+def log(t, text, node='bt_navigator'):
+    return {'k': 'log', 't': t, 'text': f'[{node}] {text}'}
+
+
+def way_in_line(t, plan):
+    x, y, yaw = plan[0]
+    return log(t, f'BayParkingPath: bay A2 from ({x:.3f}, {y:.3f}, {math.degrees(yaw):.1f} deg): forward: straight '
+               "0.400, right 90.0 deg (1.107 m, radius 0.45 m, clearance 0.016 m); computed in 0.2 s")
+
+
 def forward_run(driven_factor, at_measured_speed, collisions=0, t0=100.0, monitor=1.0):
     """The rover follows the path's curvature times driven_factor; 0.30 m/s on the straight, 0.15 on
     the arc; ends when the path's length is driven. monitor: the collision monitor's ratio."""
     plan = path()
-    rec = [{'k': 'plan', 't': t0 - 1.0, 'poses': plan}]
+    rec = [{'k': 'plan', 't': t0 - 1.0, 'poses': plan}, way_in_line(t0 - 1.0, plan)]
     x = y = yaw = s = 0.0
     t, n = t0, 0
     length = 0.4 + math.radians(90) * R
@@ -71,6 +83,7 @@ def forward_run(driven_factor, at_measured_speed, collisions=0, t0=100.0, monito
         n += 1
     for i in range(50):
         rec.append({'k': 'truth', 't': t + i * DT, 'x': x, 'y': y, 'yaw': yaw, 'roll': 0.0, 'pitch': 0.0})
+    rec.append(log(t, 'Reached the goal!', 'controller_server'))
     for i in range(collisions):
         rec.append({'k': 'log', 't': t0 + 2 + i, 'text': '[controller_server] detected collision ahead!'})
     if collisions:
@@ -105,24 +118,129 @@ def test_a_rover_that_cuts_the_arc_fails_with_the_numbers():
     assert '2 obstacle and 3 unseen cells within 0.6 m, nearest (0.60, 0.00), (0.70, 0.10)' in text, text
 
 
+def exit_plan(cusp=False):
+    """A way out: the path in, backwards; with a cusp the last 0.30 m of it forward again on a left-hand
+    arc (its poses near the cusp lie as near to the reverse part's and head elsewhere)."""
+    plan = path()[::-1]
+    if cusp:
+        plan = plan[:-15]
+        x, y, yaw = plan[-1]
+        for i in range(1, 16):
+            a = i * 0.02 / R
+            left, ahead = R * (1 - math.cos(a)), R * math.sin(a)
+            plan.append([x + ahead * math.cos(yaw) - left * math.sin(yaw),
+                         y + ahead * math.sin(yaw) + left * math.cos(yaw), yaw + a])
+    return plan
+
+
+def way_out_run(plan, offset=0.0, heading_deg=0.0, forward_offset=None, forward_heading_deg=None, run_on=0.0,
+                clearance='0.022'):
+    """The plan of a way out driven at 0.20 m/s, the rover beside it by offset (to the left of its heading)
+    and turned against it; other errors on the forward part after the cusp. run_on: this much to the
+    left while it rolls out after the last look-ahead point of a part."""
+    x, y, yaw = plan[0]
+    rec = [{'k': 'plan', 't': 9.5, 'poses': plan},
+           log(9.5, f'BayExit: from ({x:.3f}, {y:.3f}, {math.degrees(yaw):.1f} deg) out of bay A2 to (0.000, 0.000, '
+               '0.0 deg), the way in from there driven backwards: forward: straight 0.400, right 90.0 deg (1.107 m, '
+               'radius 0.45 m, '
+               f"clearance {clearance} m); room to the obstacles' cells 0.527 m, path as without obstacles")]
+    halves = {}
+    for p, q in zip(plan, plan[1:]):
+        d = 1 if (q[0] - p[0]) * math.cos(p[2]) + (q[1] - p[1]) * math.sin(p[2]) > 0 else -1
+        halves.setdefault(d, [p]).append(q)
+    t = 10.0
+
+    def truth(p, off, head):
+        rec.append({'k': 'truth', 't': t, 'x': p[0] - off * math.sin(p[2]), 'y': p[1] + off * math.cos(p[2]),
+                    'yaw': p[2] + math.radians(head), 'roll': 0.0, 'pitch': 0.0})
+    for d, poses in halves.items():      # in the order they are driven
+        off, head = offset, heading_deg
+        if d > 0:
+            off = offset if forward_offset is None else forward_offset
+            head = heading_deg if forward_heading_deg is None else forward_heading_deg
+        for i, p in enumerate(poses):
+            q = poses[min(i + 1, len(poses) - 1)]
+            for j in range(5):
+                truth([p[0] + 0.2 * j * (q[0] - p[0]), p[1] + 0.2 * j * (q[1] - p[1]),
+                       p[2] + 0.2 * j * (q[2] - p[2])], off, head)
+                if j == 0:
+                    rec.append({'k': 'odom', 't': t, 'v': 0.2 * d, 'w': 0.0})
+                    rec.append({'k': 'nav', 't': t, 'v': 0.30 * d, 'w': 0.3})
+                    rec.append({'k': 'cmd', 't': t, 'v': 0.30 * d, 'w': 0.3})
+                    rec.append({'k': 'look', 't': t, 'x': 0.19 * d, 'y': 0.02})
+                t += DT
+        rec.append(log(t, 'Reached the goal!', 'controller_server'))
+        for i in range(60):              # rolls out in 0.4 s, then stands for 0.8 s
+            truth(poses[-1], off + run_on * min(i / 20, 1.0), head)
+            t += DT
+    return rec
+
+
+def way_out(rec):
+    """The way out's verdicts [(verdict, text)], one for each part."""
+    return [(v, text) for name, v, text in pp.report_parking(rec)[1] if name == 'way_out_outline']
+
+
 def test_a_way_out_is_judged_against_its_own_clearance():
     # Backwards along the same path, 0.015 m beside it: inside 0.022 m, outside 0.012 m.
-    plan = path()[::-1]
-    for clearance, expected in (('0.022', 'PASS'), ('0.012', 'FAIL')):
-        rec = [{'k': 'plan', 't': 9.5, 'poses': plan},
-               {'k': 'log', 't': 9.4, 'text': '[bt_navigator] BayExit: from (0, 0, 0 deg) out of bay A2 ... '
-                f'(1.6 m, radius 0.45 m, clearance {clearance} m); over the line'}]
-        for i, p in enumerate(plan):
-            t = 10.0 + i * 0.1
-            x, y = p[0] - 0.015 * math.sin(p[2]), p[1] + 0.015 * math.cos(p[2])
-            for j in range(5):
-                rec.append({'k': 'truth', 't': t + j * DT, 'x': x, 'y': y, 'yaw': p[2], 'roll': 0, 'pitch': 0})
-            rec.append({'k': 'odom', 't': t, 'v': -0.2, 'w': 0.0})
-            rec.append({'k': 'nav', 't': t, 'v': -0.30, 'w': 0.3})
-            rec.append({'k': 'look', 't': t, 'x': -0.19, 'y': 0.02})
-        _, v = verdicts(rec)
-        assert v['way_out_offset'][0] == expected, v
-        assert '0.015 m beside the path' in v['way_out_offset'][1], v
+    for clearance, expected, code in (('0.022', 'PASS', 0), ('0.012', 'FAIL', 1)):
+        rec = way_out_run(exit_plan(), 0.015, clearance=clearance)
+        (verdict, text), = way_out(rec)
+        assert verdict == expected, text
+        assert 'sideways by up to 0.015 m, it has ' + clearance in text and 'base_link 0.015 m beside' in text, text
+        assert exit_code(rec) == code, text
+
+
+def test_a_way_out_counts_the_heading_error_at_the_outlines_ends():
+    # 5 deg off the path: the front (0.237 m ahead) stands 0.0207 m to one side, the rear (0.066 m behind)
+    # 0.0058 m to the other. With 0.010 m beside the path to the same side as the front: 0.031 m; to the
+    # other side the two take from each other at the front (0.011 m) and add up at the rear (0.016 m).
+    for offset, outline, expected in ((0.010, 0.031, 'FAIL'), (-0.010, 0.016, 'PASS')):
+        (verdict, text), = way_out(way_out_run(exit_plan(), offset, 5.0))
+        assert verdict == expected, text
+        assert f'sideways by up to {outline:.3f} m' in text, text
+        assert 'base_link 0.010 m beside the path at most, heading 5.0 deg off it' in text, text
+
+
+def test_a_way_out_is_judged_over_its_forward_part_too():
+    plan = exit_plan(cusp=True)
+    good = way_out(way_out_run(plan))
+    assert [v for v, _ in good] == ['PASS', 'PASS'], good
+    assert 'part 0 (reverse)' in good[0][1] and 'part 1 (forward)' in good[1][1], good
+    # On the path: the other part's poses beside the cusp are not taken for it.
+    assert all('up to 0.000 m' in text and 'heading 0.0 deg' in text for _, text in good), good
+    rec = way_out_run(plan, forward_offset=0.030)
+    assert [v for v, _ in way_out(rec)] == ['PASS', 'FAIL'], way_out(rec)
+    assert exit_code(rec) == 1
+    # The forward part is missing from the recording.
+    cut = max(r['t'] for r in rec if r['k'] == 'look' and r['x'] < 0) + 1.5
+    rec = [r for r in rec if r['t'] < cut and (r['k'] != 'look' or r['x'] < 0)]
+    assert [v for v, _ in way_out(rec)] == ['PASS', 'INCONCLUSIVE'], way_out(rec)
+    assert exit_code(rec) == 3
+
+
+def test_a_way_out_is_judged_until_the_rover_stands():
+    rec = way_out_run(exit_plan(), 0.005, run_on=0.020)
+    (verdict, text), = way_out(rec)
+    assert verdict == 'FAIL' and 'sideways by up to 0.025 m' in text, text
+    # Poses end with the last look-ahead point, or miss a second in between: seen inside, not shown.
+    good = way_out_run(exit_plan(), 0.005)
+    assert exit_code(good) == 0
+    end = max(r['t'] for r in good if r['k'] == 'look')
+    for gone in ((end, math.inf), (12.0, 13.0)):
+        rec = [r for r in good if r['k'] != 'truth' or not gone[0] < r['t'] < gone[1]]
+        assert way_out(rec)[0][0] == 'INCONCLUSIVE', way_out(rec)
+        assert exit_code(rec) == 3
+
+
+def test_the_outline_is_nav2s_footprint():
+    params = os.path.join(HERE, '..', '..', '..', 'src', 'ackermann_nav2_bringup', 'config', 'nav2_params.yaml')
+    with open(params) as fh:
+        footprints = re.findall(r'^\s*footprint: "(.*)"', fh.read(), re.M)
+    assert len(footprints) == 2, footprints
+    for text in footprints:
+        ahead = [x for x, _ in json.loads(text)]
+        assert (max(ahead), min(ahead)) == (pp.OUTLINE_FRONT_M, -pp.OUTLINE_REAR_M), text
 
 
 def reverse_run(radius, delay, run_on, t0=50.0):
@@ -183,9 +301,84 @@ def test_a_recording_without_odometry_is_not_measured():
         'end_heading': 'PASS', 'odometry': 'INCONCLUSIVE', 'collision_check_stops': 'PASS'}, v
     assert exit_code(rec) == 3
     # The same where no arc into a bay was driven at all (park_parallel's short last part).
-    short = [r for r in rec if r['t'] < 101.0 or r['k'] == 'plan']
+    short = [r for r in rec if r['t'] < 101.0] + [log(101.0, 'Reached the goal!', 'controller_server')]
     assert set(verdicts(short)[1]) == {'odometry', 'collision_check_stops'}
     assert exit_code(short) == 3
+
+
+def test_odometry_over_a_piece_of_the_part_is_not_enough():
+    # 0.2 s on the arc, where every sample gives the right ratio; the first 4.5 of 6 s; all but a hole
+    # of 0.6 s; a hole of 0.4 s is none.
+    good = forward_run(1.0, True)
+    last = max(r['t'] for r in good if r['k'] == 'look')
+    for kept, expected in ((lambda t: 103.0 < t < 103.2, 'INCONCLUSIVE'),
+                           (lambda t: t < last - 1.5, 'INCONCLUSIVE'),
+                           (lambda t: not 103.0 < t < 103.6, 'INCONCLUSIVE'),
+                           (lambda t: not 103.0 < t < 103.4, 'PASS')):
+        rec = [r for r in good if r['k'] != 'odom' or kept(r['t'])]
+        _, v = verdicts(rec)
+        assert v['yaw_rate_belongs_to_speed'][0] == expected, v
+        assert (v['odometry'][0] if 'odometry' in v else 'PASS') == expected, v
+        assert exit_code(rec) == (0 if expected == 'PASS' else 3), v
+        n = sum(r['k'] == 'odom' for r in rec)
+        said = int(re.search(r'(\d+) samples of ' + pp.ODOM_TOPIC, v['yaw_rate_belongs_to_speed'][1])[1])
+        assert n - 5 <= said <= n, v     # the part ends with its last look-ahead point
+
+
+def test_poses_or_drive_commands_over_a_piece_of_the_part_are_not_enough():
+    for kind, names in (('truth', ('arc_curvature', 'arc_offset')), ('cmd', ('yaw_rate_belongs_to_speed',))):
+        rec = [r for r in forward_run(1.0, True) if r['k'] != kind or not 101.5 < r['t'] < 102.5]
+        _, v = verdicts(rec)
+        assert all(v[n][0] == 'INCONCLUSIVE' for n in names), v
+        assert exit_code(rec) == 3, kind
+
+
+def test_no_collision_stop_needs_the_log():
+    good = forward_run(1.0, True)
+    # No line at all (the recorder's own remark is none), and /rosout lost while the rover drove.
+    without = [r for r in good if r['k'] != 'log']
+    for rec in (without, without + [log(101.0, 'no costmap record: no transform', 'recorder')]):
+        _, v = verdicts(rec)
+        assert v['collision_check_stops'][0] == 'INCONCLUSIVE', v
+        assert 'no log line at all' in v['collision_check_stops'][1], v
+        assert exit_code(rec) == 3
+    rec = [r for r in good if r['k'] != 'log' or r['t'] < 101.0]
+    assert verdicts(rec)[1]['collision_check_stops'][0] == 'INCONCLUSIVE'
+    assert exit_code(rec) == 3
+    # A stop that was seen stays a FAIL.
+    assert verdicts(rec + [log(101.5, 'detected collision ahead!')])[1]['collision_check_stops'][0] == 'FAIL'
+
+
+def test_a_part_without_its_plans_line_is_named():
+    # A way out past its clearance whose line is lost: no verdict and exit code 0 until 2026-12-29.
+    rec = way_out_run(exit_plan(), 0.030)
+    assert exit_code(rec) == 1
+    rec = [r for r in rec if r['k'] != 'log' or 'BayExit' not in r['text']]
+    _, v = verdicts(rec)
+    assert v['plan_line'][0] == 'INCONCLUSIVE' and 'part 0 (reverse)' in v['plan_line'][1], v
+    assert exit_code(rec) == 3
+    # The line of the way in just before it is not this plan's.
+    rec.append(way_in_line(9.0, path()))
+    assert verdicts(rec)[1]['plan_line'][0] == 'INCONCLUSIVE'
+    # A way in without its line.
+    rec = [r for r in forward_run(1.0, True) if 'BayParkingPath' not in r.get('text', '')]
+    _, v = verdicts(rec)
+    assert v['plan_line'][0] == 'INCONCLUSIVE' and 'part 0 (forward)' in v['plan_line'][1], v
+    assert exit_code(rec) == 3
+
+
+def slowed_to(rec):
+    row = next(line for line in pp.report_parking(rec)[0] if line.startswith('   0 '))
+    return row.split('|')[-1].strip()
+
+
+def test_a_leftover_zero_command_is_not_the_monitor():
+    good = forward_run(1.0, True) + [{'k': 'smooth', 't': 99.99 + i * 0.05, 'v': 0.30, 'w': 0.0} for i in range(140)]
+    leftover = {'k': 'cmd', 't': 100.005, 'v': 0.0, 'w': 0.0}
+    assert slowed_to(good + [leftover]) == '1.00'
+    # A stop by the monitor while it drives counts, and so does one that never lets it start.
+    assert slowed_to(good + [leftover, {'k': 'cmd', 't': 102.0, 'v': 0.0, 'w': 0.0}]) == '0.00'
+    assert slowed_to([dict(r, v=0.0) if r['k'] == 'cmd' else r for r in good]) == '0.00'
 
 
 def test_a_recording_without_poses_or_drive_commands_is_not_measured():

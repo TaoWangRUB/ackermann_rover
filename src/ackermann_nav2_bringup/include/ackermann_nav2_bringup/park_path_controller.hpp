@@ -7,9 +7,10 @@
 // on the measured one, while the speed sags on the tight arc into a bay: measured 0.13 to 0.20 m/s
 // in eight nose-in runs in the simulator. The curvature driven is yaw rate / speed, so the rover
 // turned at up to 2.7 1/m where the path has 2.2 (radius 0.45 m), cut the arc by about 2 cm and
-// swung out again at its end: parked 13 to 17 deg askew (1.4 to 3.3 deg with this rule, six
-// runs). Evidence and the desk model: artifacts/ai/open-tasks-sim/wp2/ (arc_profile_output.txt,
-// park_variants_output.txt).
+// swung out again at its end: parked 13 to 17 deg askew. With the rule ten nose-in parks ended 0.9 to
+// 3.3 deg askew (simulator, 2026-12-28; artifacts/ai/open-tasks-sim/ s4: 1.87, 1.67, 1.92, 1.40; s6:
+// 0.95; s11: 1.09, 0.90, 2.92; s13: 3.29, 1.89). Evidence and the desk model:
+// artifacts/ai/open-tasks-sim/wp2/ (arc_profile_output.txt, park_variants_output.txt).
 //
 // The rule (yawRateAtSpeed): angular.z = k * v with v the measured forward speed (the odometry
 // twist the controller server passes in), at least 0 and at most the commanded speed, so the
@@ -23,9 +24,12 @@
 // slowed to 0.42 beside a parked rover, the rover turned at 1.5 1/m where 2.2 was planned and ran
 // 17 mm wide (park_beside_parked, 2026-12-28;
 // artifacts/ai/open-tasks-sim/wp2b/b1_replay.txt). So the rule divides by the speed PX4 was last
-// asked for behind the monitor (r * 0.30), read back from the drive's command topic: the yaw rate
-// that arrives is k * v again. Without a recent command there, or while it is zero, it divides by
-// this controller's own speed (r = 1).
+// asked for behind the monitor (r * 0.30), read back from the drive's command topic: in steady state
+// the yaw rate that arrives is k * v again. Without a recent command there, or while it is zero, it
+// divides by this controller's own speed (r = 1).
+// The command read back has passed the velocity smoother as well as the monitor. While the smoother
+// ramps the speed up, its ramp reads like a slow-down by the monitor: for two to three control cycles
+// in the base profile the yaw rate is not k * v. It is never above Regulated Pure Pursuit's own.
 //
 // Everything else is Regulated Pure Pursuit's: its parameters, topics, plan handling and its
 // collision check, which looks at its own command (0.30 m/s, 0.30 * k: the arc of curvature k)

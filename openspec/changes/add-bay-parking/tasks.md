@@ -64,6 +64,12 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       the review of 7ab5bb0 showed that the recorder can still end with PASS and exit code 0 when
       the log lines, the way out's plan line or most of the odometry are missing from a recording
       (`artifacts/ai/open-tasks-sim/review_bay_parking/findings.md`, 2).
+      2026-12-29, to (2), that gap closed in the recorder (6.4's note of the same day): missing
+      log lines, a missing plan line, and odometry or Gazebo poses over less than 80 % of a part
+      now give INCONCLUSIVE and exit code 3 (19 tests). The two recordings of that round with a
+      part driven into a bay were judged again by it: 148 odometry samples over the 5.9 s of the
+      arc in each, the four arc verdicts as before (`artifacts/ai/open-tasks-sim/wp2e/reprobe.txt`).
+      (2) is settled for the simulator; the recorder has not run beside a rover.
       To (1), one more sample of what it costs: backing out of A2 in `park_and_leave` the rover was
       up to 0.025 m beside the path, whose outline has 0.014 m to the edge of lane + bay (the
       recorder's `way_out_offset` FAIL, exit code 1), as in the three runs of 2026-12-28 (7.1).
@@ -280,6 +286,57 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       each without touching a box. So the refusals meet the spec; design D11 item 4 and the
       scenario file ask for the park alone. Whether the file should take the refusal as the spec
       does, or the course should leave the room a park needs, is the user's decision. Open.
+      2026-12-29, after the independent review of 7ab5bb0 (13 findings,
+      `artifacts/ai/open-tasks-sim/review_bay_parking/findings.md`; what was done is in
+      `artifacts/ai/open-tasks-sim/wp2e/`). Built and unit-tested: the whole suite of
+      `ackermann_nav2_bringup`, 385 tests, 0 failures (`wp2e/test_result.txt`). No simulator run
+      with it yet; not tested on the rover.
+      - A fault in the check itself, found by a new test and corrected. `ParkPathCheck` is a copy
+        of Regulated Pure Pursuit's collision check (Nav2 1.3.11); the test holds it against the
+        plugin on 1500 random cases (`TheCheckBeforeTheDriveIsTheControllersOwn`). The copy drew
+        one edge of the footprint in the other direction, which can take other cells of the grid:
+        226 of 60000 random cases were decided differently, to either side; 0 of 60000 since
+        (`wp2e/parity_60000.txt`). Every simulator run with the room rule above (the rounds of
+        2026-12-28 and 29) was driven with that fault; they were not driven again and not
+        replayed with the corrected check.
+      - The way out's allowance is 0.030 m and 6 deg, the largest error in six recorded ways out
+        of A2 rounded up (peaks 23.7 to 26.4 mm, heading up to 5.9 deg,
+        `wp2e/exit_errors.txt`); it was 0.025 m and 3 deg, the value 95 % of the control cycles
+        kept, which every one of the six left at some moment. What it costs (unit test
+        `OccupiedNeighbourOnTheInnerSide`, its expectation changed for it): beside a box in A1 of
+        which the costmap holds every cell, the way out inside the own lane is no longer kept and
+        the one 0.048 m over the line to the oncoming lane is taken; beside the faces the camera
+        sees, the way out is as before.
+      - The recorder (`scripts/parking_probe.py`) could say PASS and end with 0 without the data
+        for it. It now says INCONCLUSIVE without log lines up to the end of the drive, without
+        the tree's line about a part's plan, or with odometry or Gazebo poses over less than 80 %
+        of a part, and it judges a whole way out by how far the rover's outline moved sideways
+        (`way_out_outline`; 19 tests, 10 of them fail on the recorder as it was).
+      - The recordings judged again with it (`wp2e/reprobe.txt`): `park_nose_in` (s13/N1) still
+        PASS. `park_and_leave` (s13/L1) still FAIL out of A2: the outline moved up to 0.032 m
+        sideways where the plan had 0.014 m of clearance. New: driving forward out of P1 the
+        outline moved further sideways than the plan's clearance in all five recorded runs (0.038
+        against 0.027 m, 0.037 against 0.024, 0.033 against 0.026, 0.037 against 0.022, 0.032
+        against 0.025). Whether the outline crossed the edge of the lane or the bay is not
+        measured: the clearance is the path's smallest and need not lie at the same place. The
+        scenario's own limits were met in each of these runs.
+      - New tests for what the review found untested: the kept path with the most room is taken;
+        an unusable local costmap (empty, wrong size, no transform, late answer) refuses with 94,
+        into the bay and out of it; costs 253 and 255 do not stop. The 94 text now says where the
+        search ran ("inside the own lane and the bay" or "the whole road and the bay") and what
+        its number is (the path with the largest lane clearance, chosen without looking at
+        obstacles).
+      - Written down, not built (comments, design D5 and D11 item 4): what keeping the allowance
+        does not guarantee (a rover between two poses of the path can still be stopped: 62 of 150
+        kept ways into A2 in a desk sample had such a state, no recorded run was stopped by one);
+        that the rule does not know how old the local costmap is; that one tick of the two nodes
+        can hold the tree for up to 1.0 s for the costmap, 0.5 s for each of three transforms and
+        the search; what the yaw rate rule does while the velocity smoother ramps.
+      - The spec delta now describes what is built for planning, the room rule, the yaw rate and
+        leaving a bay (`openspec validate --strict` valid). Still not in line with the build, and
+        left: the lane map's fields `handover`, `exit`, `zone` and `room`, the hand-over skip
+        within 0.20 m, the parking tolerances with their margin and second attempt, and the
+        runner's zone.
 
 - [x] 6.5 `park_nose_in` with the reverse arc first (design D3 as built, 2026-12-19), one run:
       the reverse part is driven (not ended by `park_goal_checker` within a few mm, see Open

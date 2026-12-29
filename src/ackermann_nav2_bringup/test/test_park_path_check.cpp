@@ -133,6 +133,8 @@ void expectSamePath(const BayPathResult & a, const BayPathResult & b)
   }
 }
 
+constexpr double kOutOffset = 0.030, kOutHeading = 6.0;   // BayExit's allowance (m, deg)
+
 const Pose2 kRunStart{-0.824, 2.206, -177.9 * kDeg};   // where A2-1's path into A2 was planned
 const Pose2 kHandover{-0.82, 2.20, M_PI};
 const Pose2 kIntoA2[] = {kRunStart, kHandover, {-0.810, 2.204, -178.2 * kDeg},
@@ -165,6 +167,29 @@ TEST(ParkPathCheck, StopsWhereTheRunWasStopped)
   EXPECT_FALSE(Cells().check().stops({-1.737, 2.319, 128.3 * kDeg}, r.poses, r.cusp_index, end));
 }
 
+TEST(ParkPathCheck, InscribedAndUnknownCellsDoNotStop)
+{
+  // The cells that stop the run above, with other costs. 253 (inscribed): no stop, as in Nav2. 255
+  // (unknown): no stop here, which is this code as it stands and not Nav2's rule: its check stops at
+  // 255 on a costmap that does not track unknown space. The local costmap does not track it
+  // (nav2_params.yaml) and so never holds a 255.
+  const Cells lethal = Cells::recorded(true, true);
+  const BayPathResult r = planBayPath(kRunStart, bay("A2"), BayPathParams{});
+  ASSERT_TRUE(r.ok) << r.error;
+  const Pose2 stopped{-1.737, 2.319, 128.3 * kDeg};
+  const std::size_t end = r.poses.size() - 1;
+  EXPECT_TRUE(lethal.check().stops(stopped, r.poses, r.cusp_index, end));
+  for (int cost : {1, 252, 253, 255}) {
+    Cells m = lethal;
+    std::replace(m.data.begin(), m.data.end(), static_cast<unsigned char>(254),
+      static_cast<unsigned char>(cost));
+    const ParkPathCheck check = m.check();
+    EXPECT_FALSE(check.stops(stopped, r.poses, r.cusp_index, end)) << cost;
+    EXPECT_TRUE(check.keepsAllowance(r)) << cost;
+    EXPECT_DOUBLE_EQ(check.room(r), 1.0) << cost;   // kFar: no obstacle anywhere
+  }
+}
+
 TEST(ParkPathCheck, WithoutUsableCellsItIsNotOk)
 {
   const ParkCheckParams p;
@@ -182,7 +207,8 @@ TEST(ParkPathCheck, FreeNeighboursLeaveEveryPathAsItWas)
   far.box(-1.5, -1.3, 1.45, 1.55);
   far.box(-3.4, -3.2, 2.5, 2.7);
   const Cells none;
-  const ParkPathCheck in[] = {none.check(), far.check()}, out[] = {none.check(0.025), far.check(0.025)};
+  const ParkPathCheck in[] = {none.check(), far.check()},
+    out[] = {none.check(kOutOffset, kOutHeading), far.check(kOutOffset, kOutHeading)};
   // What stays free with `far` stays free without any obstacle: `none` for one start is enough.
   for (const auto & s : kIntoA2) {
     const BayPathResult today = planBayPath(s, bay("A2"), BayPathParams{});
@@ -248,8 +274,9 @@ TEST(ParkPathCheck, TheCellsOfTheControllersCostmapDecide)
   EXPECT_FALSE(on_local.ok);
   EXPECT_TRUE(on_local.no_room);
   EXPECT_EQ(on_local.first_room_m, 0.0);
-  EXPECT_NE(on_local.error.find("the best one without this rule has 0.000 m of room"),
-    std::string::npos) << on_local.error;
+  EXPECT_NE(on_local.error.find(" paths inside the own lane and the bay (the one with the largest lane "
+    "clearance, chosen without looking at obstacles, has 0.000 m of room)"), std::string::npos) <<
+    on_local.error;
   // Where the controller stopped it: believed 4.5 mm beside the path and 1.6 deg off it, inside the
   // allowance (0.010 m, 3 deg); the local costmap of that moment (the course placement has turned
   // against odom by 0.48 deg since the planning, the box stands on the same column of cells).
@@ -277,7 +304,7 @@ TEST(ParkPathCheck, CoversOnlyWhatTheCostmapReachesOver)
 
 TEST(ParkPathCheck, OccupiedNeighbourOnTheInnerSide)
 {
-  // A1 (the last arc turns round its side): today's path has the room, seen faces or whole box.
+  // A1 (the last arc turns round its side): today's path in has the room, seen faces or whole box.
   Cells whole = Cells::recorded(true, false);
   whole.box(-1.44 - 0.108, -1.44 + 0.108, 2.5235, 2.8265);
   // `whole` holds every cell of the seen faces: what stays free with it stays free with those, so
@@ -299,11 +326,21 @@ TEST(ParkPathCheck, OccupiedNeighbourOnTheInnerSide)
     }
   }
   const Pose2 parked = bay("A2").parked;
+  // The way out as today beside the faces the camera saw. Beside every cell of the box it does not
+  // keep the way out's allowance (it would with 0.025 m and 3 deg), and the one that does goes over
+  // the line to the oncoming lane.
   const BayPathResult today = planBayExit(parked, kHandover, bay("A2"), BayPathParams{}, true);
-  for (const Cells & m : both) {
-    const ParkPathCheck out = m.check(0.025);
-    expectSamePath(planBayExit(parked, kHandover, bay("A2"), BayPathParams{}, true, &out), today);
-  }
+  EXPECT_FALSE(today.uses_oncoming_lane);
+  const ParkPathCheck seen = both[0].check(kOutOffset, kOutHeading);
+  expectSamePath(planBayExit(parked, kHandover, bay("A2"), BayPathParams{}, true, &seen), today);
+  const ParkPathCheck all = whole.check(kOutOffset, kOutHeading);
+  EXPECT_FALSE(all.keepsAllowance(today));
+  EXPECT_TRUE(whole.check(0.025, 3.0).keepsAllowance(today));
+  const BayPathResult other = planBayExit(parked, kHandover, bay("A2"), BayPathParams{}, true, &all);
+  ASSERT_TRUE(other.ok) << other.error;
+  EXPECT_TRUE(other.uses_oncoming_lane);
+  EXPECT_TRUE(all.keepsAllowance(other));
+  EXPECT_TRUE(posesKeep(whole, other, kOutOffset, kOutHeading));
 }
 
 TEST(ParkPathCheck, OccupiedNeighbourOnTheOuterSideIsRefused)
@@ -360,10 +397,44 @@ TEST(ParkPathCheck, AnotherPathIsTakenWhereItKeepsTheAllowance)
   EXPECT_NEAR(r.poses.back().y, road.parked.y, 1e-9);
 }
 
+TEST(ParkPathCheck, TheKeptPathWithTheMostRoomIsTaken)
+{
+  // The same search with one reverse arc and one lead straight to choose from finds single candidates
+  // of the whole one. Three that keep the allowance: after 20, 22 and 24 deg in reverse. The whole
+  // search takes the one with the most room to the cells (22 deg), not the one with more lane
+  // clearance, a shorter path and an earlier turn in the search (20 deg), nor a later one (24 deg).
+  Bay road = bay("A2");
+  for (auto & p : road.lane_centre) {
+    p.y -= 0.20;
+  }
+  road.lane_half_width = 0.40;
+  const ParkPathCheck check = Cells::recorded(true, true).check(0.0075, 2.25);
+  const BayPathResult taken = planBayPath(kRunStart, road, BayPathParams{}, &check);
+  ASSERT_TRUE(taken.ok) << taken.error;
+  auto only = [&](double reverse_deg) {
+      BayPathParams p;
+      p.max_reverse_deg = p.reverse_step_deg = reverse_deg;
+      p.max_lead_m = p.lead_step_m = 0.55;
+      return planBayPath(kRunStart, road, p, &check);
+    };
+  const BayPathResult r20 = only(20.0), r22 = only(22.0), r24 = only(24.0);
+  for (const BayPathResult * r : {&r20, &r22, &r24}) {
+    ASSERT_TRUE(r->ok) << r->error;
+    EXPECT_TRUE(check.keepsAllowance(*r)) << r->description;
+    EXPECT_LE(r->room_m, taken.room_m + 1e-9) << r->description;
+  }
+  EXPECT_NEAR(r22.room_m, taken.room_m, 1e-9);
+  EXPECT_EQ(r22.description, taken.description);
+  EXPECT_LT(r20.room_m, taken.room_m - 0.005);
+  EXPECT_LT(r24.room_m, taken.room_m - 0.002);
+  EXPECT_GT(r20.clearance_m, taken.clearance_m + 0.005);
+  EXPECT_LT(r20.length_m, taken.length_m - 0.02);
+}
+
 TEST(ParkPathCheck, WayOutBesideAnOccupiedBay)
 {
   // Beside a box in A3 the way out of before is stopped as it starts. With 10 mm of room there is one
-  // over the line to the oncoming lane; with the 25 mm the rover showed backing out there is none.
+  // over the line to the oncoming lane; with the 30 mm and 6 deg of backing out there is none.
   const Cells m = Cells::recorded(false, true);
   const Pose2 parked = bay("A2").parked;
   const BayPathResult today = planBayExit(parked, kHandover, bay("A2"), BayPathParams{}, true);
@@ -382,11 +453,16 @@ TEST(ParkPathCheck, WayOutBesideAnOccupiedBay)
   EXPECT_NE(r.description.find("no room beside the obstacles"), std::string::npos) << r.description;
   EXPECT_FALSE(planBayExit(parked, kHandover, bay("A2"), BayPathParams{}, false, &small).ok);
 
-  const ParkPathCheck wide = m.check(0.025);
+  const ParkPathCheck wide = m.check(kOutOffset, kOutHeading);
   const BayPathResult none = planBayExit(parked, kHandover, bay("A2"), BayPathParams{}, true, &wide);
   EXPECT_FALSE(none.ok);
   EXPECT_TRUE(none.no_room);
   EXPECT_NE(none.error.find("; over the whole road: "), std::string::npos) << none.error;
+  // Each search says where it ran: the own lane first, then the whole road.
+  const std::size_t own = none.error.find(" paths inside the own lane and the bay ");
+  ASSERT_NE(own, std::string::npos) << none.error;
+  EXPECT_NE(none.error.find(" paths inside the whole road and the bay ", own), std::string::npos) <<
+    none.error;
 }
 
 TEST(ParkPathCheck, ParallelBaysKeepTheirPath)

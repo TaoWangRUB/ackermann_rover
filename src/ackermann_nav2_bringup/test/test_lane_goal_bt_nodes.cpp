@@ -1136,7 +1136,8 @@ TEST_F(ParkingTree, NoRoomBesideAnOccupiedBayIsRefusedOnTheLane)
     ackermann_nav2_bringup::errorMsgFromBlackboard(*bb_, kErrorCodeNames, resultCode());
   EXPECT_EQ(msg.rfind("no manoeuvre into bay A2: no path into bay A2 ", 0), 0u) << msg;
   EXPECT_NE(msg.find("leaves room beside the obstacles on the costmap"), std::string::npos) << msg;
-  EXPECT_NE(msg.find("the best one without this rule has "), std::string::npos) << msg;
+  EXPECT_NE(msg.find(" paths inside the own lane and the bay (the one with the largest lane "
+    "clearance, chosen without looking at obstacles, has "), std::string::npos) << msg;
 }
 
 TEST_F(ParkingTree, TheGlobalCostmapIsNotTheOneTheControllerChecks)
@@ -1195,6 +1196,76 @@ TEST_F(ParkingTree, NoCostmapIsRefusedOnTheLane)
   EXPECT_NE(msg.find("gave no answer within 1000 ms"), std::string::npos) << msg;
 }
 
+/// The controller's costmap cannot be used, for the way into A2 ("in") and out of it ("out"): error
+/// 94 with a reason that says why, before the rover leaves the lane or the bay.
+class NoUsableCostmap : public ParkingTree
+{
+protected:
+  /// The goal's error message without "no manoeuvre into bay A2: " or "no path out of bay A2: ".
+  void refusal(std::string & why)
+  {
+    const bool out = GetParam() == "out";
+    follow_succeeds_ = true;
+    wait_result_ = NodeStatus::SUCCESS;
+    if (out) {
+      setRobot(-1.82, 2.5895, M_PI / 2);   // parked in A2
+      createParkingTree(1.2, 0.0);
+    } else {
+      setRobot(-0.82, 2.20, M_PI);         // at A2's hand-over pose
+      createParkingTree(-1.75, 2.50);
+    }
+    ASSERT_EQ(tickUntil(NodeStatus::FAILURE), NodeStatus::FAILURE);
+    EXPECT_EQ(route_.starts, out ? 0 : 1);
+    EXPECT_EQ(follow_log_.size(), out ? 0u : 1u);   // nothing driven, or the lane part only
+    EXPECT_TRUE(validated_.empty());
+    EXPECT_EQ(asked_local_, 1);                     // the service was there and was asked
+    EXPECT_EQ(asked_, 0);
+    EXPECT_EQ(resultCode(), 94);
+    const std::string msg =
+      ackermann_nav2_bringup::errorMsgFromBlackboard(*bb_, kErrorCodeNames, resultCode());
+    const std::string start = out ? "no path out of bay A2: " : "no manoeuvre into bay A2: ";
+    ASSERT_EQ(msg.rfind(start, 0), 0u) << msg;
+    why = msg.substr(start.size());
+  }
+};
+
+TEST_P(NoUsableCostmap, EmptyGridIsRefused)
+{
+  local_.metadata.size_x = local_.metadata.size_y = 0;
+  local_.data.clear();
+  std::string why;
+  refusal(why);
+  EXPECT_EQ(why, "the controller's costmap has no usable cells (0 x 0, 0 values)");
+}
+
+TEST_P(NoUsableCostmap, GridWhoseSizeDoesNotMatchItsDataIsRefused)
+{
+  local_.data.resize(240 * 239);   // one row short
+  std::string why;
+  refusal(why);
+  EXPECT_EQ(why, "the controller's costmap has no usable cells (240 x 240, 57360 values)");
+}
+
+TEST_P(NoUsableCostmap, WithoutATransformToItsFrameIsRefused)
+{
+  local_.header.frame_id = "nowhere";
+  std::string why;
+  refusal(why);
+  EXPECT_EQ(why.rfind("the obstacles on the controller's costmap cannot be placed (no transform "
+    "course -> nowhere: ", 0), 0u) << why;
+}
+
+TEST_P(NoUsableCostmap, AnswerAfterTheTimeoutIsRefused)
+{
+  late_from_ = 1;   // the answer comes after 1.3 s, the tree waits 1.0 s
+  std::string why;
+  refusal(why);
+  EXPECT_EQ(why.rfind("the controller's costmap (/test_local_costmap_", 0), 0u) << why;
+  EXPECT_NE(why.find("gave no answer within 1000 ms"), std::string::npos) << why;
+}
+
+INSTANTIATE_TEST_SUITE_P(BothWays, NoUsableCostmap, ::testing::Values("in", "out"));
+
 TEST_F(ParkingTree, ParallelBayDoesNotAskTheCostmap)
 {
   // Its path does not depend on the check (planBayPath): as before, whatever the costmap says.
@@ -1224,7 +1295,7 @@ TEST_F(ParkingTree, NoRoomForTheWayOutIsRefused)
   const std::string msg =
     ackermann_nav2_bringup::errorMsgFromBlackboard(*bb_, kErrorCodeNames, resultCode());
   EXPECT_EQ(msg.rfind("no path out of bay A2 to the exit pose (-0.820, 2.200, ", 0), 0u) << msg;
-  EXPECT_NE(msg.find("0.025 m beside the path and 3.0 deg off it"), std::string::npos) << msg;
+  EXPECT_NE(msg.find("0.030 m beside the path and 6.0 deg off it"), std::string::npos) << msg;
 }
 
 TEST_F(ParkingTree, ClearBayIsCheckedAndParked)
@@ -1471,6 +1542,7 @@ TEST_F(OverTheOncomingLane, OccupiedInTheWayIsRefused)
     ackermann_nav2_bringup::errorMsgFromBlackboard(*bb_, kErrorCodeNames, resultCode());
   EXPECT_NE(msg.find("; over the whole road: "), std::string::npos) << msg;
   EXPECT_NE(msg.find("leaves room beside the obstacles on the costmap"), std::string::npos) << msg;
+  EXPECT_NE(msg.find(" paths inside the whole road and the bay "), std::string::npos) << msg;
 }
 
 TEST_F(OverTheOncomingLane, NeverSeenIsRefused)

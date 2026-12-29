@@ -16,6 +16,11 @@
 //                other cells, park_path_check.hpp), and takes only a path along which that check
 //                stays free with room for the rover's tracking error; none, no costmap, or one that
 //                does not reach over the path: error 94. The log line says the room it found.
+//                The rule does not know how old the local costmap is or whether it is current: a
+//                grid that was just cleared reads as free. IsPathValid (on the global costmap) and
+//                the controller's own check while driving remain. The node is synchronous: one tick
+//                can hold the tree for the costmap's answer (up to timeout_ms, 1.0 s), three
+//                transform waits (up to 0.5 s each) and the search.
 //                global_path: the whole path in the global costmap's frame, for Nav2's
 //                IsPathValid (planner_server does not transform the path it checks).
 // ParkedInBay    SUCCESS when the rover's pose is within the bay kind's limits of the parked
@@ -32,7 +37,9 @@
 //                obstacles on the local costmap like BayParkingPath's way in, with the larger
 //                tracking error of backing out; one over the whole road is tried where none inside
 //                the own lane does. FAILURE (error 94) when the rover's pose is not known, the
-//                costmap cannot be read or there is no way out.
+//                costmap cannot be read or there is no way out. What BayParkingPath does not know of
+//                the costmap and how long its tick can take hold here too (two searches, and for a
+//                way out over the oncoming lane one more transform wait).
 // OncomingLaneFree reads the global costmap once (its get_costmap service) and looks at the cells
 //                in area: SUCCESS when every one was seen and none is an obstacle; FAILURE (error
 //                94) with the reason otherwise: an obstacle (how many cells, where), cells never
@@ -160,7 +167,7 @@ protected:
     };
   }
   /// The controller's check on the costmap of the ports, for paths in `frame`; nullptr (error set)
-  /// when the costmap cannot be read or placed.
+  /// when the costmap cannot be read or placed. How old the costmap is, is not looked at.
   std::unique_ptr<ParkPathCheck> pathCheck(const std::string & frame, std::string & error);
   /// False (error set) when the check's costmap does not reach over the whole path.
   static bool checkCovers(const ParkPathCheck * check, const BayPathResult & r, std::string & error);
@@ -235,10 +242,12 @@ public:
     auto ports = commonPorts();
     auto path = pathPorts();
     ports.insert(path.begin(), path.end());
-    // Backing out the rover runs wider than on the way in: 95 % of the 624 control cycles of four
-    // ways out of A2 (2026-12-28, PX4 speed and rate mode, simulator profile;
-    // artifacts/ai/open-tasks-sim/wp2c/p2_exit_errors.txt) were within 25.0 mm and 3.0 deg.
-    auto check = checkPorts(0.025, 3.0);
+    // Backing out the rover runs wide to one side in every run, so the allowance is the largest
+    // error seen, not a share of the cycles: in the six recorded ways out of A2 (2026-12-28, PX4 speed
+    // and rate mode, simulator profile) the offset peaked at 23.7 to 26.4 mm and the heading error
+    // reached 5.9 deg (artifacts/ai/open-tasks-sim/wp2e/exit_errors.txt); rounded up.
+    // Not measured on the rover.
+    auto check = checkPorts(0.030, 6.0);
     ports.insert(check.begin(), check.end());
     ports.insert(BT::InputPort<geometry_msgs::msg::PoseStamped>(
         "goal", "The goal, in the lane map's frame (HoldGoalInFrame)"));

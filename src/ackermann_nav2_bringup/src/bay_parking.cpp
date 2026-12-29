@@ -554,10 +554,15 @@ BayPathResult turnedRound(const BayPathResult & in)
   return out;
 }
 
-/// planBayPath; way_out: the check looks at the path as planBayExit drives it (turned round).
+/// Where a search ran, for the text of a refusal.
+constexpr const char * kOwnLane = "the own lane and the bay";
+constexpr const char * kWholeRoad = "the whole road and the bay";
+
+/// planBayPath; way_out: the check looks at the path as planBayExit drives it (turned round);
+/// searched: the region `bay` stands for (kOwnLane, kWholeRoad).
 BayPathResult planPath(
   const Pose2 & start, const Bay & bay, const BayPathParams & prm, const ParkPathCheck * check,
-  bool way_out)
+  bool way_out, const char * searched)
 {
   BayPathResult res;   // with a check: first_room_m is kept to the end
   if (bay.parallel) {
@@ -566,7 +571,7 @@ BayPathResult planPath(
   auto driven = [&](const BayPathResult & in) {return way_out ? turnedRound(in) : in;};
   if (check != nullptr) {
     // The path without a look at obstacles first: where it keeps the allowance it is the answer.
-    res = planPath(start, bay, prm, nullptr, way_out);
+    res = planPath(start, bay, prm, nullptr, way_out, searched);
     if (!res.ok) {
       return res;
     }
@@ -818,8 +823,9 @@ BayPathResult planPath(
       res.error = "no path " + where + " leaves room beside the obstacles on the costmap: the parking "
         "controller's collision check has to stay free with the rover up to " + fmt(c.offset_m) +
         " m beside the path and " + fmt(c.heading_rad * 180.0 / M_PI, 1) + " deg off it, and it does "
-        "on none of the " + std::to_string(inside) + " paths inside the lane and the bay (the best "
-        "one without this rule has " + fmt(res.first_room_m) + " m of room)";
+        "on none of the " + std::to_string(inside) + " paths inside " + searched + " (the one with the "
+        "largest lane clearance, chosen without looking at obstacles, has " + fmt(res.first_room_m) +
+        " m of room)";
       res.no_room = true;
       return res;
     }
@@ -864,17 +870,17 @@ BayPathResult planPath(
   return res;
 }
 
-/// planBayExit inside one region (bay.lane_centre +- lane_half_width, and the bay).
+/// planBayExit inside one region (bay.lane_centre +- lane_half_width, and the bay), named by searched.
 BayPathResult exitInRegion(
   const Pose2 & start, const Pose2 & exit, const Bay & bay, const BayPathParams & params,
-  const ParkPathCheck * check)
+  const ParkPathCheck * check, const char * searched)
 {
   // The way in from the exit pose that ends where the rover stands, then turned round in time.
   // planBayPath has at most one cusp (a parallel bay's pull or a perpendicular bay's reverse arc
   // first), so the way out has too.
   Bay here = bay;
   here.parked = start;
-  const BayPathResult in = planPath(exit, here, params, check, true);
+  const BayPathResult in = planPath(exit, here, params, check, true, searched);
   BayPathResult out;
   const std::string where = "no path out of bay " + bay.id + " to the exit pose (" + fmt(exit.x) +
     ", " + fmt(exit.y) + ", " + fmt(exit.yaw * 180.0 / M_PI, 1) + " deg)";
@@ -954,14 +960,14 @@ std::vector<Point2> movedLeft(const std::vector<Point2> & c, double d)
 BayPathResult planBayPath(
   const Pose2 & start, const Bay & bay, const BayPathParams & params, const ParkPathCheck * check)
 {
-  return planPath(start, bay, params, check, false);
+  return planPath(start, bay, params, check, false, kOwnLane);
 }
 
 BayPathResult planBayExit(
   const Pose2 & start, const Pose2 & exit, const Bay & bay, const BayPathParams & params,
   bool whole_road, const ParkPathCheck * check)
 {
-  BayPathResult own = exitInRegion(start, exit, bay, params, check);
+  BayPathResult own = exitInRegion(start, exit, bay, params, check, kOwnLane);
   if (own.ok || !whole_road) {
     return own;
   }
@@ -982,7 +988,7 @@ BayPathResult planBayExit(
   Bay road = bay;
   road.lane_centre = movedLeft(bay.lane_centre, bay.lane_half_width);
   road.lane_half_width = 2.0 * bay.lane_half_width;
-  BayPathResult out = exitInRegion(start, exit, road, params, check);
+  BayPathResult out = exitInRegion(start, exit, road, params, check, kWholeRoad);
   if (!out.ok) {
     own.error += !out.no_room ? "; over the whole road (with the oncoming lane) the best "
       "clearance is " + fmt(out.clearance_m) + " m" : "; over the whole road: " + out.error;
