@@ -106,3 +106,12 @@ Worktree `.worktrees/step7`, branch `wip/step7-sim-speed` (uncommitted, for revi
   taken from the measurements; a pose prediction from the steering commands in flight does not
   widen the delay window and is not kept; the lane controller computing every 0.1 s of model time
   is not better either. The model lacks what causes it; open.
+  2026-12-29, not taken further on this laptop, and why: the effect is 1 to 2 cm between laps
+  whose controller period in simulated time differs, and every rate of the chain is paced on
+  wall time, so a test needs laps at a real-time factor that holds. On 2026-12-28 and 12-29 the
+  factor moved between 0.21 and 0.60 from one run to the next (65 W charger, swap full): the
+  variable under test changes by itself. One fact found since that touches it
+  (add-crossing-object-stop 4.8, closed-loop model): the velocity smoother's yaw-acceleration
+  limit (3.2 rad/s^2) acts on wall time, so a slow session is allowed faster steering changes per
+  simulated second. That makes a slow session track better, not worse, so it does not explain
+  S14's laps. Open until laps at a held factor are possible.
