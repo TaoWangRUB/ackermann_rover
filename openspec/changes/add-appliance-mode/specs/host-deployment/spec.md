@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Master configuration (control_center.yaml)
-The control_center SHALL be configured via `control_center.yaml` with sections for: `mqtt` (host, port, client_id, reconnect delays), `telemetry_cache` (stale_threshold_s), `dashboard` (host or hosts, port, cors_origins), `influxdb` (url, org, bucket, batch settings), `cmd_gateway` (ack_timeout_s, estop_topic, default_goal_tolerance_m), and `notifier` (cooldown_s). `dashboard.hosts`, a list of addresses, SHALL replace `dashboard.host` when it is set.
+The control_center SHALL be configured via `control_center.yaml` with sections for: `mqtt` (broker_host, broker_port, client_id, reconnect_min_s, reconnect_max_s, subscriptions), `telemetry_cache` (stale_threshold_s), `dashboard` (host or hosts, port, ws_health_rate_hz), `influxdb` (url, token, org, bucket, batch_size, flush_interval_ms, max_retries), `ekf_origin` (latitude_deg, longitude_deg, altitude_m), `cmd_gateway` (ack_timeout_s, publish_qos, topics), `notifier` (default_cooldown_s, channels), and optionally `rovers` (a list with id and name, for several rovers). `dashboard.hosts`, a list of addresses, SHALL replace `dashboard.host` when it is set.
 
 #### Scenario: Config loaded at startup
 - **WHEN** the control_center starts
@@ -12,11 +12,11 @@ The control_center SHALL be configured via `control_center.yaml` with sections f
 - **THEN** the page SHALL listen on these three and on no other
 
 #### Scenario: Invalid hosts
-- **WHEN** `dashboard.hosts` is an empty list or holds something other than addresses
+- **WHEN** `dashboard.hosts` is an empty list, is neither a list nor one address as text, or holds an entry that is blank or not text
 - **THEN** the control_center SHALL not start the page, and SHALL say why
 
 ### Requirement: React SPA build
-The dashboard UI SHALL be built from the `ui/src/` React+TypeScript source via `npm run build`, producing static assets in `ui/dist/`. The Docker image SHALL use a multi-stage build to avoid shipping Node.js in the production image. A second image file, `Dockerfile.prebuilt`, SHALL build the same image without Node from the `ui/dist/` in the repository, for computers too small to build the UI.
+The dashboard UI SHALL be built from the `ui/src/` React source (JavaScript, `.jsx` and `.js`) via `npm run build`, producing static assets in `ui/dist/`. The Docker image SHALL use a multi-stage build to avoid shipping Node.js in the production image. A second image file, `Dockerfile.prebuilt`, SHALL build the same image without Node from the `ui/dist/` in the repository, for computers too small to build the UI.
 
 #### Scenario: Docker image built
 - **WHEN** `docker compose build control_center` runs

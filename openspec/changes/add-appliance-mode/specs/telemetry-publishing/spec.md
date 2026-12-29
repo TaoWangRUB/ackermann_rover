@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Protobuf serialization
-The telemetry_publisher component SHALL serialize `RoverHealth` data using Protocol Buffers binary encoding, not JSON. Protobuf is ~3-10x smaller and ~5x faster to serialize than equivalent JSON structs. The message SHALL include the readiness verdict, the colour image brightness, the remote control state, the colour camera's exposure and gain, and the network state. A part that is not known SHALL be left out, not sent with default values.
+The telemetry_publisher component SHALL serialize `RoverHealth` data using Protocol Buffers binary encoding, not JSON. Protobuf is ~3-10x smaller and ~5x faster to serialize than equivalent JSON structs. The message SHALL include the readiness verdict, the colour image brightness, the remote control state, the colour camera's exposure and gain, and the network state. The readiness verdict, the exposure and gain, and the network state SHALL be left out when they are not known, not sent with default values. The brightness SHALL be -1 when it was not measured in the last 3 s, and the remote control state SHALL be false also when PX4's flags are missing or older than 3 s.
 
 #### Scenario: RoverHealth serialized
 - **WHEN** a RoverHealth message is received from the aggregator
@@ -18,7 +18,7 @@ The telemetry_publisher component SHALL serialize `RoverHealth` data using Proto
 ## ADDED Requirements
 
 ### Requirement: Vehicle state for the rover's services
-The telemetry_publisher SHALL write `updated`, `armed` and `px4_connected` to `/dev/shm/rover_units/vehicle.state` every second, also without a broker. After its own start it SHALL wait up to 3 s for the flight controller's first status before it writes. When the flight controller goes silent after it was armed, `armed` SHALL stay 1.
+The telemetry_publisher SHALL write `updated`, `armed` and `px4_connected` to `/dev/shm/rover_units/vehicle.state` every second, also without a broker. While it tries to reach a broker that has not answered since its start, a write MAY come later, by up to one connection attempt (`connect_timeout_s`, 2 s). After its own start it SHALL wait up to 3 s for the flight controller's first status before it writes. When the flight controller goes silent after it was armed, `armed` SHALL stay 1.
 
 #### Scenario: Link lost while armed
 - **WHEN** the flight controller was armed and its data stops
@@ -47,7 +47,7 @@ The telemetry_publisher SHALL take a restart command on `rover/cmd/restart` with
 - **THEN** the answer SHALL be ACK_REJECTED
 
 ### Requirement: Exposure command
-The telemetry_publisher SHALL take exposure and gain for the depth camera's colour image on `rover/cmd/camera_exposure`. It SHALL set both in one step, read them back, keep them for the next start of the camera driver, and answer ACK_ACCEPTED with the values the camera has. It SHALL reject the command while the vehicle is armed or was armed when last heard, while an earlier change is pending, while the camera does not report its settings, while auto exposure is on, and when a value is outside the reported limits. It SHALL answer ACK_FAILED when the camera does not answer within 3 s or reports other values.
+The telemetry_publisher SHALL take exposure and gain for the depth camera's colour image on `rover/cmd/camera_exposure`. It SHALL set both in one step, read them back, keep them for the next start of the camera driver, and answer ACK_ACCEPTED with the values the camera has. It SHALL reject the command while the vehicle is armed or was armed when last heard, while an earlier change is pending, while the camera does not report its settings, while auto exposure is on, and when a value is outside the reported limits. It SHALL answer ACK_FAILED when the camera does not answer within 3 s or does not report its values back. Values that differ from the ones asked for SHALL be answered with ACK_ACCEPTED and kept.
 
 #### Scenario: Change in a dim room
 - **WHEN** exposure 200 and gain 64 arrive, disarmed and within the limits

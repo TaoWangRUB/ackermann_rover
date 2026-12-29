@@ -12,7 +12,7 @@
 - **THEN** the connection SHALL be refused
 
 ### Requirement: Page addresses on the rover
-The page on the rover SHALL listen on localhost, the tailnet address and the address of the rover's own network (10.43.0.1), unless the installer is given other addresses. The installer SHALL refuse an address that means every interface, a host name, and an address that a Wi-Fi or Ethernet interface of the rover holds at that time. The page SHALL answer on an address that appears after the start without a restart.
+The page on the rover SHALL listen on localhost, the tailnet address and the address of the rover's own network (10.43.0.1), unless the installer is given other addresses. The installer SHALL refuse an address that means every interface, a host name, and an address other than 10.43.0.1 that a Wi-Fi or Ethernet interface of the rover holds at that time. The page SHALL answer on an address that appears after the start without a restart.
 
 #### Scenario: Every address
 - **WHEN** the installer is run with `--page-hosts=0.0.0.0`
@@ -63,7 +63,7 @@ The mode SHALL survive a reboot.
 - **THEN** nothing SHALL be switched
 
 ### Requirement: Looking for known networks from the rover's own network
-In mode `auto`, on its own network, the rover SHALL look for known networks only when its network has been up for at least 300 s, no device has been joined for 120 s, and a vehicle state not older than 5 s says disarmed. It SHALL look for 45 s, up to 30 s more while a connection is being made, and then start its own network again if none connected. When the vehicle is armed during the search, its own network SHALL come back at once.
+In mode `auto`, on its own network, the rover SHALL look for known networks by itself only when its network has been up for at least 300 s, no device has been joined for 120 s, and a vehicle state not older than 5 s says disarmed. It SHALL look for 45 s, up to 30 s more while a connection is being made, and then start its own network again if none connected. A request for `auto` that is not refused SHALL make the rover leave its own network at once, also while a device is joined. When the vehicle is armed during the search, its own network SHALL come back at once.
 
 #### Scenario: Phone joined
 - **WHEN** a device is joined to the rover's own network

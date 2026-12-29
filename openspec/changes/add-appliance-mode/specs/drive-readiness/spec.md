@@ -78,7 +78,7 @@ The verdict SHALL block arming on: no fresh data from the flight controller (`PX
 - **THEN** `PX4_LINK` SHALL be raised, and none of `BATTERY`, `DRIVE_MODE` and PX4's own reasons
 
 ### Requirement: Drive mode reasons
-The `DRIVE_MODE` blocker SHALL say why the drive mode is not active, from PX4's mode and the mode node's own status: the flight controller is in Manual, the remote control's switch chose another mode, the operator chose another mode, automatic selection is off or it failed. When the mode node reports its mode's number, only that mode SHALL count as the drive mode; without a report any external mode (23 to 30) SHALL count. While the node is selecting its mode the item SHALL be marked healing.
+The `DRIVE_MODE` blocker SHALL say why the drive mode is not active, from PX4's mode and the mode node's own status: the flight controller is in Manual, the remote control's switch chose another mode, the operator chose another mode, automatic selection is off or it failed. When the mode node reports its mode's number, only that mode SHALL count as the drive mode; without a report any external mode (23 to 30) SHALL count. While the node is selecting its mode the item SHALL be marked healing; during the start-up time (`startup_grace_s`), until the drive mode was active once, it SHALL be shown as `starting` instead, not marked healing.
 
 #### Scenario: Manual
 - **WHEN** PX4 is disarmed in Manual

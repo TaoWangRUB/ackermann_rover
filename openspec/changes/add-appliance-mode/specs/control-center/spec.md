@@ -16,7 +16,7 @@ The safety gate SHALL refuse CMD_ARM when the telemetry is stale or the flight c
 - **THEN** the command SHALL pass
 
 ### Requirement: Drive readiness strip
-The page SHALL show the steps Telemetry link, Flight controller, Drive mode, Pre-arm checks and Arm, with a banner of the overall state (starting up, ready to arm, check needed, please wait, armed). Each reason SHALL be shown with its part, what is wrong and what to do. Warnings and parts still starting SHALL be shown without blocking. The page SHALL offer Arm only while the arm gate would pass it, and Arm SHALL need a second click. With bench mode on, the strip SHALL say so. When telemetry is stale the page SHALL show the last known armed state as such.
+The page SHALL show the steps Telemetry link, Flight controller, Drive mode, Pre-arm checks and Arm, with a banner of the overall state (starting up, ready to arm, check needed, please wait, armed). Each reason SHALL be shown with its part, what is wrong and what to do. Warnings, and parts still starting that would only warn, SHALL be shown without blocking; a part still starting that would block SHALL keep Arm from being offered. The page SHALL offer Arm only while the arm gate would pass it, and Arm SHALL need a second click. With bench mode on, the strip SHALL say so. When telemetry is stale the page SHALL show the last known armed state as such.
 
 #### Scenario: Dark room
 - **WHEN** the verdict holds `TOO_DARK`
@@ -31,7 +31,7 @@ The page SHALL show the steps Telemetry link, Flight controller, Drive mode, Pre
 - **THEN** the page SHALL say that the link is lost and that the rover was last known to be armed
 
 ### Requirement: The drive mode step needs no click
-The strip SHALL offer a button to activate the drive mode only when the rover does not select it by itself: automatic selection is off or failed, the rover reports no selection state, or the rover is in Hold and no remote control is received.
+The strip SHALL offer a button to activate the drive mode only when the rover does not select it by itself: automatic selection is off or failed, the rover reports no selection state, the rover is in Hold and no remote control is received, or the rover reports its mode as active while the flight controller is in a mode that is not external (not 23 to 30).
 
 #### Scenario: Rover selects its mode
 - **WHEN** the rover reports that it is selecting its drive mode
@@ -53,7 +53,7 @@ The page SHALL offer restarts of the cameras (with mapping and navigation), of m
 - **THEN** the buttons SHALL be disabled, and a restart command SHALL be rejected by the gate
 
 ### Requirement: Network card
-When the rover reports a network state, the page SHALL show whether the rover is on a known Wi-Fi network or on its own, the network's name, the address and the joined devices, and SHALL offer the modes automatic, rover network and home Wi-Fi only. A change SHALL need a confirmation that says how to reach the page afterwards. While a switch is not confirmed, the page SHALL count down to the moment it is taken back, and SHALL show when the last request was taken back, failed or was refused. The safety gate SHALL reject an unknown mode, stale telemetry and an armed rover. Without a network state there SHALL be no card.
+When the rover reports a network state, the page SHALL show whether the rover is on a known Wi-Fi network or on its own, the network's name, the address and the joined devices, and SHALL offer the modes automatic, rover network and home Wi-Fi only. A change SHALL need a confirmation that says what the rover will do. When the change cuts the page's connection, the confirmation SHALL say so, and how to reach the page afterwards. While a switch is not confirmed, the page SHALL count down to the moment it is taken back, and SHALL show when the last request was taken back, failed or was refused. The safety gate SHALL reject an unknown mode, stale telemetry and an armed rover. Without a network state there SHALL be no card.
 
 #### Scenario: Switch to the rover's own network
 - **WHEN** the operator chooses the rover network

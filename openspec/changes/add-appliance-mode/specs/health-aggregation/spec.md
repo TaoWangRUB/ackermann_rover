@@ -25,7 +25,7 @@ The aggregator SHALL take the drive mode status from `/px4_modes/drive_mode_stat
 - **THEN** the verdict SHALL report the supervisor as `off`
 
 ### Requirement: Changes of the verdict are logged
-The aggregator SHALL write one log line when the verdict changes, and none while it stays the same.
+The aggregator SHALL write one log line when the state of the verdict changes, or the severity or code of its first item that is not a warning, and none otherwise. Warnings, and other items behind the first, SHALL come and go without a line.
 
 #### Scenario: Battery connected
 - **WHEN** the verdict changes from `CHECK` to `READY`
