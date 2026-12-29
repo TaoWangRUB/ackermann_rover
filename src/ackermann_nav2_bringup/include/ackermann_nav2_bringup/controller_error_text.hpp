@@ -44,6 +44,16 @@ constexpr int64_t kWarnToErrorNs = 100000000;
 /// The longest reason recorded (FollowLane's wait limit, code 107) has 299 characters.
 constexpr std::size_t kMaxTextLength = 500;
 
+/// What cleanLogText() reads of a line. libstdc++'s regular expressions recurse with every
+/// character: a line of 50000 overflowed the stack, one of 20000 did not (measured). Four times the
+/// longest result leaves room for colours and a prefix; only a line that is mostly colours and
+/// white space can lose text here.
+constexpr std::size_t kMaxRawLength = 4 * kMaxTextLength;
+
+/// The lines keepLogLine() keeps: at least the last 25 ERROR lines of a goal. The code in the
+/// result is that of the last FollowPath that ended, so its ERROR is among the newest.
+constexpr std::size_t kMaxLogLines = 50;
+
 enum class LogSeverity { kWarn, kError };
 
 struct LogLine
@@ -62,6 +72,11 @@ inline bool isControllerCode(uint16_t code)
 /// One line of plain text: no ANSI colours, no "[ERROR] [stamp] [name]: " in front, white space and
 /// control characters as single spaces, at most kMaxTextLength bytes (then ending in "...").
 std::string cleanLogText(const std::string & text);
+
+/// Adds a line of the controller server (one logger, in the order written) to lines. Of WARNs in a
+/// row only the last stays, the only one controllerErrorText() can use, so that warnings cannot
+/// push out an ERROR; the action server's own WARNs are left out. At most kMaxLogLines lines.
+void keepLogLine(std::deque<LogLine> & lines, LogLine line);
 
 /// The reason for code among lines (oldest first); empty when none belongs to it. controller_logger:
 /// the controller server's logger name. goal_start_ns, code_set_ns: system time at which the goal

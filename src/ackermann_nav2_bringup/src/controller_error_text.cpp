@@ -4,6 +4,7 @@
 #include <cctype>
 #include <regex>
 #include <string>
+#include <utility>
 
 namespace ackermann_nav2_bringup
 {
@@ -52,7 +53,7 @@ std::string cleanLogText(const std::string & text)
   static const std::regex ansi("\x1b\\[[0-9;?]*[A-Za-z]");
   static const std::regex prefix(
     "^(\\[[^\\]]+\\] )?\\[(DEBUG|INFO|WARN|ERROR|FATAL)\\] \\[[0-9.]+\\] \\[[^\\]]+\\]: ?");
-  const std::string plain = std::regex_replace(text, ansi, "");
+  const std::string plain = std::regex_replace(text.substr(0, kMaxRawLength), ansi, "");
   std::string line;
   for (const char c : plain) {
     const auto u = static_cast<unsigned char>(c);
@@ -77,6 +78,22 @@ std::string cleanLogText(const std::string & text)
     line = line.substr(0, end) + "...";
   }
   return line;
+}
+
+void keepLogLine(std::deque<LogLine> & lines, LogLine line)
+{
+  if (line.severity == LogSeverity::kWarn) {
+    if (isActionServerLine(line.text)) {
+      return;
+    }
+    if (!lines.empty() && lines.back().severity == LogSeverity::kWarn) {
+      lines.pop_back();
+    }
+  }
+  lines.push_back(std::move(line));
+  if (lines.size() > kMaxLogLines) {
+    lines.pop_front();
+  }
 }
 
 std::string controllerErrorText(

@@ -17,7 +17,10 @@
 
 using ackermann_nav2_bringup::cleanLogText;
 using ackermann_nav2_bringup::controllerErrorText;
+using ackermann_nav2_bringup::keepLogLine;
 using ackermann_nav2_bringup::kLineToCodeNs;
+using ackermann_nav2_bringup::kMaxLogLines;
+using ackermann_nav2_bringup::kMaxRawLength;
 using ackermann_nav2_bringup::kMaxTextLength;
 using ackermann_nav2_bringup::LogLine;
 using ackermann_nav2_bringup::LogSeverity;
@@ -225,6 +228,58 @@ TEST(ControllerErrorText, NoLines)
   EXPECT_EQ(textFor(106, lines({k104Warn})), "");
 }
 
+TEST(KeepLogLine, WarningsDoNotPushOutAnError)
+{
+  // A 104 with its cause, then a hundred control cycles with a warning each.
+  std::deque<LogLine> kept;
+  const auto log = lines({k104WarnEarlier, k104Warn, k104});
+  for (const auto & l : log) {
+    keepLogLine(kept, l);
+  }
+  const int64_t t = log.back().stamp_ns;
+  for (int i = 1; i <= 100; ++i) {
+    keepLogLine(kept, LogLine{t + i * 100 * kMs, LogSeverity::kWarn, kServer, "a later cycle"});
+  }
+  EXPECT_LE(kept.size(), kMaxLogLines);
+  EXPECT_EQ(
+    controllerErrorText(kept, kServer, 104, t - 60000 * kMs, t + 20 * kMs),
+    "Controller patience exceeded; last warning: RegulatedPurePursuitController detected "
+    "collision ahead!");
+  // A second 104 without a warning in its own cycle does not get the one of the cycle before.
+  const int64_t second = t + 100 * 100 * kMs + 101 * kMs;
+  keepLogLine(kept, LogLine{second, LogSeverity::kError, kServer, "Controller patience exceeded"});
+  EXPECT_EQ(
+    controllerErrorText(kept, kServer, 104, t - 60000 * kMs, second + 20 * kMs),
+    "Controller patience exceeded");
+}
+
+TEST(KeepLogLine, TheActionServersWarningDoesNotReplaceTheCause)
+{
+  std::deque<LogLine> kept;
+  auto action_server = line(k105Aborting);
+  const auto log = lines({k104Warn, k104});
+  action_server.stamp_ns = log.front().stamp_ns;
+  keepLogLine(kept, log.front());
+  keepLogLine(kept, action_server);
+  keepLogLine(kept, log.back());
+  EXPECT_EQ(
+    textFor(104, kept),
+    "Controller patience exceeded; last warning: RegulatedPurePursuitController detected "
+    "collision ahead!");
+}
+
+TEST(KeepLogLine, ErrorsAreBoundedTooAndTheNewestStay)
+{
+  std::deque<LogLine> kept;
+  for (int i = 0; i < 1000; ++i) {
+    keepLogLine(kept, LogLine{i * 100 * kMs, LogSeverity::kWarn, kServer, "w"});
+    keepLogLine(
+      kept, LogLine{i * 100 * kMs + 1, LogSeverity::kError, kServer, "e" + std::to_string(i)});
+    ASSERT_LE(kept.size(), kMaxLogLines);
+  }
+  EXPECT_EQ(textFor(107, kept), "e999");
+}
+
 TEST(CleanLogText, OneLineWithoutColoursAndPrefix)
 {
   EXPECT_EQ(cleanLogText(k107), k107Text);
@@ -251,4 +306,21 @@ TEST(CleanLogText, AtMostTheLengthCap)
   EXPECT_LE(half.size(), kMaxTextLength);
   EXPECT_EQ((half.size() - 3) % 2, 0u);
   EXPECT_EQ(half.substr(half.size() - 5), "\xC3\xA4...");
+}
+
+TEST(CleanLogText, AVeryLongLineIsCutBeforeTheRegularExpressions)
+{
+  // Uncut, each of these recurses once a character in one of the two expressions and overflows
+  // the stack.
+  const std::string open = "[" + std::string(2000000, 'a');
+  EXPECT_EQ(cleanLogText(open), open.substr(0, kMaxTextLength - 3) + "...");
+  const std::string digits = "[" + std::string(2000000, '1');
+  EXPECT_EQ(cleanLogText("\x1b" + digits), digits.substr(0, kMaxTextLength - 3) + "...");
+  // Colours and white space up to that cut do not count for the length of the result.
+  std::string coloured;
+  while (coloured.size() + 6 <= kMaxRawLength) {
+    coloured += "\x1b[31m ";
+  }
+  coloured.replace(coloured.size() - 1, 1, "x");
+  EXPECT_EQ(cleanLogText(coloured), "x");
 }

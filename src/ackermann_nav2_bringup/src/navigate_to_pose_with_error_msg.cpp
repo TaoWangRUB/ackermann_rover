@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "pluginlib/class_list_macros.hpp"
+#include "rcl_interfaces/msg/parameter_descriptor.hpp"
 
 namespace ackermann_nav2_bringup
 {
@@ -27,10 +28,6 @@ std::string msgKey(const std::string & code_key)
 
 /// The controller server's node name; its logger has the same name (behind the namespace).
 const char kControllerServer[] = "controller_server";
-
-/// The ERROR and WARN lines kept: the last seconds before the failure count (kLineToCodeNs), and
-/// the controller server writes at most one or two a control cycle (10 Hz).
-constexpr std::size_t kMaxLogLines = 50;
 
 /// /rosout as it came in two recorded sessions: at most 119 lines in one second from all nodes.
 constexpr std::size_t kLogQueue = 200;
@@ -126,11 +123,16 @@ bool NavigateToPoseWithErrorMsg::configure(
     }
     // 0.2 s: the recorded goals had 21 to 30 ms between the line and the end of the goal, so the
     // line has normally arrived already; the rest is room for a loaded computer.
+    // Any type may be set: "1" in a yaml file is an integer, and one second all the same.
     if (!n->has_parameter("controller_error_wait_s")) {
-      n->declare_parameter("controller_error_wait_s", 0.2);
+      rcl_interfaces::msg::ParameterDescriptor any_type;
+      any_type.dynamic_typing = true;
+      n->declare_parameter("controller_error_wait_s", rclcpp::ParameterValue(0.2), any_type);
     }
     if (n->get_parameter("controller_error_from_rosout").as_bool()) {
-      const double wait_s = n->get_parameter("controller_error_wait_s").as_double();
+      const auto wait = n->get_parameter("controller_error_wait_s");
+      const double wait_s = wait.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER ?
+        static_cast<double>(wait.as_int()) : wait.as_double();
       controller_error_wait_ = std::chrono::nanoseconds(static_cast<int64_t>(
           (std::isfinite(wait_s) ? std::clamp(wait_s, 0.0, kMaxWaitS) : 0.0) * 1e9));
       // Our logger is "bt_navigator" or, in a namespace, "<namespace>.bt_navigator": the
@@ -196,12 +198,9 @@ void NavigateToPoseWithErrorMsg::onLog(const rcl_interfaces::msg::Log & log)
   }
   {
     std::lock_guard<std::mutex> lock(log_mutex_);
-    log_lines_.push_back(
-      LogLine{static_cast<int64_t>(log.stamp.sec) * 1000000000 + log.stamp.nanosec,
+    keepLogLine(
+      log_lines_, LogLine{static_cast<int64_t>(log.stamp.sec) * 1000000000 + log.stamp.nanosec,
         error ? LogSeverity::kError : LogSeverity::kWarn, log.name, log.msg});
-    if (log_lines_.size() > kMaxLogLines) {
-      log_lines_.pop_front();
-    }
   }
   log_arrived_.notify_all();
 }

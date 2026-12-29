@@ -182,8 +182,10 @@ if(BUILD_TESTING)
   endif()
   ament_add_gtest(test_controller_error_navigator test/test_controller_error_navigator.cpp
     TIMEOUT 120
-    ENV ROS_DOMAIN_ID=71 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS=)
+    ENV ROS_DOMAIN_ID=71 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS=
+    APPEND_LIBRARY_DIRS "${CMAKE_CURRENT_BINARY_DIR}")   # the lane trees' own nodes
   if(TARGET test_controller_error_navigator)
+    add_dependencies(test_controller_error_navigator ackermann_lane_goal_bt_nodes)
     target_link_libraries(test_controller_error_navigator ackermann_navigate_to_pose_navigator)
     ament_target_dependencies(test_controller_error_navigator
       rclcpp rclcpp_lifecycle geometry_msgs nav2_bt_navigator nav2_core nav2_msgs nav2_util tf2_ros)
