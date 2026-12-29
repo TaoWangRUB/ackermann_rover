@@ -19,7 +19,9 @@ scripts/run_scenario.sh NAME|FILE [--fresh] [--stop-after] [--all] [--domain N]
 It reads the running session's options (`session.env`, written by `start_sim_session.sh` once
 the session is ready). With no session it starts one that fits the scenario (`--course-markers off`
 unless the scenario asks for markers, the rover placed and the course start at the scenario's init
-place, the lane controller the scenario's `session:` block asks for, `--rover-speed` when its
+place; a scenario of the race profile that leaves the markers open gets `--course-markers on` and
+the course start from the markers, because the race profile corrects the position along the lane
+with marker pairs; the lane controller the scenario's `session:` block asks for, `--rover-speed` when its
 speed profile is `rover`, `--race-speed 10` when it is `race` (`sim` and `any` get the start
 script's default, the simulator's profile), `--lane-borrow` when its `lane_borrow` is `true` (`false` and `any` get the
 default: the lane controller keeps to its lane), `--no-oncoming-traffic` when its
@@ -442,7 +444,9 @@ scripts/start_sim_session.sh --course race_monza --race-speed 10
 scripts/run_scenario.sh race_lap_monza
 ```
 
-`--fresh` starts a session at 10 m/s. The result keeps `SPEED_PROFILE=race` and `MAX_SPEED_MPS`
+`--fresh` starts a session at 10 m/s, with the course markers in use as `--race-speed` has them by
+default. A race session started by hand with `--course-markers off` still fits these scenarios, and
+a lap on it loses its course position (goal aborted with 91, measured 2026-12-29). The result keeps `SPEED_PROFILE=race` and `MAX_SPEED_MPS`
 in its `session` block; name both with a result. A race session runs PX4 with the race wheels
 (`start_px4_sitl.sh --race-wheels`) and fits no scenario with another speed profile (`any`
 included), and a race scenario fits no other session.

@@ -25,7 +25,9 @@
 #      start_sim_session.sh writes once the session is ready:
 #      - none runs: start one that fits: start_sim_session.sh --course C
 #        --start P --course-start place:P --course-markers off (on when the
-#        scenario asks for markers) [--lane-controller as asked]
+#        scenario asks for markers; a race scenario that leaves the markers
+#        open gets --course-start markers --course-markers on)
+#        [--lane-controller as asked]
 #        [--rover-speed when the scenario's speed profile is rover; the
 #        simulator's profile, the start script's default, for sim and any]
 #        [--lane-borrow when the scenario's lane_borrow is true; the start
@@ -302,16 +304,24 @@ keep_aborted_start() {
     fi
 }
 start_session() {
-    local place="${SCENARIO_START_PLACE}" markers="off" args began
+    local place="${SCENARIO_START_PLACE}" markers="off" course_start args began
     if [[ -z "${place}" ]]; then
         log "cannot start a session for ${SCENARIO_NAME}: its init names no place and course" \
             "${SCENARIO_COURSE} has no start place (sim.start)"
         START_FAILED=true
         return 1
     fi
+    course_start="place:${place}"
     [[ "${SCENARIO_COURSE_MARKERS}" != "on" ]] || markers="on"
+    # The race profile corrects the position along the lane with marker pairs; without
+    # them the race laps lost their course position and the goal was aborted
+    # (2026-12-29). A race scenario that leaves the markers open gets them.
+    if [[ "${SCENARIO_SPEED_PROFILE:-any}" == "race" && "${SCENARIO_COURSE_MARKERS}" == "any" ]]; then
+        markers="on"
+        course_start="markers"
+    fi
     args=(--domain "${DOMAIN}" --course "${SCENARIO_COURSE}" --start "${place}"
-          --course-start "place:${place}" --course-markers "${markers}")
+          --course-start "${course_start}" --course-markers "${markers}")
     [[ "${SCENARIO_LANE_CONTROLLER}" == "any" ]] || args+=(--lane-controller "${SCENARIO_LANE_CONTROLLER}")
     # The speed profile: rover = the real rover's speeds; race = the race profile at
     # its top speed, 10 m/s (a lower step needs a session started by hand:

@@ -490,19 +490,73 @@ with what differs from the task's text after "As built:". Not ticked = not done.
         goal): 22 for too few points on a line (43 to 59 % against 60 %, with about twice the
         usual number of points) and 7 for a correction above its limit (0.16 to 0.57 m);
         five in a row (0.6 s) took the state back. Up to there base_link was at most 0.133 m
-        from the lane centre (a whole lap on 2026-12-17: 0.127 m). The cause is not shown, and
-        neither is whether it lies on `main` or on this branch. Read from the git log and the
-        diff against `main`: bay parking and lane borrowing are off in a race session;
-        `src/course_map/src` has no commit on this branch, and the course generator changed
-        there only by an option that is on by default as before (`marker_plates`); the
-        controller changed since the laps last passed, on `main` (a605880, df848e5) and on
-        this branch, and so did the start without markers (0cafe13); no race lap is recorded
-        between 2026-12-17 and this suite. What would settle it: the same lap with the
-        recorder on a build of `main` (the place repeats, so one lap says it), and a frame
-        dump of the refused frames (add-global-course-start 2.12 asks the localizer the same
-        question).
-      Design D11 item 6 (no scenario that passed before the change fails) is therefore not
-      shown for the two race laps, and `lane_keep_lap` passes or fails by millimetres. Open.
+        from the lane centre (a whole lap on 2026-12-17: 0.127 m).
+        The cause, found the same night: the runner started the race sessions without the
+        course markers. Measured from the kept result files (`log/scenario_checks/`,
+        `artifacts/ai/`): all 95 race runs before this suite (2026-12-13 to 17) ran in
+        sessions with `COURSE_MARKERS=on` and `COURSE_START=markers` (`start_sim_session.sh`
+        has the markers on by default with `--race-speed`); the four runs of 2026-12-29 up to
+        here (the suite's three and `night/R1`) are the only ones with `COURSE_MARKERS=off`,
+        and the lap failed in three of three of them (`race_brake_to_place`, 10.7 sim s
+        long, passed). Read from the code: for a scenario that says `course_markers: any`
+        `run_scenario.sh --fresh` passed `--course-start place:P --course-markers off`; the
+        line is as old as the runner (4a1131c8), the race profile came into the runner
+        beside it (45b1ddf, 2026-12-15), and the three race scenarios say `any`.
+        The comparison (PX4's speed and rate mode, race profile 10 m/s; trees effd5da for the
+        suite, bc40371 for R1, 03b105f for R2, R4 and R5, each with uncommitted files;
+        between effd5da and 03b105f `git diff -- src scripts` has the mapping route, a
+        README, `park_beside_parked.yaml` and its test, nothing of the stack or the runner):
+        - markers off: `race_lap_original` aborted with 91 at (67.4, 19.4) in two runs (the
+          suite at a real-time factor of 0.41, `night/R1` at 0.43), `race_lap_monza` after
+          1.7 s in one (0.23).
+        - markers on, one run, session started by hand with `--course-start markers
+          --course-markers on --lane-controller frenet --race-speed 10`: `race_lap_original`
+          PASS (`night/R2.*`: goal succeeded after 46.1 sim s, stop error +0.002 m, top speed
+          10.04 m/s, lane deviation at most 0.119 m against 0.176, 924 of 924 samples
+          confirmed, factor 0.28). In its recording (`night/bag_race_markers`) the lane
+          localizer still refused 47 of 868 frames, all for a correction above its limit,
+          and the position stayed confirmed in 2352 of 2352 status messages. Read from the
+          code: in a session that starts from the markers the course localizer does not
+          count refused lane frames (`robot_bringup.launch.py` sets `lane_status_topic` for
+          the other start modes only), so the rule that took the state back without the
+          markers, five refused frames in a row, is off. Three rules stay on: more than 4 m
+          driven without an accepted lane pose or a marker fit, sigma across above 0.08 m,
+          and 2 s without a lane frame or a marker fit. This lap stayed inside them.
+        Markers do not rule the loss out. Of the 92 laps with markers in December 68 passed,
+        11 failed and 13 were aborted, and seven of those 24 lost the position by the rules
+        that stay on: five after 4.0 to 4.3 m without a lane pose or marker fit, two at sigma
+        across 0.081 and 0.088 m, three of the seven with simulated odometry drift
+        (`log/scenario_checks/`: `model_parts/layout_proof/res_S10`,
+        `race_ladder/laps10/res_N2`, `race_ladder/lane_border/res_B2`,
+        `race_ladder/review_fix/res_C3`, `stop_ramp/r5/res_E2`, `drift_cause/res_E2`,
+        `stop_ramp/r4/res_E`). All seven are older than the change of the marker fit along
+        the lane (a6028a2, 2026-12-16 15:34); the three kept laps after it passed.
+        The fix: `run_scenario.sh` starts a scenario of the race profile that leaves the
+        markers open with `--course-start markers --course-markers on`; every other session
+        is started as before (guard tests in `test_race.py`: the new test fails on the old
+        script, 116 passed after, with `test_course_start_options.py` and `test_cli.py`; the
+        package on the final tree: 603 tests, 0 failures,
+        `artifacts/ai/open-tasks-sim/race_markers/`).
+        Through the runner's own start with the fix (`--fresh`, one run each): `race_lap_monza`
+        PASS (`night/R4.*`: goal succeeded after 53.9 sim s, top speed 10.04 m/s, lane
+        deviation at most 0.123 m against 0.165, 1080 of 1080 samples confirmed, factor 0.26)
+        and `race_brake_to_place` PASS (`night/R5.*`: stop error -0.011 m, lane deviation at
+        most 0.101 m against 0.176, 215 of 215 confirmed, factor 0.39). `session.env` of
+        both: `COURSE_MARKERS=on`, `COURSE_START=markers`; R5's has the options of R2's (the
+        two differ in the start times, the launch's process id and the path of the lane
+        map), so `race_lap_original` passed in the session the runner now starts, and was
+        not run again through `--fresh`. The suite was not run again with the fix.
+        What these runs do not show: the doctor after R2, R4 and R5 had one FAIL each, the
+        real-time factor (0.38, 0.36, 0.28, at a load of 9 to 13 in the doctor's laptop
+        line; where the load came from is in no kept file), and the runs are counted with
+        their factors. The factor does not explain the difference: the laps failed without
+        markers at 0.41 and 0.43, and with them 26 laps at 10 m/s passed at 0.20 to 0.44 in
+        December. Why the lane localizer refuses frames on a race lap is not shown
+        (add-global-course-start 2.12). Left as it is: a race session started by hand with
+        `--course-markers off` still fits a scenario that says `any` and is used.
+      Design D11 item 6 (no scenario that passed before the change fails) holds for the two
+      race laps with the runner's fix. What keeps this task open is `lane_keep_lap`, which
+      passes or fails by millimetres at a limit that is the user's to decide.
 - [x] 8.2 Review of the diff by an agent that has not seen the work, against the finish condition
       (design D11).
       Done 2026-12-26 (`artifacts/ai/close-open-tasks/bay/review.md`): eleven findings, nothing
