@@ -989,6 +989,7 @@ in_ct "test -f '${PUBLISHER_CONFIG}'" \
 # a wipe: refused, before anything starts. RTABMAP_DB and RTABMAP_LAUNCH_ARGS go into the launch.
 RTABMAP_DB="${CT_DIR}/rtabmap.db"
 RTABMAP_DB_LABEL="container:${CT_DIR}/rtabmap.db (new each start)"
+RTABMAP_DB_SIDE_FILE="true"   # false: a database to localize in without its NAME.json
 if [[ -n "${RTABMAP_DB_NAME}" ]]; then
     RTABMAP_DB="${RTABMAP_KEPT_DIR}/${RTABMAP_DB_NAME}.db"
     if [[ "${RTABMAP_LOCALIZATION}" == "true" ]]; then
@@ -996,6 +997,8 @@ if [[ -n "${RTABMAP_DB_NAME}" ]]; then
             || { echo "ERROR: --rtabmap-localization: there is no kept database ${RTABMAP_DB}" >&2; exit 2; }
         RTABMAP_LAUNCH_ARGS="localization:=true delete_db_on_start:=false"
         RTABMAP_DB_LABEL="kept, localization in it: container:${RTABMAP_DB}"
+        # Named in the banner, not refused: a database kept by hand has none either.
+        in_ct "test -e '${RTABMAP_DB%.db}.json'" || RTABMAP_DB_SIDE_FILE="false"
     else
         in_ct "test ! -e '${RTABMAP_DB}'" \
             || { echo "ERROR: --rtabmap-db ${RTABMAP_DB_NAME}: ${RTABMAP_DB} exists already. A kept database is never wiped or mapped over: take another name for a new map, or give --rtabmap-localization to localize in it" >&2; exit 2; }
@@ -1050,6 +1053,8 @@ else
     echo "  Lane goals:    MPPI (FollowPath), as free space"
 fi
 echo "  RTAB-Map DB:   ${RTABMAP_DB_LABEL}"
+[[ "${RTABMAP_LOCALIZATION}" != "true" ]] || echo "                 RTAB-Map writes its last position and its statistics into this file: use a copy where it has to stay as it is"
+[[ "${RTABMAP_DB_SIDE_FILE}" == "true" ]] || echo "                 no ${RTABMAP_DB_NAME}.json beside it: nothing says that its mapping drive was accepted (scripts/global_start/run.py writes that file); it may be the leftover of a failed mapping, a copy or a file kept by hand"
 echo "  tmux session:  ${NAME}    logs: ${STATE_DIR}"
 echo ""
 

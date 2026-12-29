@@ -3,10 +3,13 @@ without marker plates (openspec change add-global-course-start, task 1.3). Block
 with nothing started, as in test_course_start_options; the container is a stub that runs its
 command here, on a folder of the test."""
 
+import importlib.util
+import os
 import subprocess
 
 import pytest
 
+from conftest import REPO
 from driving_scenarios import cli
 from test_course_start_options import session
 from test_lane_borrow import between, start_text
@@ -18,7 +21,8 @@ OLD_YAML = ('/**:\n  ros__parameters:\n    database_path: "/tmp/sim_session_78/r
 
 
 def database(tmp_path, args, existing=()):
-    """The script's option block, database block, parameter file and launch line for these arguments.
+    """The script's option block, database block, parameter file and launch line for these arguments;
+    the start banner's lines on the database go to tmp_path/banner.txt.
     existing: names of kept databases that are there already."""
     kept = tmp_path / 'kept'
     ct = tmp_path / 'ct'
@@ -32,12 +36,13 @@ def database(tmp_path, args, existing=()):
     prepare = between(t, 'RTABMAP_RATE_LINE=""\n', '    || fail "could not prepare')
     prepare = prepare[:prepare.rindex('\\\n')] + '\n'
     launch = between(t, 'SIM_CMD+=" depth_camera:=d435i', '\n')
+    banner = between(t, 'echo "  RTAB-Map DB:', 'echo "  tmux session:', include_last=False)
     script = ('set -euo pipefail\nset -- ' + ' '.join(args) + '\n' + options
               + 'CT_DIR=/tmp/sim_session_78 SIM_CMD=""\n'
               # The container stub: the kept folder and the session's folder are the test's.
               + f'in_ct() {{ local c="${{1//\\/workspace\\/.rtabmap\\/kept/{kept}}}"; '
               + f'c="${{c//\\\'\\/tmp\\/sim_session_78/\\\'{ct}}}"; bash -c "$c"; }}\n'
-              + block + prepare + launch
+              + block + f"{{\n{banner}}} > '{tmp_path}/banner.txt'\n" + prepare + launch
               + 'printf "%s\\n" "${RTABMAP_DB}" "${RTABMAP_DB_LABEL}" "${SIM_CMD}"\n')
     r = subprocess.run(['bash', '-c', script], capture_output=True, text=True)
     yaml = (ct / 'rtabmap_db.yaml').read_text() if (ct / 'rtabmap_db.yaml').exists() else None
@@ -81,6 +86,34 @@ def test_localization_in_a_kept_database(tmp_path):
     assert (kept / 'hall_a.db').read_text() == 'a map'    # preparing a session does not touch it
 
 
+WRITES = 'RTAB-Map writes its last position and its statistics into this file'
+NO_SIDE_FILE = 'no hall_a.json beside it'
+
+
+@pytest.mark.parametrize('args', [(), ('--rtabmap-db', 'hall_a')], ids=['throwaway', 'new map'])
+def test_the_banner_of_a_mapping_session_is_one_line(tmp_path, args):
+    r, _, _ = database(tmp_path, args)
+    assert r.returncode == 0, r.stderr
+    label = r.stdout.splitlines()[1]
+    assert (tmp_path / 'banner.txt').read_text() == f'  RTAB-Map DB:   {label}\n'
+
+
+@pytest.mark.parametrize('side_file', [True, False], ids=['with side file', 'without side file'])
+def test_the_banner_of_a_localizing_session(tmp_path, side_file):
+    """It says that the kept file is written into, and names a database without its NAME.json (which
+    scripts/global_start/run.py writes for a mapping drive it accepted); both are accepted."""
+    if side_file:
+        (tmp_path / 'kept').mkdir()
+        (tmp_path / 'kept' / 'hall_a.json').write_text('{}')
+    r, yaml, _ = database(tmp_path, ('--rtabmap-db', 'hall_a', '--rtabmap-localization'), existing=['hall_a'])
+    assert r.returncode == 0 and yaml is not None, r.stderr
+    named, *notes = (tmp_path / 'banner.txt').read_text().splitlines()
+    assert named == '  RTAB-Map DB:   kept, localization in it: container:/workspace/.rtabmap/kept/hall_a.db'
+    assert [n for n in notes if WRITES in n] == notes[:1] != []
+    assert len(notes) == (1 if side_file else 2)
+    assert (NO_SIDE_FILE in notes[-1] and 'failed mapping' in notes[-1]) is not side_file
+
+
 def test_localization_needs_a_database_that_exists(tmp_path):
     r, yaml, _ = database(tmp_path, ('--rtabmap-db', 'hall_b', '--rtabmap-localization'), existing=['hall_a'])
     assert r.returncode == 2 and 'no kept database' in r.stderr and yaml is None
@@ -119,12 +152,25 @@ def test_spawn_on_a_course_without_a_start_place():
     assert 'start:=none' in r.stdout and 'course_start:=place:start' in r.stdout
 
 
+def known_keys():
+    """The keys of a session.env without --monitor-speed-only: OLD_KEYS and NEW_KEYS of
+    scripts/global_start/run.py, which its session-check holds a real session against."""
+    spec = importlib.util.spec_from_file_location(
+        'global_start_run', os.path.join(REPO, 'scripts', 'global_start', 'run.py'))
+    run = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(run)
+    return [*run.OLD_KEYS, *run.NEW_KEYS]
+
+
 def test_session_env_has_the_new_keys_only_added(tmp_path):
     block = between(start_text(), 'SESSION_ENV_TEXT="$(', '\n)"\n')
-    r = subprocess.run(['bash', '-c', 'NAME=s T0=$(date +%s) MARKER_PLATES=on RTABMAP_DB=/a/b.db RTABMAP_LOCALIZATION=false\n'
+    # None of the three at its default: a constant in the script would show.
+    r = subprocess.run(['bash', '-c', 'NAME=s T0=$(date +%s) MARKER_PLATES=off RTABMAP_DB=/a/b.db RTABMAP_LOCALIZATION=true\n'
                         + block + '\nprintf "%s\\n" "${SESSION_ENV_TEXT}"\n'], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     p = tmp_path / 'session.env'
     p.write_text(r.stdout)
     env = cli.read_session_env(str(p))
-    assert env['MARKER_PLATES'] == 'on' and env['RTABMAP_DB'] == '/a/b.db' and env['RTABMAP_LOCALIZATION'] == 'false'
+    assert env['MARKER_PLATES'] == 'off' and env['RTABMAP_DB'] == '/a/b.db' and env['RTABMAP_LOCALIZATION'] == 'true'
+    keys = [line.partition('=')[0] for line in r.stdout.splitlines() if line and not line.startswith('#')]
+    assert sorted(keys) == sorted(known_keys())

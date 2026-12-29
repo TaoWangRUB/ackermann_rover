@@ -243,6 +243,45 @@ run_doctor --domain 91
 expect_rc 0
 expect_line '^WARN  drive_mode: DRIVE_MODE=manual.*results in RoverManual do not count as validation'
 
+# The drive_mode line of a session with none of the options below, as it was before they existed.
+PLAIN_REST='SPEED_PROFILE=sim COURSE=hall LANE_BORROW=false RACE_WHEELS=false'
+session_env() { printf '%s\n' "$@" >> "${T}/run/sim_session_91/session.env"; }   # a later line wins
+
+case_ "the options at their defaults (or not in session.env) -> the drive_mode line of old"
+make_session
+run_doctor --domain 91
+expect_line "^PASS  drive_mode: DRIVE_MODE=speed_rate, ${PLAIN_REST} \(speed_rate: PX4 Rover Speed Rate\)\$"
+session_env MARKER_PLATES=on RTABMAP_DB=/tmp/sim_session_91/rtabmap.db RTABMAP_LOCALIZATION=false
+run_doctor --domain 91
+expect_line "^PASS  drive_mode: DRIVE_MODE=speed_rate, ${PLAIN_REST} \(speed_rate: PX4 Rover Speed Rate\)\$"
+session_env DRIVE_MODE=manual
+run_doctor --domain 91
+expect_line "^WARN  drive_mode: DRIVE_MODE=manual, ${PLAIN_REST} \(results in RoverManual do not count as validation of driving behaviour\)\$"
+
+case_ "no marker plates, a kept database, localization in it -> named, still PASS"
+make_session
+session_env MARKER_PLATES=off RTABMAP_DB=/workspace/.rtabmap/kept/hall_a.db RTABMAP_LOCALIZATION=false
+run_doctor --domain 91
+expect_rc 0
+expect_line "^PASS  drive_mode: DRIVE_MODE=speed_rate, ${PLAIN_REST} MARKER_PLATES=off RTABMAP_DB=/workspace/.rtabmap/kept/hall_a.db \(speed_rate"
+session_env MARKER_PLATES=on RTABMAP_LOCALIZATION=true
+run_doctor --domain 91
+expect_line "^PASS  drive_mode: DRIVE_MODE=speed_rate, ${PLAIN_REST} RTABMAP_DB=/workspace/.rtabmap/kept/hall_a.db RTABMAP_LOCALIZATION=true \(speed_rate"
+
+case_ "MONITOR_SPEED_ONLY=false -> named; PASS with speed_rate (what auto gives there), with manual one WARN that names both"
+make_session; session_env MONITOR_SPEED_ONLY=false
+run_doctor --domain 91
+expect_rc 0
+expect_line "^PASS  drive_mode: DRIVE_MODE=speed_rate, ${PLAIN_REST} MONITOR_SPEED_ONLY=false \(speed_rate: PX4 Rover Speed Rate\)\$"
+session_env DRIVE_MODE=manual
+run_doctor --domain 91
+expect_rc 0
+expect_line "^WARN  drive_mode: DRIVE_MODE=manual, ${PLAIN_REST} MONITOR_SPEED_ONLY=false \(results in RoverManual do not count as validation.* and MONITOR_SPEED_ONLY=false is .*before the steering fix"
+if [[ "$(grep -c ' drive_mode: ' <<< "${OUT}")" == 1 ]]; then ok "one drive_mode line"; else bad "not one drive_mode line"; fi
+session_env MONITOR_SPEED_ONLY=true
+run_doctor --domain 91
+expect_line "^WARN  drive_mode: DRIVE_MODE=manual, ${PLAIN_REST} MONITOR_SPEED_ONLY=true \(results in RoverManual do not count as validation of driving behaviour\)\$"
+
 case_ "owner names another Claude session -> WARN"
 make_session; DOCTOR_ENV="CLAUDE_CODE_SESSION_ID=agent-xyz"
 run_doctor --domain 91

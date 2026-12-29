@@ -31,6 +31,12 @@
 #                     or build under.
 #   drive_mode        DRIVE_MODE of session.env: speed_rate PASS, manual WARN
 #                     (RoverManual results do not validate driving behaviour).
+#                     Named on the same line, only when not at the default of
+#                     start_sim_session.sh: MARKER_PLATES, RTABMAP_DB,
+#                     RTABMAP_LOCALIZATION, MONITOR_SPEED_ONLY. With manual,
+#                     MONITOR_SPEED_ONLY=false is the collision monitor's chain
+#                     from before the steering fix, and the WARN says so (with
+#                     speed_rate, false is what auto gives: PASS).
 #   real_time_factor  Gazebo's pace: the sim time Gazebo's /stats advances over
 #                     about 2 s of wall time (two reads in the container, gz
 #                     partition of the session, GZ_IP=127.0.0.1). PASS at
@@ -290,17 +296,31 @@ check_owner() {
 }
 
 check_drive_mode() {
-    local mode speed course borrow race extra
+    local mode speed course borrow race extra plates db localization speed_only old_chain
     mode="$(env_get DRIVE_MODE "${SESSION_ENV_FILE}")"
     speed="$(env_get SPEED_PROFILE "${SESSION_ENV_FILE}")"
     course="$(env_get COURSE "${SESSION_ENV_FILE}")"
     borrow="$(env_get LANE_BORROW "${SESSION_ENV_FILE}")"
     race="$(env_get RACE_WHEELS "${SESSION_ENV_FILE}")"
     extra="SPEED_PROFILE=${speed:-?} COURSE=${course:-?} LANE_BORROW=${borrow:-?} RACE_WHEELS=${race:-false}"
-    case "${mode}" in
-        speed_rate) report PASS drive_mode "DRIVE_MODE=speed_rate, ${extra} (speed_rate: PX4 Rover Speed Rate)" ;;
-        manual)     report WARN drive_mode "DRIVE_MODE=manual, ${extra} (results in RoverManual do not count as validation of driving behaviour)" ;;
-        *)          report WARN drive_mode "DRIVE_MODE=${mode:-missing}, ${extra} (expected speed_rate)" ;;
+    # Options named only when not at their default (start_sim_session.sh): the line of a session
+    # without them stays as it always was. An older session.env has none of these keys.
+    plates="$(env_get MARKER_PLATES "${SESSION_ENV_FILE}")"
+    db="$(env_get RTABMAP_DB "${SESSION_ENV_FILE}")"
+    localization="$(env_get RTABMAP_LOCALIZATION "${SESSION_ENV_FILE}")"
+    speed_only="$(env_get MONITOR_SPEED_ONLY "${SESSION_ENV_FILE}")"
+    [[ "${plates:-on}" == "on" ]] || extra+=" MARKER_PLATES=${plates}"
+    [[ "${db:-/tmp/${NAME}/rtabmap.db}" == "/tmp/${NAME}/rtabmap.db" ]] || extra+=" RTABMAP_DB=${db}"
+    [[ "${localization:-false}" == "false" ]] || extra+=" RTABMAP_LOCALIZATION=${localization}"
+    [[ "${speed_only:-auto}" == "auto" ]] || extra+=" MONITOR_SPEED_ONLY=${speed_only}"
+    # With manual, auto gives the steering adapter (nav2_bringup.launch.py resolve_monitor_speed_only)
+    # and false takes it away; with speed_rate, auto is false already.
+    old_chain="MONITOR_SPEED_ONLY=false is the collision monitor's chain from before the steering fix"
+    case "${mode}:${speed_only}" in
+        speed_rate:*)     report PASS drive_mode "DRIVE_MODE=speed_rate, ${extra} (speed_rate: PX4 Rover Speed Rate)" ;;
+        manual:false)     report WARN drive_mode "DRIVE_MODE=manual, ${extra} (results in RoverManual do not count as validation of driving behaviour, and ${old_chain})" ;;
+        manual:*)         report WARN drive_mode "DRIVE_MODE=manual, ${extra} (results in RoverManual do not count as validation of driving behaviour)" ;;
+        *)                report WARN drive_mode "DRIVE_MODE=${mode:-missing}, ${extra} (expected speed_rate)" ;;
     esac
 }
 

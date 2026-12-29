@@ -18,7 +18,15 @@ UNIT_DIR = os.path.join(TEST_DIR, '..', '..', '..', 'scripts', 'systemd')
 SIM_ONLY_ARGUMENTS = (
     'nav2_speed_params', 'speed_params', 'drive_calibration', '--fast-wheels', 'speed_rate_params',
     'course_race_line', 'lane_fit_rate_hz', 'marker_fit_radius_m', 'course_sigma_along_m_per_sqrt_m',
-    'course_lane_prior_sigma_xy_m', '--race-wheels')
+    'course_lane_prior_sigma_xy_m', '--race-wheels',
+    # The monitor without its steering adapter (a comparison), a world without marker plates.
+    'monitor_speed_only', '--monitor-speed-only', 'course_marker_plates', '--marker-plates',
+    # start_sim_session.sh's kept databases. The rover has its own map; the launch arguments
+    # localization and delete_db_on_start are the rover's too (rover-slam.service.in).
+    '--rtabmap-db', '--rtabmap-localization',
+    # The controller's reason in a lane goal's result: the navigator's switch, and the mark of a
+    # simulator session that nav2_bringup turns it on for.
+    'controller_error_from_rosout', 'SIM_SESSION')
 
 
 def describe():
