@@ -246,6 +246,7 @@ private:
     double t;
     Point2 right;
     Point2 left;
+    bool seed{false};   // the track's place it started from: a point, no width seen yet
   };
   /// A hit on the road ahead of base_link.
   struct RoadHit
@@ -254,12 +255,13 @@ private:
     double d;
   };
   /// Station and signed lateral offset (left positive) of (x, y) on the cycle's reference. Beyond
-  /// its ends the station is that of the second or the last but one station (false only with a
-  /// reference of two stations): behindBase() tells what base_link has passed.
+  /// its end the last segment is carried on; before its start the station is that of the second
+  /// station (false with a reference of two stations): behindBase() tells what base_link has passed.
   bool project(double x, double y, double * s, double * d) const;
   /// (x, y) lies behind base_link, along the reference's first segment.
   bool behindBase(const Point2 & q) const;
-  /// The reference's point and unit normal (left) at s.
+  /// The reference's point and unit normal (left) at s (past its end: on the last segment carried
+  /// on).
   void pointAt(double s, Point2 * p, Point2 * n) const;
   /// D20: the strip of a track that closes on the rover in the oncoming lane (set or refreshed).
   void oncomingStrip(const Track & tr, double t_now, RunOutEvents * ev);

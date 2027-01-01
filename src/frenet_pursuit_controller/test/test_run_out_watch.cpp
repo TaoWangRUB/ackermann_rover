@@ -751,6 +751,40 @@ TEST(RunOutWatch, LineStaysForTheHoldAfterItsTrackLastQualified)
   }
 }
 
+// Both ends of a stop line lie road_half_width from the lane centre, one on each side, at the
+// object's station: for the width without the oncoming lane (RunOutCycle's own) and for the hall's
+// with it, and with the walker on either side.
+TEST(RunOutWatch, StopLineReachesTheRoadsHalfWidthOnBothSides)
+{
+  for (const bool oncoming : {false, true}) {
+    for (const double side : {1.0, -1.0}) {
+      SCOPED_TRACE(testing::Message() << "oncoming " << oncoming << " side " << side);
+      const auto w = walker(5.0, 0.233, 0.15);
+      ByHand h(3.0, [w, side](double t) {
+          auto b = w(t);
+          b[0].cy *= side;
+          return b;
+        });
+      h.oncoming = oncoming;
+      const double half = oncoming ? 1.5 * 0.40 + 0.02 : RunOutCycle{}.road_half_width;
+      int lines = 0;
+      for (int n = 0; n * 0.05 <= 1.0; ++n) {
+        h.cycle(n * 0.05);
+        for (const auto & l : h.watch.lines()) {
+          ++lines;
+          // The lane runs along x at y 0.
+          EXPECT_NEAR(l.a.y, half, 1e-9);
+          EXPECT_NEAR(l.b.y, -half, 1e-9);
+          EXPECT_NEAR(l.a.x, l.s, 1e-9);
+          EXPECT_NEAR(l.b.x, l.s, 1e-9);
+          EXPECT_NEAR(l.s, 5.0, 0.06);
+        }
+      }
+      EXPECT_GE(lines, 1);
+    }
+  }
+}
+
 // A stale track (the review, task 4.5): a track whose newest place is older than
 // window_s (0.35 s; evaluate() takes the window as the limit, read from the code) sets no line
 // and goes; the same places a moment younger set one. The walker comes in for 0.5 s with the
@@ -1175,13 +1209,13 @@ namespace
 {
 
 /// A walker's 0.10 m box at x, its centre from y0 at u (left positive) until t_stop, then from
-/// t_on on.
+/// t_on on; wide: its size across the lane.
 std::function<std::vector<obstacles::Rect>(double)> crossingWalker(
-  double x, double y0, double u, double t_stop = 1e9, double t_on = 1e9)
+  double x, double y0, double u, double t_stop = 1e9, double t_on = 1e9, double wide = 0.10)
 {
   return [=](double t) {
            const double moved = u * (std::min(t, t_stop) + std::max(0.0, t - t_on));
-           return std::vector<obstacles::Rect>{obstacles::box(x, y0 + moved, 0.0, 0.10, 0.10)};
+           return std::vector<obstacles::Rect>{obstacles::box(x, y0 + moved, 0.0, 0.10, wide)};
          };
 }
 
@@ -1219,21 +1253,41 @@ void printHeld(const std::string & what, const std::vector<std::pair<double, dou
 // From the right, 0.15 m/s: held without a break from before it is in the band until its rear has
 // left the road on the far side (y 0.67), 1.2 m ahead (in the camera's view all the way) and 0.6 m
 // ahead (it leaves the view on the left with the rear still in the oncoming lane: carried on at
-// its speed).
+// its speed). Also 0.20 and 0.30 m wide, the near face from the same place (0.37 m right of the lane
+// centre): the first thing known of a crossing object is a point, the track's place, and its visible
+// width comes with the next scan. Taken into the speed, that step of its middle by half the width
+// read as moving away, and the object was dropped for a cycle or more again and again in its first
+// 1.3 to 2.2 s (until 2027-01-01: the two cases 1.2 m ahead marked "gaps"). At 0.10 m/s the hold may
+// end up to horizon_s late: while the road's edge cuts the far side off, the middle of the rest moves
+// at half the speed and counts as standing.
 TEST(RunOutWatchCrossing, WalkerFromTheRightHoldsAPassUntilItHasLeftTheRoad)
 {
-  for (const double ahead : {1.2, 0.6}) {
-    ByHand h(3.0, crossingWalker(3.0 + ahead, -0.42, 0.15));
+  struct S
+  {
+    double wide;
+    double u;
+    double ahead;
+    double late;   ///< the hold ends at most this long after it has left the road
+  };
+  const double horizon = RunOutWatch().params().horizon_s;
+  for (const S & sc : {S{0.10, 0.15, 1.2, 1.0}, S{0.10, 0.15, 0.6, 1.0},
+      S{0.20, 0.15, 1.2, 1.0}, S{0.20, 0.15, 0.6, 1.0}, S{0.20, 0.10, 1.2, horizon + 0.1},   // gaps
+      S{0.30, 0.15, 1.2, 1.0}, S{0.30, 0.15, 0.6, 1.0}})   // gaps at 1.2 m
+  {
+    ByHand h(3.0, crossingWalker(3.0 + sc.ahead, -0.37 - 0.5 * sc.wide, sc.u, 1e9, 1e9, sc.wide));
     h.oncoming = true;
-    const auto held = heldStretches(h, 12.0);
-    printHeld("walker from the right, " + std::to_string(ahead) + " m ahead", held);
-    SCOPED_TRACE(ahead);
+    const double t_band = (0.37 - kFp.half_width) / sc.u;
+    const double t_left = (0.37 + 0.62 + sc.wide) / sc.u;
+    const auto held = heldStretches(h, std::max(12.0, t_left + 4.0));
+    char label[96];
+    std::snprintf(label, sizeof(label), "walker from the right, %.2f m wide, %.2f m/s, %.1f m "
+      "ahead", sc.wide, sc.u, sc.ahead);
+    printHeld(label, held);
+    SCOPED_TRACE(label);
     ASSERT_EQ(held.size(), 1u);
-    const double t_band = (0.42 - 0.05 - kFp.half_width) / 0.15;
-    const double t_left = (0.42 + 0.62 + 0.05) / 0.15;
     EXPECT_LT(held[0].first, t_band);
     EXPECT_GE(held[0].second, t_left - 0.10);
-    EXPECT_LE(held[0].second, t_left + 1.0);
+    EXPECT_LE(held[0].second, t_left + sc.late);
   }
 }
 
@@ -1386,14 +1440,13 @@ TEST(RunOutWatch, PassedObjectSetsNoLineOrStrip)
   }
 }
 
-// FINDING (2026-12-28, DISABLED, not built): an object beyond the path's end. project() puts it on
-// the last station but one, so a walker that comes in beyond the end gets its stop line 0.05 m
-// before the end, wherever it is (seen up to about 0.5 m beyond: the box of beginCycle). The rover
-// then stops short of its goal for a walker the footprint at the goal would not reach, until the
-// line is gone. Asked for here: the footprint at the path's end is free of the line when the
-// walker's near face lies beyond it, and touches it when the walker comes in before its front. A
-// fix: carry the last segment on in project() and in pointAt().
-TEST(RunOutWatch, DISABLED_WalkerBeyondThePathsEndDoesNotStopTheRoverShortOfIt)
+// An object beyond the path's end (seen up to about 0.5 m beyond: the box of beginCycle): project()
+// and pointAt() carry the last segment on, so a walker that comes in there gets its stop line where
+// it is. The footprint at the path's end is free of the line when the walker's near face lies
+// beyond it, and touches it when the walker comes in before its front. Until 2027-01-01 the line
+// lay on the last station but one, 0.05 m before the end, wherever the walker was, and the rover
+// stopped short of its goal (the finding of 2026-12-28).
+TEST(RunOutWatch, WalkerBeyondThePathsEndDoesNotStopTheRoverShortOfIt)
 {
   const double s_end = 12.0;
   for (const double beyond : {0.10, 0.25, 0.35, 0.45}) {

@@ -91,22 +91,23 @@ bool RunOutWatch::project(double x, double y, double * s, double * d) const
       continue;
     }
     const double u = ((x - r[i].x) * vx + (y - r[i].y) * vy) / l2;
-    // Beyond the ends of the reference the end segment is left out. With three stations or more
-    // the segment beside it then takes the point, held at its end: a point behind base_link gets
-    // the second station, one beyond the path's end the last but one (its distance is still that
-    // from the line). Only a reference of two stations returns false. evaluate() uses no track
-    // whose last place is at most the footprint's front ahead; the crossing objects ask
-    // behindBase().
-    if ((i == 0 && u < 0.0) || (i + 2 == r.size() && u > 1.0)) {
+    // Before the reference's start the first segment is left out. With three stations or more the
+    // segment after it then takes the point, held at its start: a point behind base_link gets the
+    // second station (its distance is still that from the line). Only a reference of two stations
+    // returns false. evaluate() uses no track whose last place is at most the footprint's front
+    // ahead; the crossing objects ask behindBase(). Beyond the reference's end the last segment is
+    // carried on: the point is as near to it as to its end, its station lies past the end.
+    if (i == 0 && u < 0.0) {
       continue;
     }
+    const bool beyond = i + 2 == r.size() && u > 1.0;
     const double uc = std::clamp(u, 0.0, 1.0);
     const double px = r[i].x + uc * vx;
     const double py = r[i].y + uc * vy;
     const double dist2 = (x - px) * (x - px) + (y - py) * (y - py);
     if (dist2 < best) {
       best = dist2;
-      *s = r[i].s + uc * (r[i + 1].s - r[i].s);
+      *s = r[i].s + (beyond ? u : uc) * (r[i + 1].s - r[i].s);
       *d = cross(vx, vy, x - r[i].x, y - r[i].y) / std::sqrt(l2);
       found = true;
     }
@@ -135,7 +136,8 @@ void RunOutWatch::pointAt(double s, Point2 * p, Point2 * n) const
     ++i;
   }
   const double ds = r[i + 1].s - r[i].s;
-  const double u = ds > 1e-12 ? std::clamp((s - r[i].s) / ds, 0.0, 1.0) : 0.0;
+  // Above 1 only past the last station: the last segment carried on, as in project().
+  const double u = ds > 1e-12 ? std::max(0.0, (s - r[i].s) / ds) : 0.0;
   const double vx = r[i + 1].x - r[i].x;
   const double vy = r[i + 1].y - r[i].y;
   const double l = std::max(1e-12, std::hypot(vx, vy));
@@ -448,7 +450,7 @@ void RunOutWatch::startCrosser(const Place & at, double speed_mps)
   x.speed_mps = speed_mps;
   x.t_seen = x.t_moving = at.t;
   crossers_.push_back(x);
-  crosser_extents_.push_back({Extent{at.t, {at.x, at.y}, {at.x, at.y}}});
+  crosser_extents_.push_back({Extent{at.t, {at.x, at.y}, {at.x, at.y}, true}});
 }
 
 void RunOutWatch::followCrossers(double t, const std::vector<RoadHit> & hits)
@@ -528,10 +530,14 @@ void RunOutWatch::evaluateCrossers(double t_now)
       if (!on_reference) {
         continue;
       }
-      td.push_back({e.t, 0.5 * (d0 + d1)});
-      n += 1.0;
-      st += e.t;
-      sd += td.back().second;
+      // The seed is a point, not its width: in the fit, the step to the middle of the first width
+      // seen would read as a motion.
+      if (!e.seed) {
+        td.push_back({e.t, 0.5 * (d0 + d1)});
+        n += 1.0;
+        st += e.t;
+        sd += td.back().second;
+      }
       x.s = 0.5 * (s0 + s1);
       x.d_right = std::min(d0, d1);
       x.d_left = std::max(d0, d1);
