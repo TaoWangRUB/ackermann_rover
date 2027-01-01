@@ -9,14 +9,17 @@ Simulation (default, L515):
 Simulation with D435i:
   ros2 launch robot_bringup robot_bringup.launch.py depth_camera:=d435i
 
-Hardware — L515 (default):
+Hardware — mapping needs an odometry source: use_t265_odom, use_vins_odom,
+use_cuvslam_odom or use_rgbd_odom (the simulation falls back to its T265).
+
+Hardware — L515 (default) + T265:
   ros2 launch robot_bringup robot_bringup.launch.py \\
-      use_gazebo:=false use_sim_time:=false rtabmap:=true
+      use_gazebo:=false use_sim_time:=false use_t265_odom:=true rtabmap:=true
 
 Hardware — D435i + T265:
   ros2 launch robot_bringup robot_bringup.launch.py \\
       use_gazebo:=false use_sim_time:=false \\
-      depth_camera:=d435i hw_enable_t265:=true rtabmap:=true
+      depth_camera:=d435i use_t265_odom:=true rtabmap:=true
 
 Hardware — D435i + VINS-Fusion:
   ros2 launch robot_bringup robot_bringup.launch.py \\
@@ -99,7 +102,9 @@ ARGUMENTS = [
         'vision',
         default_value='true',
         choices=['true', 'false'],
-        description='Use RGB-D visual odometry (true) or fall back to ICP (false).'
+        description='With rtabmap:=true: make /scan from the depth image '
+                    '(depthimage_to_laserscan). false = /scan has to come from another node '
+                    '(a lidar). Does not choose the odometry: that is one of the use_*_odom arguments.'
     ),
     DeclareLaunchArgument(
         'localization',
@@ -866,6 +871,20 @@ def _course_setup(context):
     return actions
 
 
+def _require_odometry_source(context):
+    """End a start on the rover that includes mapping without an odometry source."""
+    # rtabmap_slam.launch.py refuses it too, but only after the processes of the cameras and the
+    # robot description were started, and launch leaves those running when a later action raises.
+    def is_true(name):
+        return LaunchConfiguration(name).perform(context) == 'true'
+
+    sources = ('use_cuvslam_odom', 'use_rgbd_odom', 'use_vins_odom', 'use_t265_odom')
+    if is_true('rtabmap') and not is_true('use_gazebo') and not any(map(is_true, sources)):
+        raise RuntimeError('robot_bringup: rtabmap:=true on the rover (use_gazebo:=false), but no '
+                           'odometry source is chosen and RTAB-Map starts none of its own: '
+                           f'set one of {", ".join(sources)} to true')
+
+
 def generate_launch_description() -> LaunchDescription:
     use_gazebo = LaunchConfiguration('use_gazebo')
     use_sim_time = LaunchConfiguration('use_sim_time')
@@ -1296,6 +1315,8 @@ def generate_launch_description() -> LaunchDescription:
     )
 
     ld = LaunchDescription(ARGUMENTS)
+    # Before anything is started.
+    ld.add_action(OpaqueFunction(function=_require_odometry_source))
     # Course map first: it may replace the world in gazebo_args.
     ld.add_action(OpaqueFunction(function=_course_setup))
     # Simulation

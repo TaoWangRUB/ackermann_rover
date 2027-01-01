@@ -131,7 +131,7 @@ The script `scripts/start_ros2_nodes.sh` is the recommended way to start any com
 ./scripts/start_ros2_nodes.sh --rtabmap --nav2 --no-rviz      # + no RViz
 ./scripts/start_ros2_nodes.sh --rtabmap --vo-bridge           # + PX4 VO bridge
 ./scripts/start_ros2_nodes.sh --px4                           # PX4 SITL full stack
-./scripts/start_ros2_nodes.sh --hw --depth-camera=d435i --t265 --rtabmap  # Hardware
+./scripts/start_ros2_nodes.sh --hw --depth-camera=d435i --t265-odom --rtabmap  # Hardware
 ./scripts/start_ros2_nodes.sh --hw --cuvslam-odom --rtabmap   # Hardware + cuVSLAM
 ./scripts/start_ros2_nodes.sh --cuvslam-odom --rtabmap        # Sim + cuVSLAM
 ```

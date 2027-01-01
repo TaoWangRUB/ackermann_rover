@@ -5,7 +5,7 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
@@ -45,7 +45,9 @@ ARGUMENTS = [
         'vision',
         default_value='true',
         choices=['true', 'false'],
-        description='Use RGB-D visual odometry (true) or ICP odometry (false).'
+        description='Start depthimage_to_laserscan, which makes /scan from the depth image. '
+                    'false = it is not started and /scan has to come from another node (a lidar). '
+                    'Does not choose the odometry: that is one of the use_*_odom arguments.'
     ),
     DeclareLaunchArgument(
         'use_t265_odom',
@@ -247,6 +249,14 @@ ARGUMENTS = [
 ]
 
 
+def _require_odometry_source(context):
+    """End the launch when no odometry source is chosen: RTAB-Map would wait for it for ever."""
+    sources = ('use_cuvslam_odom', 'use_rgbd_odom', 'use_vins_odom', 'use_t265_odom')
+    if not any(LaunchConfiguration(s).perform(context) == 'true' for s in sources):
+        raise RuntimeError('rtabmap: no odometry source is chosen and RTAB-Map starts none of '
+                           f'its own: set one of {", ".join(sources)} to true')
+
+
 def generate_launch_description() -> LaunchDescription:
     use_sim_time = LaunchConfiguration('use_sim_time')
     localization = LaunchConfiguration('localization')
@@ -255,7 +265,6 @@ def generate_launch_description() -> LaunchDescription:
     use_vins_odom = LaunchConfiguration('use_vins_odom')
     use_cuvslam_odom = LaunchConfiguration('use_cuvslam_odom')
     use_rgbd_odom = LaunchConfiguration('use_rgbd_odom')
-    use_t265_odom = LaunchConfiguration('use_t265_odom')
     rtabmap_detection_rate = LaunchConfiguration('rtabmap_detection_rate')
     rtabmap_vis_min_inliers = LaunchConfiguration('rtabmap_vis_min_inliers')
     rtabmap_vis_max_features = LaunchConfiguration('rtabmap_vis_max_features')
@@ -272,15 +281,13 @@ def generate_launch_description() -> LaunchDescription:
     cuvslam_odom_topic = LaunchConfiguration('cuvslam_odom_topic')
     cuvslam_rgbd_odom_topic = LaunchConfiguration('cuvslam_rgbd_odom_topic')
 
-    # Priority: cuVSLAM > cuVSLAM RGBD > VINS-Fusion > T265 built-in > RGB-D VO > ICP.
-    # This launch file starts no RGB-D VO or ICP odometry node: /vo_odom and /icp_odom need
-    # a publisher from elsewhere.
+    # Priority: cuVSLAM > cuVSLAM RGBD > VINS-Fusion > T265 built-in. This launch file starts no
+    # odometry node; _require_odometry_source ends the launch when none of the four is chosen.
     odom_topic = PythonExpression([
         '"', cuvslam_odom_topic, '" if "', use_cuvslam_odom, '" == "true"'
         ' else ("', cuvslam_rgbd_odom_topic, '" if "', use_rgbd_odom, '" == "true"'
         ' else ("', vins_odom_topic, '" if "', use_vins_odom, '" == "true"'
-        ' else ("', t265_odom_topic, '" if "', use_t265_odom, '" == "true"'
-        ' else ("/vo_odom" if "', vision, '" == "true" else "/icp_odom"))))'
+        ' else "', t265_odom_topic, '"))'
     ])
 
     # Subscribe to /scan whether the source is a real lidar (vision=false) or
@@ -541,6 +548,8 @@ def generate_launch_description() -> LaunchDescription:
     os.makedirs(os.path.dirname(RTABMAP_DB_PATH), exist_ok=True)
 
     ld = LaunchDescription(ARGUMENTS)
+    # First: launch leaves a process running that it started before an action raised.
+    ld.add_action(OpaqueFunction(function=_require_odometry_source))
     ld.add_action(rgbd_sync)
     ld.add_action(depth_to_scan)
     ld.add_action(slam_keep_quiet)

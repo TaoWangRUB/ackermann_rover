@@ -20,7 +20,7 @@
 #
 # Usage:
 #   ./scripts/record_bag.sh                          # D435i + T265 odom
-#   ./scripts/record_bag.sh --sim                    # Gazebo sim RTAB-Map VO topics
+#   ./scripts/record_bag.sh --sim                    # Gazebo sim: controller + simulated T265 odom
 #   ./scripts/record_bag.sh --sim --depth-camera=d435i --t265-odom
 #   ./scripts/record_bag.sh --sim --depth-camera=d435i --cuvslam-odom
 #   ./scripts/record_bag.sh --cuvslam-odom           # D435i + cuVSLAM odom
@@ -94,8 +94,8 @@ for arg in "$@"; do
 done
 
 # Default odom source: T265 (matches the original Jetson invocation).
-# In simulation, no explicit odom flag means "record the default Gazebo +
-# RTAB-Map VO path" rather than forcing simulated T265 odom.
+# In simulation, no explicit odom flag means "record the default Gazebo path":
+# the simulated T265 odom robot_bringup falls back to, plus the controller odom.
 if [[ "${CUVSLAM_ODOM}" == false && "${RGBD_ODOM}" == false \
    && "${VINS_ODOM}" == false && "${T265_ODOM}" == false ]]; then
     if [[ "${SIM}" == false ]]; then
@@ -123,7 +123,7 @@ if [[ "${SIM}" == true ]]; then
     esac
 
     # Simulation odometry source — priority mirrors rtabmap_slam.launch.py:
-    #   cuVSLAM > cuVSLAM RGBD > VINS > T265 > RTAB-Map VO/default sim topics.
+    #   cuVSLAM > cuVSLAM RGBD > VINS > T265 > robot_bringup's sim default.
     if [[ "${CUVSLAM_ODOM}" == true ]]; then
         TOPICS+=(
             /t265/fisheye1/image_raw
@@ -151,10 +151,10 @@ if [[ "${SIM}" == true ]]; then
         TOPICS+=(/t265/odom_base)
         ODOM_LABEL="t265"
     else
-        # Default sim recording keeps both controller odom and RTAB-Map VO so
-        # replay/debugging can compare wheel and visual odometry.
-        TOPICS+=(/ackermann_steering_controller/odometry /vo_odom)
-        ODOM_LABEL="sim_controller_vo"
+        # Default sim recording keeps both controller odom and the simulated T265
+        # odom (robot_bringup's fallback) so replay/debugging can compare them.
+        TOPICS+=(/ackermann_steering_controller/odometry /t265/odom_base)
+        ODOM_LABEL="sim_controller_t265"
     fi
 else
     # Hardware topics — names come from realsense_camera_bringup
@@ -288,8 +288,8 @@ if [[ "${SIM}" == true ]]; then
         READY_TOPICS+=(/t265/odom_base)
         MESSAGE_TOPICS+=(/t265/odom_base)
     else
-        READY_TOPICS+=(/ackermann_steering_controller/odometry /vo_odom)
-        MESSAGE_TOPICS+=(/ackermann_steering_controller/odometry /vo_odom)
+        READY_TOPICS+=(/ackermann_steering_controller/odometry /t265/odom_base)
+        MESSAGE_TOPICS+=(/ackermann_steering_controller/odometry /t265/odom_base)
     fi
 else
     if [[ "${DEPTH_CAMERA}" != "none" ]]; then

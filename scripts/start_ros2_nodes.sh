@@ -64,19 +64,20 @@
 #   ── Hardware mode (real cameras, L515 default) ──
 #   ./scripts/start_ros2_nodes.sh --hw
 #
+#   --hw with --rtabmap or --localization needs an odometry source: --t265-odom,
+#   --vins-odom, --cuvslam-odom or --rgbd-odom (--t265 only starts the camera).
+#   Without one the script exits with code 2 before it starts anything.
+#
 #   ── Hardware mode + RTAB-Map mapping ──
-#   ./scripts/start_ros2_nodes.sh --hw --rtabmap
+#   ./scripts/start_ros2_nodes.sh --hw --t265-odom --rtabmap
 #
 #   ── Hardware mode + RTAB-Map localization ──
-#   ./scripts/start_ros2_nodes.sh --hw --localization
+#   ./scripts/start_ros2_nodes.sh --hw --t265-odom --localization
 #
 #   ── Hardware mode + RTAB-Map + Nav2 ──
-#   ./scripts/start_ros2_nodes.sh --hw --rtabmap --nav2
+#   ./scripts/start_ros2_nodes.sh --hw --t265-odom --rtabmap --nav2
 #
-#   ── Hardware mode + D435i + T265 + RTAB-Map ──
-#   ./scripts/start_ros2_nodes.sh --hw --depth-camera=d435i --t265 --rtabmap
-#
-#   ── Hardware mode + D435i + T265 odom (skip VO) + RTAB-Map ──
+#   ── Hardware mode + D435i + T265 odom + RTAB-Map ──
 #   ./scripts/start_ros2_nodes.sh --hw --depth-camera=d435i --t265-odom --rtabmap
 #
 #   ── Hardware mode + D435i + VINS odom + RTAB-Map ──
@@ -101,7 +102,7 @@
 #   ./scripts/start_ros2_nodes.sh --cuvslam-odom --rtabmap
 #
 #   ── Hardware mode + VO bridge to real PX4 ──
-#   ./scripts/start_ros2_nodes.sh --hw --rtabmap --vo-bridge --bridge=speed_rate
+#   ./scripts/start_ros2_nodes.sh --hw --t265-odom --rtabmap --vo-bridge --bridge=speed_rate
 #
 #   ── Gazebo only (ros2_control) ──
 #   ./scripts/start_ros2_nodes.sh
@@ -117,9 +118,6 @@
 #
 #   ── Gazebo + RTAB-Map + VO bridge (ros2_control active, no PX4 mode node) ──
 #   ./scripts/start_ros2_nodes.sh --rtabmap --vo-bridge
-#
-#   ── Gazebo + RTAB-Map + VO bridge using rtabmap/odom directly ──
-#   ./scripts/start_ros2_nodes.sh --rtabmap --vo-bridge --odom-topic=/rtabmap/odom
 #
 #   ── Gazebo + RTAB-Map + Nav2 + VO bridge (ros2_control active) ──
 #   ./scripts/start_ros2_nodes.sh --rtabmap --nav2 --vo-bridge
@@ -167,6 +165,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/dc.sh"
+source "${SCRIPT_DIR}/lib/odom_source.sh"
 
 CONTAINER_RUNTIME_ENV="export CUDA_HOME=/usr/local/cuda CUDA_PATH=/usr/local/cuda; export LD_LIBRARY_PATH=/usr/local/cuda/lib64:/usr/local/cuda/targets/\${ARCH:-\$(uname -m)}-linux/lib:\${LD_LIBRARY_PATH:-}; export PATH=/usr/local/cuda/bin:\$PATH"
 
@@ -281,6 +280,11 @@ if ! is_valid_bridge_mode "${BRIDGE_MODE}"; then
     echo "ERROR: Invalid bridge mode '${BRIDGE_MODE}'" >&2
     echo "Valid bridge modes: all, trajectory, or rover modes manual,speed_steering,speed_attitude,speed_rate" >&2
     exit 1
+fi
+
+# In simulation robot_bringup falls back to the Gazebo T265 odometry.
+if [[ "${HW}" == "true" && "${RTABMAP}" == "true" ]]; then
+    require_odom_source "${HW_T265_ODOM}" "${VINS_ODOM}" "${CUVSLAM_ODOM}" "${RGBD_ODOM}" || exit 2
 fi
 
 # Default DB policy:

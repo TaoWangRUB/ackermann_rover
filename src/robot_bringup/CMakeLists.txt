@@ -46,6 +46,11 @@ if(BUILD_TESTING)
     APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
     TIMEOUT 120
   )
+  # Mapping without an odometry source is refused; with one RTAB-Map reads its topic.
+  ament_add_pytest_test(test_odometry_source test/test_odometry_source.py
+    APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
+    TIMEOUT 120
+  )
   # The optional lidar's frame in the robot description (lidar:=none|rplidar). Runs xacro.
   ament_add_pytest_test(test_lidar_description test/test_lidar_description.py
     APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}

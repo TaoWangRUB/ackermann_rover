@@ -13,7 +13,7 @@ is in [`CLAUDE.md`](../CLAUDE.md)).
 6.1 also needs desk work first: its text says that neither the start scripts nor the units can
 give the rover a course today.
 
-- [ ] make-marker-free-start-default 6.1: Ask first. A course file of the real hall without markers, the stack started with `scripts/start_jetson_session.sh --no-activate` or the units, never armed: from a place, is the position confirmed, and how far from the taped place is it? Needs a way to give the rover a course: neither the start scripts nor the units take one today.
+- [ ] make-marker-free-start-default 6.1: Ask first. A course file of the real hall without markers, the stack started with `scripts/start_jetson_session.sh --no-activate --t265-odom` or the units, never armed: from a place, is the position confirmed, and how far from the taped place is it? Needs a way to give the rover a course: neither the start scripts nor the units take one today.
 - [ ] make-marker-free-start-default 6.2: Ask first. Plain start with a pose file on disk: unknown, lane goal refused; a place given: confirmed. With `course_start:=auto`, switched off and on without being moved: `source=remembered`, then confirmed. With `auto`, switched off, moved (the study's cases: 2.40 m along a straight, turned round, the next bay) and on, standing and disarmed: record what the status says and after how long.
 
 ## A short drive towards an obstacle
