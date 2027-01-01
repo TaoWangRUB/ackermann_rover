@@ -32,25 +32,27 @@
 #   └─────────────────────────┴──────────────────────┘
 #
 # Usage:
-#   ./scripts/start_jetson_session.sh
-#   ./scripts/start_jetson_session.sh --with-telemetry
+#   Mapping (on unless --no-slam) needs an odometry source: --t265-odom, --vins-odom,
+#   --cuvslam-odom or --rgbd-odom. Without one the script exits with code 2
+#   before it stops or starts anything.
+#   ./scripts/start_jetson_session.sh --t265-odom
+#   ./scripts/start_jetson_session.sh --t265-odom --with-telemetry
 #   ./scripts/start_jetson_session.sh --cuvslam-odom --with-telemetry
 #   ./scripts/start_jetson_session.sh --vins-odom --with-telemetry
-#   ./scripts/start_jetson_session.sh --t265-odom --with-telemetry
-#   ./scripts/start_jetson_session.sh --nav2
-#   ./scripts/start_jetson_session.sh --nav2 --with-telemetry
-#   ./scripts/start_jetson_session.sh --localization
-#   ./scripts/start_jetson_session.sh --keep-rtabmap-db
-#   ./scripts/start_jetson_session.sh --mode-id=24
-#   ./scripts/start_jetson_session.sh --mode-type=all
-#   ./scripts/start_jetson_session.sh --mode-type=speed_steering
-#   ./scripts/start_jetson_session.sh --reversible-drive
-#   ./scripts/start_jetson_session.sh --no-activate
-#   ./scripts/start_jetson_session.sh --bag-name=kitchen_loop
-#   ./scripts/start_jetson_session.sh --no-compress-fisheye
-#   ./scripts/start_jetson_session.sh --no-record         # disable recorder window
-#   ./scripts/start_jetson_session.sh --no-attach
-#   ./scripts/start_jetson_session.sh --session=mytest
+#   ./scripts/start_jetson_session.sh --t265-odom --nav2
+#   ./scripts/start_jetson_session.sh --t265-odom --nav2 --with-telemetry
+#   ./scripts/start_jetson_session.sh --t265-odom --localization
+#   ./scripts/start_jetson_session.sh --t265-odom --keep-rtabmap-db
+#   ./scripts/start_jetson_session.sh --t265-odom --mode-id=24
+#   ./scripts/start_jetson_session.sh --t265-odom --mode-type=all
+#   ./scripts/start_jetson_session.sh --t265-odom --mode-type=speed_steering
+#   ./scripts/start_jetson_session.sh --t265-odom --reversible-drive
+#   ./scripts/start_jetson_session.sh --t265-odom --no-activate
+#   ./scripts/start_jetson_session.sh --t265-odom --bag-name=kitchen_loop
+#   ./scripts/start_jetson_session.sh --t265-odom --no-compress-fisheye
+#   ./scripts/start_jetson_session.sh --t265-odom --no-record         # disable recorder window
+#   ./scripts/start_jetson_session.sh --t265-odom --no-attach
+#   ./scripts/start_jetson_session.sh --t265-odom --session=mytest
 #
 # Recording is ON BY DEFAULT: a 'record' window in the same tmux session runs
 # scripts/record_bag.sh with the right --t265-odom/--cuvslam-odom/--vins-odom/
@@ -65,6 +67,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 source "${SCRIPT_DIR}/lib/dc.sh"
+source "${SCRIPT_DIR}/lib/odom_source.sh"
 
 SESSION="jetson"
 ENABLE_TELEMETRY=false
@@ -159,6 +162,10 @@ if ! is_valid_mode_type "${PX4_MODE_TYPE}"; then
     echo "ERROR: Invalid --mode-type '${PX4_MODE_TYPE}'" >&2
     echo "Valid mode types: all, trajectory, or rover modes manual,speed_steering,speed_attitude,speed_rate" >&2
     exit 1
+fi
+
+if [[ "${ENABLE_SLAM}" == true ]]; then
+    require_odom_source "${T265_ODOM}" "${VINS_ODOM}" "${CUVSLAM_ODOM}" "${RGBD_ODOM}" || exit 2
 fi
 
 # ── Build sub-command arguments ───────────────────────────────────────
