@@ -106,7 +106,7 @@ RUN mkdir -p src && \
 #     ${IMAGE_NAME:-ackermann_rover}_${ROS_DISTRO}
 
 # PX4 SITL build dependencies (gz-harmonic dev libs already installed above)
-# cmake, ninja-build, build-essential, git, python3-pip already installed above
+# cmake, build-essential, git, python3-pip already installed above
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     ccache \
     astyle \
@@ -259,7 +259,7 @@ USER ${USERNAME}
 # The rosdep index above was fetched as root. The entrypoint runs
 # `rosdep install` as this user, which needs its own cache; without it the
 # install fails silently and the workspace's extra deps (gz_ros2_control,
-# behaviortree_cpp_v3, ...) never get installed.
+# behaviortree_cpp, ...) never get installed.
 RUN rosdep update --rosdistro ${ROS_DISTRO}
 
 # Lightweight entrypoint script: provided from the local repo for easy editing

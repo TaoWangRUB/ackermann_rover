@@ -167,6 +167,8 @@ ARGUMENTS = [
         default_value='0.1',
         description='Maximum interval allowed by the RGB-D approximate synchronizers.'
     ),
+    # Read by nothing in this file; declared because robot_bringup.launch.py and
+    # scripts/start_rosbag_session.sh set it.
     DeclareLaunchArgument(
         'imu_raw_topic', default_value='/l515/imu/raw',
         description='imu topic from sensor'),
@@ -211,21 +213,6 @@ ARGUMENTS = [
                     'robot_bringup derives it from depth_camera. The default ackermann/base_link is '
                     'the old labelling (every scan point drawn as if the camera sat at base_link) '
                     'and stays only for callers that do not pass it.'),
-
-    # odom_tf_relay — re-express an external odom source into ackermann/base_link
-    DeclareLaunchArgument(
-        'enable_odom_relay', default_value='false',
-        choices=['true', 'false'],
-        description='Launch odom_tf_relay to re-express an external odom into base_link frame.'),
-    DeclareLaunchArgument(
-        'relay_input_topic', default_value='/t265/odom',
-        description='Source odometry topic for odom_tf_relay.'),
-    DeclareLaunchArgument(
-        'relay_output_topic', default_value='/t265/odom_base',
-        description='Output odometry topic from odom_tf_relay (child_frame → base_link).'),
-    DeclareLaunchArgument(
-        'relay_base_frame', default_value='ackermann/base_link',
-        description='Target child_frame_id for odom_tf_relay output.'),
 
     DeclareLaunchArgument(
         'rtabmap_udebug', default_value='false',
@@ -286,7 +273,8 @@ def generate_launch_description() -> LaunchDescription:
     cuvslam_rgbd_odom_topic = LaunchConfiguration('cuvslam_rgbd_odom_topic')
 
     # Priority: cuVSLAM > cuVSLAM RGBD > VINS-Fusion > T265 built-in > RGB-D VO > ICP.
-    # VO/ICP remain available on their own topics for debugging or comparison.
+    # This launch file starts no RGB-D VO or ICP odometry node: /vo_odom and /icp_odom need
+    # a publisher from elsewhere.
     odom_topic = PythonExpression([
         '"', cuvslam_odom_topic, '" if "', use_cuvslam_odom, '" == "true"'
         ' else ("', cuvslam_rgbd_odom_topic, '" if "', use_rgbd_odom, '" == "true"'
@@ -295,13 +283,6 @@ def generate_launch_description() -> LaunchDescription:
         ' else ("/vo_odom" if "', vision, '" == "true" else "/icp_odom"))))'
     ])
 
-    # Always launch VO/ICP based on vision mode (even when use_t265_odom).
-    launch_visual_odom = PythonExpression([
-        '"true" if "', vision, '" == "true" else "false"'
-    ])
-    launch_icp_odom = PythonExpression([
-        '"true" if "', vision, '" == "false" else "false"'
-    ])
     # Subscribe to /scan whether the source is a real lidar (vision=false) or
     # depthimage_to_laserscan (vision=true) — having the scan available lets
     # Reg/Strategy=2 (Vis+ICP cascade) actually have ICP data, instead of
@@ -322,7 +303,6 @@ def generate_launch_description() -> LaunchDescription:
         'Grid/MaxGroundHeight': '0.1',
         'Grid/MaxObstacleHeight': '0.8',
         'Grid/NormalsSegmentation': 'false',
-        #'Grid/RangeMax': '20',
         'Grid/3D': 'false',
         'Grid/RayTracing': 'true',
         # Pin Grid/Sensor to 1 (camera/cloud) so rtabmap_ros's CoreWrapper does
@@ -333,7 +313,6 @@ def generate_launch_description() -> LaunchDescription:
         # keeps its default 5.0 m once Grid/Sensor=1 is pinned — no need to set
         # it explicitly. See CoreWrapper.cpp:459-479 and ADR-009.
         'Grid/Sensor': '1',
-        # 'Grid/RangeMax': '5.0',  # default 5.0 — auto-override skipped because Grid/Sensor=1
         'Reg/Force3DoF': 'true',
         'Kp/MaxFeatures': '1500',
         'Vis/CorGuessWinSize': '40',
@@ -380,14 +359,6 @@ def generate_launch_description() -> LaunchDescription:
         ('odom', odom_topic),
     ]
 
-    visual_odom_remappings = sensor_remappings + [
-        ('odom', '/vo_odom'),
-    ]
-
-    icp_odom_remappings = sensor_remappings + [
-        ('odom', '/icp_odom'),
-    ]
-
     rgbd_sync = Node(
         package='rtabmap_sync',
         executable='rgbd_sync',
@@ -401,177 +372,6 @@ def generate_launch_description() -> LaunchDescription:
             'use_sim_time': use_sim_time
         }],
         remappings=sensor_remappings,
-    )
-
-    imu_transform_node = Node(
-        package='imu_transformer',
-        executable='imu_transformer_node',
-        parameters=[{
-            'target_frame': 'ackermann/base_link',
-            'use_sim_time': use_sim_time,
-        }],
-        remappings=[
-            ('imu_in', LaunchConfiguration('imu_raw_topic')),
-            ('imu_out', '/imu/raw_transformed'),
-        ],
-    )
-
-    imu_filter_node = Node(
-        package='imu_filter_madgwick',
-        executable='imu_filter_madgwick_node',
-        output='screen',
-        parameters=[{
-            'use_mag': False,
-            'world_frame': 'enu',
-            'publish_tf': False,
-            'use_sim_time': use_sim_time,
-        }],
-        remappings=[('imu/data_raw', '/imu/raw_transformed')],
-    )
-
-    visual_odom_parameters = {
-        'frame_id': 'ackermann/base_link',
-        'odom_frame_id': 'odom',
-        'publish_tf': False,
-        # When T265 provides the primary odom source, keep VO independent from
-        # the D435i IMU's arbitrary startup yaw so /vo_odom remains comparable.
-        'wait_imu_to_init': PythonExpression([
-            'False if "', use_cuvslam_odom, '" == "true" or "', use_vins_odom,
-            '" == "true" or "', use_t265_odom, '" == "true" else True'
-        ]),
-        'use_sim_time': use_sim_time,
-        'approx_sync': True,
-        'queue_size': 30,
-        'approx_sync_max_interval': ParameterValue(
-            approx_sync_max_interval, value_type=float
-        ),
-        'Odom/Strategy': '0',
-        'Odom/ImageDecimation': '2',
-        'Vis/MinInliers': '20',
-        'Vis/FeatureType': '6',
-        'Vis/MaxFeatures': '800',
-        'Vis/EstimationType': '1',
-        'Vis/CorType': '0',
-        'Vis/CorGuessWinSize': '20',
-        'Vis/MaxDepth': '5.0',
-        'Odom/GuessMotion': 'true',
-        'Odom/GuessSmoothingDelay': '0.1',
-        'Reg/Force3DoF': 'true',
-    }
-
-    visual_odom = Node(
-        condition=IfCondition(launch_visual_odom),
-        package='rtabmap_odom',
-        executable='rgbd_odometry',
-        output='screen',
-        parameters=[visual_odom_parameters],
-        remappings=visual_odom_remappings,
-        arguments=['--ros-args', '--log-level', 'rgbd_odometry:=warn'],
-    )
-
-    icp_parameters = {
-        'odom_frame_id': 'odom',
-        'publish_tf': False,
-        'use_sim_time': use_sim_time,
-        'Icp/CorrespondenceRatio': '0.03',
-        'Icp/PointToPlaneMinComplexity': '0.01',
-        'Icp/MaxCorrespondenceDistance': '0.2',
-        'Icp/VoxelSize': '0.05',
-        'Icp/MaxTranslation': '1.0',
-        'Icp/MaxRotation': '1.0',
-        'Odom/Strategy': '1',
-        'Odom/GuessSmoothingDelay': '0.3',
-        'Odom/GuessMotion': 'true',
-    }
-
-    icp_odom = Node(
-        condition=IfCondition(launch_icp_odom),
-        package='rtabmap_odom',
-        executable='icp_odometry',
-        output='screen',
-        parameters=[icp_parameters, shared_parameters],
-        remappings=icp_odom_remappings,
-        arguments=['--ros-args', '--log-level', 'icp_odometry:=warn'],
-    )
-
-    ekf_parameters = {
-        'frequency': 30.0,
-        'predict_to_current_time': True,
-        'history_length': 5.0,
-        'smooth_lagged_data': True,
-        'use_sim_time': use_sim_time,
-        'two_d_mode': True,
-        # External VIO relays adapt sensor-frame odometry into base_link and own
-        # the odom -> base_link TF edge. EKF still publishes /odometry/filtered,
-        # but must not publish a duplicate TF in those modes.
-        'publish_tf': PythonExpression([
-            'False if "', use_t265_odom, '" == "true" or "',
-            use_cuvslam_odom, '" == "true" or "', use_rgbd_odom,
-            '" == "true" or "', use_vins_odom, '" == "true" else True'
-        ]),
-        'map_frame': 'map',
-        'odom_frame': 'odom',
-        'base_link_frame': 'ackermann/base_link',
-        'world_frame': 'odom',
-        'sensor_timeout': 0.2,
-        'transform_timeout': 0.2,
-        'transform_time_offset': 0.0,
-        'odom0': odom_topic,
-        "odom0_config": [True, True, False,     # x, y, z position
-                         False, False, True,    # roll, pitch, yaw
-                         True, True, False,     # x, y, z velocity
-                         False, False, True,    # roll, pitch, yaw rates
-                         False, False, False],  # x, y, z acceleration
-        'odom0_queue_size': 10,
-        'odom0_nodelay': False,
-        'odom0_differential': False,
-        'odom0_relative': False,
-        # IMU yaw rate — only fused when RTAB-Map VO/ICP is the odom source.
-        # External VIO sources already incorporate IMU-driven heading, so adding
-        # the filtered IMU yaw rate here double-counts heading information.
-        'imu0': '/imu/data',
-        "imu0_config": [False, False, False,   # x, y, z position
-                        False, False, False,   # roll, pitch, yaw (VO owns heading)
-                        False, False, False,   # x, y, z velocity
-                        False, False, PythonExpression([
-                            'False if "', use_cuvslam_odom, '" == "true" or "',
-                            use_vins_odom, '" == "true" or "', use_t265_odom,
-                            '" == "true" else True'
-                        ]),    # yaw rate: skip when external VIO owns heading
-                        False, False, False],  # x, y, z acceleration
-        'imu0_queue_size': 10,
-        'imu0_nodelay': False,
-        'imu0_differential': True,
-        'imu0_relative': False,
-        'imu0_remove_gravitational_acceleration': True,
-        'imu0_angular_velocity_covariance': [0.001, 0.0, 0.0, 0.0, 0.001, 0.0, 0.0, 0.0, 0.001],
-        'imu0_linear_acceleration_covariance': [0.1, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.1],
-        'imu0_orientation_covariance': [0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01],
-    }
-
-    odom_relay_node = Node(
-        condition=IfCondition(LaunchConfiguration('enable_odom_relay')),
-        package='realsense_camera_bringup',
-        executable='odom_tf_relay',
-        name='odom_tf_relay',
-        output='screen',
-        parameters=[{
-            'input_topic':  LaunchConfiguration('relay_input_topic'),
-            'output_topic': LaunchConfiguration('relay_output_topic'),
-            'base_frame':   LaunchConfiguration('relay_base_frame'),
-            'publish_tf':   PythonExpression([
-                'True if "', use_t265_odom, '" == "true" else False'
-            ]),
-            'use_sim_time': use_sim_time,
-        }],
-    )
-
-    ekf_filter_node = Node(
-        package='robot_localization',
-        executable='ekf_node',
-        name='ekf_filter_node',
-        output='screen',
-        parameters=[ekf_parameters],
     )
 
     # Mapping mode splits into two conditional nodes so that -d is only passed
@@ -726,9 +526,9 @@ def generate_launch_description() -> LaunchDescription:
           'Grid/RayTracing':'true', # Fill empty space
           'Grid/3D':'false', # Use 2D occupancy
           'Grid/RangeMax':'3',
-          'Grid/NormalsSegmentation':'true', # Use passthrough filter to detect obstacles
-          'Grid/MaxGroundHeight':'0.1', # All points above 5 cm are obstacles
-          'Grid/MaxObstacleHeight':'0.8',  # All points over 1 meter are ignored
+          'Grid/NormalsSegmentation':'true', # Segment obstacles by surface normals
+          'Grid/MaxGroundHeight':'0.1', # Points above 10 cm are obstacles
+          'Grid/MaxObstacleHeight':'0.8',  # Points over 0.8 m are ignored
           'Optimizer/GravitySigma':'0' # Disable imu constraints (we are already in 2D)
     }
     obstacle_detection = Node(
@@ -741,14 +541,8 @@ def generate_launch_description() -> LaunchDescription:
     os.makedirs(os.path.dirname(RTABMAP_DB_PATH), exist_ok=True)
 
     ld = LaunchDescription(ARGUMENTS)
-    #ld.add_action(odom_relay_node)
     ld.add_action(rgbd_sync)
     ld.add_action(depth_to_scan)
-    #ld.add_action(imu_transform_node)
-    #ld.add_action(imu_filter_node)
-    #ld.add_action(visual_odom)
-    #ld.add_action(icp_odom)
-    #ld.add_action(ekf_filter_node)
     ld.add_action(slam_keep_quiet)
     ld.add_action(slam_keep_debug)
     ld.add_action(slam_wipe_quiet)

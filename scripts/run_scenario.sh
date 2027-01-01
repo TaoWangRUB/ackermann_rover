@@ -62,10 +62,12 @@
 #   5a. With --all, after a scenario that needs bay parking (bay_parking: true;
 #      it may leave the rover parked in a bay) the session is stopped when more
 #      scenarios follow, and the next one starts in a session of its own as in
-#      2 ("none runs"), also without --fresh. A rover parked in a perpendicular
-#      bay cannot be driven out of it yet (add-bay-parking design D8, open:
-#      the next scenario's init drive would be refused with 94, NOT RUN). This
-#      item is there until it can. If the stop fails, no further scenario starts.
+#      2 ("none runs"), also without --fresh. The way out of a bay is built
+#      (add-bay-parking design D8), but this item stays: after a bay-parking
+#      scenario that failed, the next scenario's drive back to its start place
+#      left the lanes by 0.30 m and the run was aborted (add-bay-parking
+#      tasks.md, note of 2026-12-28 under 7.1). If the stop fails, no further
+#      scenario starts.
 #   5b. With --all, a session start that failed because Nav2's lifecycle manager
 #      aborted its bringup is tried once more in the run (stop, then start with
 #      the same options). The aborted start's logs are copied to

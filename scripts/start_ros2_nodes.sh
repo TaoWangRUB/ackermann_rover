@@ -11,8 +11,7 @@
 #                          are exposed (sim), and which RTAB-Map topics are subscribed.
 #                          Auto-set to 'none' when --vins-odom/--cuvslam-odom without --rtabmap.
 #   --t265                 [HW mode] Enable T265 tracking camera + odom_tf_relay
-#   --t265-odom            Use T265 as odometry source for EKF/RTAB-Map while
-#                          keeping RTAB-Map VO on /vo_odom for debugging.
+#   --t265-odom            Use T265 as odometry source for RTAB-Map.
 #                          In hardware this uses the real T265; in simulation it
 #                          auto-enables the simulated T265 odom bridge.
 #   --vins-odom            Use VINS-Fusion as the odometry source. In hardware
@@ -119,7 +118,7 @@
 #   ── Gazebo + RTAB-Map + VO bridge (ros2_control active, no PX4 mode node) ──
 #   ./scripts/start_ros2_nodes.sh --rtabmap --vo-bridge
 #
-#   ── Gazebo + RTAB-Map + VO bridge using rtabmap/odom directly (bypass EKF) ──
+#   ── Gazebo + RTAB-Map + VO bridge using rtabmap/odom directly ──
 #   ./scripts/start_ros2_nodes.sh --rtabmap --vo-bridge --odom-topic=/rtabmap/odom
 #
 #   ── Gazebo + RTAB-Map + Nav2 + VO bridge (ros2_control active) ──

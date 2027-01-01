@@ -11,7 +11,7 @@ import yaml
 
 from conftest import COURSE_DIR, REPO
 from driving_scenarios import cli, report
-from driving_scenarios.judges import JudgeInput, Sample, corner_offsets, judge, rover_outline
+from driving_scenarios.judges import JudgeInput, Sample, corner_offsets, judge
 from driving_scenarios.runner import lane_borrow_misfit, session_misfits
 from driving_scenarios.scenario import ScenarioError, course_layout, load_scenario
 from fakes import ENVIRON, SESSION, FakeSim, make_runner

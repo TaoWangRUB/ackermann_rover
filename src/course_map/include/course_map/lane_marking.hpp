@@ -122,9 +122,7 @@ public:
   // Builds the per-pixel floor table. False (and not ready) when no pixel of
   // the image sees the floor within range.
   bool configure(const CameraModel & cam, const DetectionParams & params);
-  bool ready() const {return ready_;}
   const CameraModel & camera() const {return cam_;}
-  const DetectionParams & params() const {return params_;}
   int first_row() const {return row0_;}   // first image row with floor in range
 
   // 8-bit RGB (BGR when bgr), row stride `step` bytes, of the configured size.
@@ -262,7 +260,6 @@ struct MatchResult
   std::size_t points{0};
   std::size_t matched{0};          // within the gate of a line of their paint
   std::size_t inliers{0};          // of those, within inlier_k sigma
-  std::array<std::size_t, kPaintCount> matched_by_paint{};
   double rms_m{0.0};               // RMS of the inliers' residuals
   int rounds{0};
   bool converged{false};           // the last step was below 0.1 mm and 0.0006 deg

@@ -324,10 +324,6 @@ class Runner:
     def _on_signal(self, signum, _frame):
         self._signal = signal.Signals(signum).name
 
-    def request_stop(self, why: str):
-        """Stop the run from another thread (as a signal does)."""
-        self._signal = why
-
     # -- time, samples, guards ---------------------------------------------
 
     def _tick(self, check: bool = True):

@@ -448,8 +448,6 @@ SupportResult support_covariance(
       }
     };
   std::vector<std::size_t> drop;
-  double v0[3];
-  smallest_eigenvector(H, v0);
   out.top_share = pick(H, drop);
   double Hr[9];
   without(drop, Hr);
@@ -464,15 +462,6 @@ SupportResult support_covariance(
     out.cov[static_cast<std::size_t>(i)] = Ci[i] * scale;
   }
   out.left_out = m;
-  // sigma in the fit's weakest direction, after / before
-  double vb = 0.0, va = 0.0;
-  for (int a = 0; a < 3; ++a) {
-    for (int b = 0; b < 3; ++b) {
-      vb += v0[a] * fit.cov[static_cast<std::size_t>(3 * a + b)] * v0[b];
-      va += v0[a] * out.cov[static_cast<std::size_t>(3 * a + b)] * v0[b];
-    }
-  }
-  out.sigma_ratio = vb > 0.0 ? std::sqrt(std::max(0.0, va) / vb) : 1.0;
   return out;
 }
 
@@ -492,7 +481,6 @@ void apply_support(
   fit.cov = sr.cov;
   out.support_left_out = sr.left_out;
   out.support_top_share = sr.top_share;
-  out.support_sigma_ratio = sr.sigma_ratio;
 }
 
 }  // namespace
@@ -520,7 +508,6 @@ LocateResult locate(
     out.fit = match_to_map(points, map, prior, mp);
     if (!out.fit.valid && ap.tracking_first && u.known) {
       // tracking first: the search when the single fit fails
-      out.tracking_failed = true;
       out.acquisition = true;
     } else {
       apply_support(points, map, mp, ap, out.fit, out);
@@ -749,7 +736,6 @@ LocateResult locate(
   for (std::size_t i = 0; i < sols.size(); ++i) {
     if (i != ib && fraction(sols[i]) > out.second_fraction) {
       out.second_fraction = fraction(sols[i]);
-      out.second_pose = sols[i].pose;
     }
   }
   // Uniqueness. Another solution about as good as the best is either on the

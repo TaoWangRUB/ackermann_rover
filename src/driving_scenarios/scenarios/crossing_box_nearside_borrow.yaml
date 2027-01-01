@@ -17,7 +17,6 @@
 # at road s 11.78, where the rover has had its 2.0 m/s since 11.58; that is 5.61 m of its path
 # (6.11 m of path is road s 12.28 on the same straight). The west half circle (road s 16.28) is
 # braked for from 15.98 on, after the crossing.
-# Designed, not run yet.
 # Limits: where each comes from is said beside it (geometry, a parameter or design value of
 # the stack, or the lead's own rule).
 format: 1

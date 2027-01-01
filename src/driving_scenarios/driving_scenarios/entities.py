@@ -56,8 +56,3 @@ def box_sdf(entity: Entity, course_in_world: Tuple[float, float, float]) -> str:
         '    </link>\n'
         '  </model>\n'
         '</sdf>\n')
-
-
-def footprint(entity: Entity):
-    """(x, y, yaw, length, width) of the box's footprint in the course frame."""
-    return entity.pose.x, entity.pose.y, entity.pose.yaw, entity.length_m, entity.width_m

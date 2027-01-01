@@ -23,8 +23,6 @@ echo -e "${GREEN}=== Velocity Command Chain Verification ===${NC}"
 
 function check_topic() {
     local topic=$1
-    local expected_publishers=$2
-    local expected_subscribers=$3
     
     echo -e "${YELLOW}Checking topic: ${topic}${NC}"
     

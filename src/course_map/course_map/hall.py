@@ -554,7 +554,6 @@ def track_bounds(lay) -> Tuple[float, float, float, float]:
 
 def track_models(course, lay, tiles, atlas_name) -> List[str]:
     """SDF model of a track (one static model at sim.world_pose): plain floor, tiles, barriers."""
-    t = course.track
     wp = course.sim_world_pose
     x0, x1, y0, y1 = track_bounds(lay)
     plain = ('<material><ambient>0.44 0.44 0.43 1</ambient><diffuse>0.44 0.44 0.43 1</diffuse>'

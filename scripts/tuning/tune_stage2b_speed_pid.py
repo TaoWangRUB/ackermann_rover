@@ -28,7 +28,7 @@ import time
 sys.path.insert(0, __import__("os").path.dirname(__file__))
 from px4_tuning_lib import (
     connect_mavlink, param_get, param_set, collect_telemetry,
-    pub_cmd_vel, stop_cmd_vel, compute_stats,
+    pub_cmd_vel, stop_cmd_vel,
     install_abort_handler, is_aborted, confirm, ensure_mode_and_arm,
     shutdown_cmd_vel_publisher,
 )

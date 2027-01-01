@@ -26,7 +26,6 @@ public:
     const std::vector<std::string> & throttle_filter = {"CPU-therm", "GPU-therm"});
 
   rover_monitor::msg::JetsonStatus read_metrics() override;
-  bool is_jetson_hardware() const override { return true; }
   std::string platform_name() const override;
 
 private:

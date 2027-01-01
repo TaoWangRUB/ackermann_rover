@@ -3,7 +3,7 @@
 # needs and the base entrypoint cannot provide at run time:
 #   - a rosdep cache for the container user: the base image ran `rosdep update`
 #     as root, so the entrypoint's `rosdep install` fails for the non-root user
-#     and nothing it lists (gz_ros2_control, BT.CPP v3, ...) ever gets installed
+#     and nothing it lists (gz_ros2_control, BT.CPP, ...) ever gets installed
 #   - the workspace's rosdep dependencies, resolved from the package manifests
 #   - foxglove_bridge, the Mac replacement for RViz (macOS has no X server)
 ARG BASE_IMAGE=ackermann_rover_aarch64_jazzy

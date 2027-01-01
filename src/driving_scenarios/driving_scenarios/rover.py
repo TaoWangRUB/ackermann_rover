@@ -24,8 +24,6 @@ from typing import Any, Dict, List, Optional, Tuple
 
 ARM_DISARM = 400                  # px4_msgs VehicleCommand.VEHICLE_CMD_COMPONENT_ARM_DISARM
 FORCE_DISARM = 21196.0            # param2 of a forced disarm
-ARMING_STATE_ARMED = 2
-ARMING_STATE_DISARMED = 1
 ACK_RESULTS = {0: 'accepted', 1: 'temporarily rejected', 2: 'denied', 3: 'unsupported', 4: 'failed',
                5: 'in progress', 6: 'cancelled', 7: 'command long only', 8: 'command int only',
                9: 'unsupported frame'}

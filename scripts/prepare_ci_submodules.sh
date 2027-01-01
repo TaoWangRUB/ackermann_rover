@@ -14,9 +14,8 @@ VINS_REF="fb32d2f30c01e480224f73b57f1a9e1ee0b220ae"
 
 cd "${REPO_ROOT}"
 
-# The root repo currently records a local-only VINS-Fusion gitlink. In CI we
-# reconstruct the intended tree from a fetchable upstream commit plus the
-# tracked compatibility patch.
+# VINS-Fusion is not taken with the other submodules: CI fetches the recorded
+# upstream commit (VINS_REF) and applies the tracked compatibility patch to it.
 git submodule sync --recursive
 git submodule update --init --depth 1 src/px4-ros2-interface-lib src/px4_msgs
 

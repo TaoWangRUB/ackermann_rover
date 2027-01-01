@@ -705,19 +705,16 @@ def launch_setup(context, *args, **kwargs):
         lifecycle_nodes.append('route_server')
 
     # Map fully qualified names to relative ones so the node's namespace can be
-    # prepended. Also remap odom to the EKF output /odometry/filtered to match
-    # the ackermann stack.
+    # prepended. Also remap odom to the T265 odometry (/t265/odom_base).
     remappings = [
         ('/tf', 'tf'),
         ('/tf_static', 'tf_static'),
-        ('odom', '/t265/odom_base'), #/odometry/filtered
+        ('odom', '/t265/odom_base'),
     ]
 
     # Create our own temporary YAML files that include substitutions
     param_substitutions = {
         'autostart': autostart,
-        #'use_sim_time': use_sim_time,
-        #'enable_stamped_cmd_vel': enable_stamped_cmd_vel,
         'vx_min': str(-reverse_speed_limit) if is_reversible else '0.0',
         # Planner motion model: Reeds-Shepp allows reverse arcs (bidirectional),
         # Dubin is forward-only arcs. Must match reversible_drive setting.

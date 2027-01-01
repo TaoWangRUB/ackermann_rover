@@ -13,8 +13,8 @@
 #   3. Same ROS_DOMAIN_ID / RMW as the Jetson, and DDS discovery reachable
 #      (same LAN, or a discovery server). The container inherits network=host
 #      via docker-compose.yml, so this works out of the box on a shared LAN.
-#   4. Jetson is already publishing /tf, /tf_static, /map, /odometry/filtered
-#      (or the remapped /odom), /scan, and subscribing to /cmd_vel.
+#   4. Jetson is already publishing /tf, /tf_static, /map, /t265/odom_base,
+#      /scan, and subscribing to /cmd_vel.
 #
 # Flags:
 #   --controller=TYPE       Nav2 path controller: mppi (default) or rpp

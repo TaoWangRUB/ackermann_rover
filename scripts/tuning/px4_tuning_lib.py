@@ -11,13 +11,11 @@ Provides:
 
 import glob
 import math
-import os
 import signal
 import subprocess
-import sys
 import time
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from dataclasses import dataclass
+from typing import List, Optional, Tuple
 
 from pymavlink import mavutil
 
@@ -37,7 +35,7 @@ def find_acm_device() -> str:
 def _port_is_busy(device: str) -> bool:
     """Check if a serial device is already opened by another process."""
     try:
-        with open(f"/proc/locks") as f:
+        with open(f"/proc/locks"):
             pass  # /proc/locks doesn't help for char devices
         # Use fuser to check
         result = subprocess.run(
@@ -102,16 +100,6 @@ def param_set(mav: mavutil.mavfile, name: str, value: float,
             return True
         print(f"  {name} set failed: sent {value}, got {msg.param_value}")
     return False
-
-
-def param_get_multi(mav: mavutil.mavfile, names: List[str]) -> Dict[str, Optional[float]]:
-    """Read multiple params, reconnecting if needed."""
-    result = {}
-    for name in names:
-        val = param_get(mav, name)
-        result[name] = val
-        time.sleep(0.1)  # avoid overwhelming the serial link
-    return result
 
 
 # ---------------------------------------------------------------------------
@@ -185,8 +173,6 @@ def collect_telemetry(mav: mavutil.mavfile, duration: float,
 # ---------------------------------------------------------------------------
 # cmd_vel publishing — persistent publisher to avoid DDS discovery delay
 # ---------------------------------------------------------------------------
-
-DC_SCRIPT = os.path.join(os.path.dirname(__file__), "..", "lib", "dc.sh")
 
 # Inline Python script that runs inside the Docker container as a persistent
 # ROS2 cmd_vel publisher.  Reads commands from stdin (one per line):
@@ -629,17 +615,6 @@ def steady_state_samples(samples: List[TelemetrySample],
                          skip_seconds: float = 2.0) -> List[TelemetrySample]:
     """Skip initial transient, return steady-state portion."""
     return [s for s in samples if s.t >= skip_seconds]
-
-
-def compute_tracking_error(setpoint: float,
-                           measured: List[float]) -> Tuple[float, float]:
-    """Return (mean_error, rms_error) for setpoint tracking."""
-    if not measured:
-        return 0, 0
-    errors = [m - setpoint for m in measured]
-    mean_err = sum(errors) / len(errors)
-    rms = math.sqrt(sum(e**2 for e in errors) / len(errors))
-    return mean_err, rms
 
 
 # ---------------------------------------------------------------------------

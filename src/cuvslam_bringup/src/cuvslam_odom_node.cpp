@@ -14,7 +14,7 @@
  *   3. Buffer IMU measurements and forward them to cuVSLAM in strict
  *      timestamp order between Track() calls.
  *   4. Publish raw odometry (nav_msgs/Odometry) suitable for consumption by
- *      odom_tf_relay -> EKF -> RTAB-Map / Nav2 / PX4.
+ *      odom_tf_relay -> RTAB-Map / Nav2 / PX4.
  *
  * Frame conventions:
  *   - In the normal T265 path the rig frame is "t265_pose_frame", matching
@@ -683,7 +683,6 @@ private:
     }
 
     odom_pub_->publish(odom);
-    ++published_frames_;
   }
 
   std::string left_image_topic_;
@@ -729,7 +728,6 @@ private:
   size_t dropped_pre_init_{0};
   size_t dropped_non_monotonic_{0};
   size_t tracking_lost_count_{0};
-  size_t published_frames_{0};
 
   tf2_ros::Buffer tf_buffer_;
   tf2_ros::TransformListener tf_listener_;

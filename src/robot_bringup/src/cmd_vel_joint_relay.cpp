@@ -4,11 +4,9 @@
 // Used in hardware mode (use_gazebo:=false) to keep the TF tree complete and
 // animate the robot model in RViz. FOR VISUALISATION ONLY.
 //
-// Ported from cmd_vel_joint_relay.py to C++ to avoid the rclpy executor
-// overhead at the timer + subscriber callback rate. Public behaviour is
-// identical: same joint names, same kinematics, same default parameters
-// (except publish_rate which is 10 Hz here vs 50 Hz in the Python version —
-// 10 Hz is plenty for RViz wheel-mesh animation and cuts CPU ~5x).
+// C++ rather than Python to avoid the rclpy executor overhead at the timer +
+// subscriber callback rate. publish_rate is 10 Hz: plenty for RViz wheel-mesh
+// animation, at about a fifth of the CPU of 50 Hz.
 //
 // Kinematics (per publish cycle):
 //   R       = linear.x / angular.z          (signed turn radius)

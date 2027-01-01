@@ -8,7 +8,7 @@ realsense_camera_node:
     camera_model: "d435i"          # d435i | l515 | t265
     camera_namespace: ""           # (not yet implemented)
     device_type: ""                # substring match on device name (e.g. "D435")
-    publish_tf: false              # (not yet implemented)
+    publish_tf: false              # T265 only: broadcast the odometry TF
 
     # =========================================================================
     # Stream enables (D435i / L515)

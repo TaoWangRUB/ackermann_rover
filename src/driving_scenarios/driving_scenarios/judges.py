@@ -66,12 +66,6 @@ class Verdict:
         out.update({k: round(v, 4) if isinstance(v, float) else v for k, v in self.extra.items()})
         return out
 
-    def measured_text(self) -> str:
-        if isinstance(self.measured, float):
-            return f'{self.measured:+.3f}' if self.key.startswith(('stop_error', 'estimate')) \
-                else f'{self.measured:.3f}'
-        return '-' if self.measured is None else str(self.measured)
-
 
 @dataclass
 class JudgeInput:

@@ -302,7 +302,6 @@ class Probe(Node):
         self.course_tf_wall = []       # wall times of course -> * on /tf
         self.labels = []               # (wall time, bytes)
         self.labels_log = []           # (wall time, bytes, graph nodes, landmark ids)
-        self.clock_count = 0
         self.clock_raw = None
         self.odom = {}                 # topic -> [first, last] Odometry
         self.want_after = None         # camera: frames stamped at or after this sim time
@@ -343,7 +342,6 @@ class Probe(Node):
                 self.course_tf_wall.append(time.time())
 
     def _on_clock(self, raw):
-        self.clock_count += 1
         self.clock_raw = raw
 
     def _on_labels(self, raw):
