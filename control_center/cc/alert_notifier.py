@@ -1,6 +1,7 @@
 """CC-4: Alert Notifier — deduplication + multi-channel notifications."""
 import asyncio
 import logging
+import smtplib
 import time
 from typing import Any
 
@@ -51,8 +52,8 @@ class AlertNotifier:
     def _classify_severity(self, alert_id: str) -> str:
         error_alerts = {
             "CAM_DISCONNECTED", "PX4_HEARTBEAT_LOST", "PX4_BATTERY_CRITICAL",
-            "JETSON_CPU_HOT", "HW_THROTTLE_THERMAL", "HW_THROTTLE_POWER",
-            "JETSON_DISK_LOW",
+            "JETSON_CPU_HOT", "JETSON_GPU_HOT", "HW_THROTTLE_THERMAL",
+            "HW_THROTTLE_POWER", "JETSON_DISK_LOW",
         }
         return "ERROR" if alert_id in error_alerts else "WARN"
 
@@ -84,7 +85,7 @@ class AlertNotifier:
 
     async def _notify_sound(self, alert_id: str, severity: str,
                             cfg: dict[str, Any]) -> None:
-        wav = cfg.get("settings", {}).get("wav_file", "alert.wav")
+        wav = _settings(cfg).get("wav_file", "alert.wav")
         try:
             proc = await asyncio.create_subprocess_exec(
                 "aplay", "-q", wav,
@@ -106,7 +107,7 @@ class AlertNotifier:
 
     async def _notify_slack(self, alert_id: str, severity: str,
                             cfg: dict[str, Any]) -> None:
-        settings = cfg.get("settings", {})
+        settings = _settings(cfg)
         webhook_url = settings.get("webhook_url", "")
         mention = settings.get("mention", "")
         if not webhook_url:
@@ -121,12 +122,11 @@ class AlertNotifier:
 
     async def _notify_email(self, alert_id: str, severity: str,
                             cfg: dict[str, Any]) -> None:
-        settings = cfg.get("settings", {})
+        settings = _settings(cfg)
         host = settings.get("smtp_host", "")
         if not host:
             return
         try:
-            import smtplib
             from email.message import EmailMessage
             msg = EmailMessage()
             msg["Subject"] = f"Rover Alert [{severity}]: {alert_id}"
@@ -139,6 +139,11 @@ class AlertNotifier:
                 host, settings.get("smtp_port", 587), msg))
         except Exception:
             logger.exception("Email notification failed")
+
+
+def _settings(cfg: dict[str, Any]) -> dict[str, Any]:
+    """A channel's own keys: its `settings` block, else the channel itself (control_center.yaml)."""
+    return cfg.get("settings") or cfg
 
 
 def _send_email(host: str, port: int, msg: Any) -> None:

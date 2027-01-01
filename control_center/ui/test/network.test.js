@@ -211,10 +211,18 @@ describe('confirm step: what happens and where to reconnect', () => {
     });
   });
 
-  test('automatic while on the rover network: it stays while a device is joined', () => {
-    const { interrupts, text } = confirm('network_rover', 'auto');
-    assert.equal(interrupts, false);
-    assert.match(text, /^No interruption expected: the rover keeps its own network while a device is joined\./);
+  test('automatic from the rover network: the connection is cut, and how to get back', () => {
+    // network_mode_policy.py, _take(): a request for auto stops the rover's
+    // own network at once, also while a device is joined.
+    for (const clients of [0, 1]) {
+      const message = withNetwork({ mode: 'rover', active: 'rover', ssid: 'rover', address: '10.43.0.1', clients });
+      assert.deepEqual(viewOf(message).choices.find((c) => c.mode === 'auto').confirm, {
+        interrupts: true,
+        text: 'The page loses its connection. Open it again over the home Wi-Fi / Tailscale. '
+          + 'If the rover cannot join the home Wi-Fi within 90 seconds, it starts its own network again. '
+          + 'Then join that network again and open http://10.43.0.1:8080.',
+      });
+    }
   });
 
   test('the network the rover is already on: no interruption', () => {

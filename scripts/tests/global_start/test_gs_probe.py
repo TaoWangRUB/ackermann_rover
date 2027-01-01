@@ -7,6 +7,7 @@ import math
 import os
 import subprocess
 import sys
+import time
 import types
 
 import pytest
@@ -18,8 +19,8 @@ import gs_eval as ev  # noqa: E402
 import gs_probe  # noqa: E402
 
 ALIGN = {'course_from_map': {'x': 0.0, 'y': 0.0, 'yaw_deg': 0.0}}
-CFG = {'poses': {n: {} for n in 'abc'}, 'sets': {'cold': list('abc')}}
-RIGHT, WRONG = [1.0, 0.0, 0.0], [9.8, 0.0, math.pi]
+CFG = {'poses': {n: {} for n in 'abc'}, 'sets': {'cold': list('abc'), 'half_map': list('abc')}}
+RIGHT, WRONG, NO_MATCH = [1.0, 0.0, 0.0], [9.8, 0.0, math.pi], None
 
 
 def info(t, base, loop=7):
@@ -46,7 +47,8 @@ class Rec:
 
     def spin_until(self, done, wall_s=None):
         self.sim_t = 100.0
-        self.infos = [info(0.0, self.bases.pop(0))]
+        base = self.bases.pop(0)
+        self.infos = [info(0.0, base, loop=0 if base is NO_MATCH else 7)]
         return True
 
     def lookup(self, parent, child):
@@ -96,9 +98,9 @@ def cold(tmp_path, monkeypatch, capsys):
     db = tmp_path / 'kept.db'
     db.write_bytes(b'a map')
 
-    def go(bases, answers):
+    def go(bases, answers, pose_set='cold'):
         probe = gs_probe.Probe(Hall(answers), Rec(bases), str(db), str(tmp_path), 60.0, 5.0)
-        a = argparse.Namespace(command='cold', poses='', set='cold', trials=1, wanted=0)
+        a = argparse.Namespace(command='cold', poses='', set=pose_set, trials=1, wanted=0)
         try:
             code = gs_probe.run_cold(probe, a, ALIGN, CFG, None)
         except RuntimeError:
@@ -112,6 +114,16 @@ def test_a_cold_run(cold):
     assert code == 0 and 'VERDICT false places: PASS: 0 false places in 3 trials' in out
     res = json.loads((folder / 'result.json').read_text())
     assert res['found'] == res['matched_anywhere'] == 3 and 'ended_early' not in res
+
+
+@pytest.mark.parametrize('bases, pose_set, code, text', [
+    ([NO_MATCH] * 3, 'cold', 3, 'INCONCLUSIVE: 0 false places in 3 trials, 0 of them with a match'),
+    ([NO_MATCH, RIGHT, NO_MATCH], 'cold', 0, 'PASS: 0 false places in 3 trials, 1 of them with a match'),
+    ([NO_MATCH] * 3, 'half_map', 0, 'PASS: 0 false places in 3 trials, 0 of them with a match')])
+def test_no_false_place_is_a_pass_only_when_something_was_matched(cold, bases, pose_set, code, text):
+    """Except where the rover stands outside the map (half_map): no match is the right outcome there."""
+    got, out, _ = cold(bases, 99, pose_set)
+    assert f'VERDICT false places: {text}' in out and got == code
 
 
 def test_a_false_place_before_the_simulator_failed_is_a_fail(cold):
@@ -143,6 +155,48 @@ def test_the_line_of_a_trial(bases, change, text):
            'updates': [{**info(0, bases), 't': 0.0}], **change}
     line = gs_probe.say(ev.evaluate_trial(rec, (0.0, 0.0, 0.0)))
     assert line.replace('+180.0', '-180.0').endswith(text)
+
+
+# -- the launch's own RTAB-Map -----------------------------------------------------------------------
+
+@pytest.fixture
+def take_over(tmp_path, monkeypatch):
+    """Probe.take_over with the process pid as the launch's RTAB-Map; each spin takes 0.05 s."""
+    monkeypatch.setattr(gs_probe, 'STOP_WALL_S', 0.5)
+    monkeypatch.setattr(gs_probe, 'read_command', lambda pid: [])
+    monkeypatch.setattr(gs_probe, 'split_command', lambda argv: (['rtabmap'], {'Mem/IncrementalMemory': 'false'}))
+    monkeypatch.setattr(gs_probe, 'profiles_of', lambda pid: {})
+    rec = types.SimpleNamespace(infos=[1], spin_until=lambda done, wall_s=None: time.sleep(0.05) or True)
+
+    def go(pid):
+        gs_probe.Probe(types.SimpleNamespace(rtabmap_pid=lambda: pid), rec, '', str(tmp_path), 60.0, 5.0).take_over()
+        return tmp_path / 'rtabmap_command.json'
+    return go
+
+
+@pytest.mark.parametrize('on_sigint, goes', [("''", False), ('"exit 0"', True)])
+def test_the_launch_s_rtabmap_has_to_end(take_over, on_sigint, goes):
+    """One that goes on would answer in the trials, localized already."""
+    p = subprocess.Popen(['bash', '-c', f'trap {on_sigint} INT; echo up; while :; do sleep 0.05; done'], stdout=subprocess.PIPE)
+    try:
+        p.stdout.readline()
+        if goes:
+            assert take_over(p.pid).exists()        # not waited for here: a zombie counts as ended
+        else:
+            with pytest.raises(RuntimeError, match=f'pid {p.pid}.* still runs'):
+                take_over(p.pid)
+    finally:
+        p.kill()
+        p.communicate()
+
+
+def test_an_rtabmap_that_ends_while_it_is_looked_at_has_ended(take_over, monkeypatch):
+    p = subprocess.Popen(['true'])
+    p.wait()
+    exists = os.path.exists
+    monkeypatch.setattr(os.path, 'exists', lambda f: f == f'/proc/{p.pid}' or exists(f))     # it was there a moment ago
+    monkeypatch.setattr(gs_probe.os, 'kill', lambda pid, sig: None)
+    assert take_over(p.pid).exists()
 
 
 # -- the Fast DDS profile ----------------------------------------------------------------------------

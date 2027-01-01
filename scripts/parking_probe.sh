@@ -61,6 +61,8 @@ session_ready() {
 in_session() {
     # shellcheck source=/dev/null
     source "${SCRIPT_DIR}/lib/dc.sh"
+    # .env.local may say tailscale: then no dcomp call works while Tailscale is down (sim_doctor.sh).
+    export ROS_DDS_MODE=local
     export DC_EXEC_ENV="SIM_SESSION=${NAME} ROS_DOMAIN_ID=${DOMAIN} ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS= GZ_PARTITION=${NAME} GZ_IP=127.0.0.1"
     dcomp exec -T ackermann_slam bash -c "source /opt/ros/\${ROS_DISTRO}/setup.bash; source /workspace/install/setup.bash; exec python3 -u /workspace/scripts/parking_probe.py $1 $(printf '%q' "${CT_OUT}") --session-env /tmp/${NAME}/session.env"
 }

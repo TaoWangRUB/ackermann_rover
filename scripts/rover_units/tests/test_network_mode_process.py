@@ -521,6 +521,47 @@ class ServiceWithFakes(ProcessCase):
                          ('rover', 'rover', '10.43.0.1'))
         self.assertEqual(self.fake.calls('systemctl'), [])
 
+    def test_armed_during_a_search_cuts_a_running_connection_attempt_short(self):
+        self.fake.station(AP_UUID, 'rover-ap', '10.43.0.1/24')
+        rig = self.rig(settings=np.Settings(cycle_s=5.0, idle_s=5.0))
+        for _ in range(30):
+            rig.tick()
+            if rig.service.policy.phase == 'searching':
+                break
+        self.fake.write('visible', 'PangMi:70\n')
+        self.fake.flag('hang_up')           # nmcli --wait 30 connection up: no end yet
+        executor = rig.service.executor
+        for _ in range(10):
+            rig.service.tick(rig.now)
+            rig.now += 1.0
+            if executor.busy and executor.action.kind == 'connect':
+                break
+            time.sleep(0.2)                 # the rescan ends by itself
+        attempt = executor._proc            # pylint: disable=protected-access
+        connect = 'nmcli --wait 30 connection up uuid %s ifname wlan0' % HOME_UUID
+        deadline = time.monotonic() + 5
+        while self.fake.actions()[-1] != connect and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(self.fake.actions()[-1], connect)
+        time.sleep(0.5)                     # past the fake's look at hang_up
+        self.fake.write('state', '50 (connecting (configuring))\n')
+        self.fake.flag('hang_up', False)
+        self.assertIsNone(attempt.poll())
+        rig.vehicle(armed=True)
+        try:
+            rig.service.tick(rig.now)       # one decision: the same second
+            self.assertIsNotNone(attempt.poll(), 'the connection attempt still runs')
+            self.assertEqual(executor.action.kind, 'start')
+            executor._proc.wait(timeout=10)     # pylint: disable=protected-access
+            rig.now += 1.0
+            rig.run(2)
+            self.assertEqual(self.fake.actions()[-1],
+                             'nmcli --wait 30 connection up uuid %s ifname wlan0' % AP_UUID)
+            self.assertTrue(self.fake.on_rover_network())
+            self.assertEqual(rig.state()['active'], 'rover')
+        finally:
+            executor.abort()
+
     def test_request_to_the_rover_network_confirmed_by_a_phone(self):
         rig = self.rig()
         rig.run(3)

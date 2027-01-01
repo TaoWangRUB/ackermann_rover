@@ -15,6 +15,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
 import tempfile
 
@@ -399,6 +400,19 @@ def test_the_odometry_topic_is_the_one_nav2_gets():
     launch = os.path.join(HERE, '..', '..', '..', 'src', 'ackermann_nav2_bringup', 'launch', 'nav2_bringup.launch.py')
     with open(launch) as fh:
         assert re.findall(r"\('odom', '([^']+)'\)", fh.read()) == [pp.ODOM_TOPIC]
+
+
+def test_the_container_is_called_in_local_dds_mode():
+    """in_session as it stands in parking_probe.sh, where .env.local (read by dc.sh) says tailscale."""
+    with open(os.path.join(HERE, '..', '..', 'parking_probe.sh')) as fh:
+        in_session = re.search(r'^in_session\(\) \{.*?^\}', fh.read(), re.M | re.S).group(0)
+    with tempfile.TemporaryDirectory() as d:
+        os.mkdir(os.path.join(d, 'lib'))
+        with open(os.path.join(d, 'lib', 'dc.sh'), 'w') as fh:
+            fh.write('export ROS_DDS_MODE=tailscale\ndcomp() { env | grep ^ROS_DDS_MODE=; }\n')
+        r = subprocess.run(['bash', '-euc', f'SCRIPT_DIR={d} NAME=n DOMAIN=78 CT_OUT=o\n{in_session}\nin_session record'],
+                           capture_output=True, text=True)
+    assert r.stdout == 'ROS_DDS_MODE=local\n', r.stdout + r.stderr
 
 
 def test_file_last_session_and_exit_code():

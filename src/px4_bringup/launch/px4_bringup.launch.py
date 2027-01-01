@@ -198,7 +198,12 @@ def generate_launch_description():
         executable='px4_mavlink_vpe.py',
         name='px4_mavlink_vpe',
         output='screen',
-        arguments=['--topic', LaunchConfiguration('odom_topic')],
+        arguments=[
+            '--topic', LaunchConfiguration('odom_topic'),
+            '--device', LaunchConfiguration('mavlink_device'),
+            '--baud', LaunchConfiguration('mavlink_baud'),
+            '--rate', LaunchConfiguration('mavlink_rate'),
+        ],
         condition=IfCondition(PythonExpression([
             "'", LaunchConfiguration('enable_vo_bridge'), "' == 'true'",
             " and '", LaunchConfiguration('odometry_transport'), "' == 'mavlink'",

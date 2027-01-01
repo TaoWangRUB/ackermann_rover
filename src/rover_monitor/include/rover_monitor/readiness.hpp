@@ -183,7 +183,8 @@ struct Input
   TrackingCameraFacts tracking_camera;
   MapFacts map;
   bool navigation_available{false};
-  bool computer_hot{false};  // existing alerts JETSON_CPU_HOT / HW_THROTTLE_THERMAL
+  // existing alerts JETSON_CPU_HOT / JETSON_GPU_HOT / HW_THROTTLE_THERMAL
+  bool computer_hot{false};
   bool disk_low{false};      // existing alert JETSON_DISK_LOW
 
   DriveModeStatus drive_mode;

@@ -63,7 +63,10 @@ def test_a_missing_topic_fails_after_the_timeout_and_prints_the_graph(graph):
 
 
 def test_missing_nodes_are_named(graph):
-    code, lines, _ = wait('--timeout', '2', 'nodes:/fake_talker,/ghost_one,/ns/ghost_two')
+    # The helper is a new DDS participant on each call and has to find /fake_talker first. Fast DDS announces
+    # one five times 0.1 s apart and then every 3 s; on a loaded laptop it took up to 2.8 s (2027-01-01). 8 s
+    # is two such periods after the first announcements (6.5 s) and a margin; the call always takes all of it.
+    code, lines, _ = wait('--timeout', '8', 'nodes:/fake_talker,/ghost_one,/ns/ghost_two')
     assert code == 1
     assert 'MISSING /ghost_one /ns/ghost_two' in lines
 

@@ -164,6 +164,15 @@ if(BUILD_TESTING)
     APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
     TIMEOUT 120
   )
+  # The device, baud rate and rate of the launch arguments reach the MAVLink bridge.
+  ament_add_pytest_test(test_launch_mavlink_bridge test/test_launch_mavlink_bridge.py
+    APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
+    TIMEOUT 120
+  )
+  # The MAVLink bridge script starts and sends, with a fake in place of the MAVLink connection.
+  ament_add_pytest_test(test_px4_mavlink_vpe test/test_px4_mavlink_vpe.py
+    TIMEOUT 60
+  )
 endif()
 
 install(DIRECTORY

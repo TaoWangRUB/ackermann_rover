@@ -475,6 +475,55 @@ class Rule5Search(Case):
         self.assertEqual(rover.times('start')[-1], armed)
         self.assertTrue(any('armed while looking' in line for line in rover.logs))
 
+    def test_armed_while_a_known_network_is_connecting_does_not_wait_for_it(self):
+        rover = self.rover_network_up_in_auto()
+        rover.world.in_range = {HOME: 50}
+        rover.world.autoconnect_s = 1000.0
+        rover.durations['connect'] = 30.0       # a slow one: its full --wait
+        rover.run_until(lambda: rover.times('connect'))
+        rover.run(3)
+        self.assertEqual(rover.busy[0].kind, 'connect')     # still running
+        rover.world.vehicle = np.Vehicle(0.5, True, True)
+        armed = rover.now
+        rover.run(40)
+        self.assertEqual(rover.times('start', since=armed), [armed])
+        self.assertTrue(on_rover_network(rover))
+        self.assertEqual(rover.state.active, 'rover')
+        self.assertTrue(any('armed while looking' in line and 'cut short: nmcli --wait 30' in line
+                            for line in rover.logs))
+
+    def test_armed_in_the_second_a_known_network_connects(self):
+        rover = self.rover_network_up_in_auto()
+        rover.world.in_range = {HOME: 50}
+        rover.world.autoconnect_s = 1000.0
+        rover.run_until(lambda: rover.times('connect'))
+        rover.run_until(lambda: rover.now >= rover.busy[1])     # connects at the next decision
+        rover.world.vehicle = np.Vehicle(0.5, True, True)
+        armed = rover.now
+        rover.run(10)
+        self.assertTrue(any('PangMi: connection activated' in line for line in rover.logs))
+        self.assertEqual(rover.times('start', since=armed), [armed])
+        self.assertTrue(on_rover_network(rover))
+
+    def test_armed_after_the_search_found_a_network_stays_there(self):
+        rover = self.rover_network_up_in_auto()
+        rover.world.in_range = {HOME: 50}
+        rover.run_until(lambda: rover.times('stop'))
+        rover.run_until(lambda: on_home(rover) and rover.policy.phase == 'idle')
+        rover.world.vehicle = np.Vehicle(0.5, True, True)
+        self.assert_quiet(rover, 600)
+        self.assertTrue(on_home(rover))
+
+    def test_armed_while_the_rover_network_goes_down_for_the_search(self):
+        # The stop is not cut short: the rover network starts when it is down.
+        rover = self.rover_network_up_in_auto()
+        rover.durations['stop'] = 3.0
+        rover.run_until(lambda: rover.times('stop'))
+        rover.world.vehicle = np.Vehicle(0.5, True, True)
+        rover.run(10)
+        self.assertEqual(rover.times('start')[1:], [rover.times('stop')[0] + 3])
+        self.assertTrue(on_rover_network(rover))
+
     def test_a_connection_in_progress_at_45_s_gets_30_s_more(self):
         rover = self.rover_network_up_in_auto()
         rover.run_until(lambda: rover.times('stop'))

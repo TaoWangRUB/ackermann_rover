@@ -375,6 +375,15 @@ class GazeboHall:
 
 # -- trials ----------------------------------------------------------------------------------------
 
+def still_runs(pid):
+    """A process that is there and no zombie; it may end while it is looked at."""
+    try:
+        with open(f'/proc/{pid}/stat', encoding='utf-8') as f:
+            return f.read().rsplit(')', 1)[1].split()[0] != 'Z'
+    except OSError:
+        return False
+
+
 class Probe:
     def __init__(self, hall, rec, db, out, window_s, after_match_s):
         self.hall, self.rec, self.db, self.out = hall, rec, db, out
@@ -397,10 +406,9 @@ class Probe:
             raise RuntimeError('the launch did not start RTAB-Map in localization mode')
         os.kill(pid, signal.SIGINT)
         end = time.time() + STOP_WALL_S
-        while os.path.exists(f'/proc/{pid}') and time.time() < end:
-            with open(f'/proc/{pid}/stat', encoding='utf-8') as f:
-                if f.read().rsplit(')', 1)[1].split()[0] == 'Z':
-                    break
+        while still_runs(pid):
+            if time.time() > end:        # its /info could not be told from a trial's own
+                raise RuntimeError(f"the launch's RTAB-Map (pid {pid}) still runs {STOP_WALL_S:.0f} s after SIGINT")
             self.rec.spin_until(lambda: False, 0.2)
         with open(os.path.join(self.out, 'rtabmap_command.json'), 'w', encoding='utf-8') as f:
             json.dump({'command': self.command, 'params': self.params, 'fast_dds_profiles': profiles}, f, indent=2)
@@ -512,7 +520,7 @@ def say(trial):
 def finish(out, records, align, wanted, extra=None):
     """result.json, table.md and the verdict line."""
     res = ev.evaluate_trials(records, ev.transform_of(align))
-    verdict, why = ev.verdict_false_places(res, wanted)
+    verdict, why = ev.verdict_false_places(res, wanted, (extra or {}).get('set'))
     res.update(verdict=verdict, why=why, **(extra or {}))
     with open(os.path.join(out, 'result.json'), 'w', encoding='utf-8') as f:
         json.dump(res, f, indent=1)
