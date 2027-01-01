@@ -254,6 +254,10 @@ def evaluate_trial(rec: dict, course_from_map: Pose) -> dict:
         out.update(valid=False, why_invalid=f'the rover moved {moved:.3f} m while it should stand')
     elif unexplained(rec['updates']):
         out.update(valid=False, why_invalid=unexplained(rec['updates']))
+    # A match nobody can judge: it may be a false place.
+    out['matches_without_pose'] = sum(1 for u in rec['updates'] if (u['loop'] or u['prox']) and u['base'] is None)
+    if out['valid'] and out['matches_without_pose']:
+        out.update(valid=False, why_invalid=f'{out["matches_without_pose"]} updates name a matched node without a pose')
     matches = []
     for u in rec['updates']:
         if (u['loop'] or u['prox']) and u['base'] is not None:
@@ -299,7 +303,8 @@ def evaluate_trials(records: Sequence[dict], course_from_map: Pose) -> dict:
     valid = [t for t in trials if t['valid']]
     return {'trials': trials, 'poses': poses, 'valid': len(valid), 'invalid': len(trials) - len(valid),
             'found': sum(t['found'] for t in valid), 'matched_anywhere': sum(t['matched_anywhere'] for t in valid),
-            'false_trials': sum(1 for t in trials if t['false_places'])}
+            'false_trials': sum(1 for t in trials if t['false_places']),
+            'matches_without_pose': sum(t['matches_without_pose'] for t in trials)}
 
 
 def false_place_text(t: dict) -> str:
@@ -309,15 +314,18 @@ def false_place_text(t: dict) -> str:
             + ('' if t['valid'] else f'; else not counted: {t["why_invalid"]}') + ')')
 
 
-def verdict_false_places(res: dict, wanted: int = TRIALS_WANTED) -> Tuple[str, str]:
+def verdict_false_places(res: dict, wanted: int = TRIALS_WANTED, pose_set: Optional[str] = None) -> Tuple[str, str]:
     """O3's bar: one false place in any trial, valid or not, is a FAIL at once; PASS needs the wanted
-    number of valid trials without one."""
+    number of valid trials without one, and for the set cold a match in one of them at least: without any,
+    nothing could be false. (For half_map no match is the right outcome.)"""
     if res['false_trials']:
         return 'FAIL', (f'{res["false_trials"]} of {len(res["trials"])} trials gave a false place ({res["valid"]} valid): '
                         + ', '.join(false_place_text(t) for t in res['trials'] if t['false_places']))
     if res['valid'] < wanted:
-        return 'INCONCLUSIVE', f'0 false places, but only {res["valid"]} valid trials of {wanted}'
-    return 'PASS', f'0 false places in {res["valid"]} trials'
+        return 'INCONCLUSIVE', (f'0 false places, but only {res["valid"]} valid trials of {wanted}, '
+                                f'{res["matched_anywhere"]} of them with a match')
+    return ('INCONCLUSIVE' if pose_set == 'cold' and not res['matched_anywhere'] else 'PASS',
+            f'0 false places in {res["valid"]} trials, {res["matched_anywhere"]} of them with a match')
 
 
 def largest(values: Sequence[float]) -> Optional[float]:
@@ -340,6 +348,8 @@ def table(res: dict) -> str:
                      f'{_f(largest(p["across_m"]), "{:+.3f}")} | {_f(largest(p["yaw_deg"]), "{:+.1f}")} | '
                      f'{_f(largest(p["driven_m"]))} | {p["false_places"]}{f" ({extra} in invalid trials)" if extra else ""} | '
                      f'{p["invalid"]} |')
+    if res['matches_without_pose']:
+        lines += ['', f'Updates that name a matched node without a pose: {res["matches_without_pose"]} (their trials are invalid)']
     return '\n'.join(lines)
 
 

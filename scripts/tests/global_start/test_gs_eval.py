@@ -98,6 +98,22 @@ def test_verdict():
     assert '| p | 1 of 3 | 2 of 3 |' in ev.table(res)
 
 
+def test_a_match_without_a_pose_makes_the_trial_invalid():
+    """It may be a false place nobody can see: the trial is not one without a false place."""
+    poseless = {**trial([update(1, TRUE, loop=4), update(2, loop=9), update(3, prox=8)]), 'pose': 'q'}
+    r = ev.evaluate_trial(poseless, A)
+    assert not r['valid'] and '2 updates name a matched node without a pose' in r['why_invalid'] and r['matches'] == 1
+    good = trial([update(1, TRUE, loop=4)])
+    res = ev.evaluate_trials([good, poseless], A)
+    assert (res['valid'], res['invalid'], res['matches_without_pose']) == (1, 1, 2)
+    assert ev.verdict_false_places(res, 2)[0] == 'INCONCLUSIVE'
+    assert 'Updates that name a matched node without a pose: 2 ' in ev.table(res)
+    assert 'without a pose' not in ev.table(ev.evaluate_trials([good], A))
+    # A false place beside it stays a FAIL.
+    bad = trial([update(1, off_by(TRUE, 2, 0, 0), loop=4), update(2, loop=9)])
+    assert ev.verdict_false_places(ev.evaluate_trials([bad], A))[0] == 'FAIL'
+
+
 @pytest.mark.parametrize('change, why', [
     ({'error': 'RTAB-Map ended by itself (exit -11)'}, 'ended by itself'),
     ({'updates': [update(1, off_by(TRUE, 8.8, 0, 180), loop=29), {**update(2), 'odom_map': [0.6, 0, 0]}]}, 'without a match'),

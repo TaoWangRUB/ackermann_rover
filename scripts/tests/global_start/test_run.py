@@ -3,8 +3,10 @@ with which options, what it refuses, and what its verdict lines and exit code sa
 
 import json
 import os
+import pty
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -31,6 +33,7 @@ class World:
     def __init__(self, tmp_path, monkeypatch):
         self.calls, self.probes, self.result = [], [], json.loads(json.dumps(GOOD))
         self.preflight, self.start, self.doctor = PREFLIGHT, (0, 'ready'), 'PASS  session: x\n'
+        self.doctor_code = 0
         self.probe_out, self.param = 'VERDICT false places: PASS: 0 in 60\n', {}
         self.probe_code, self.align, self.setup = 0, (0, 'VERDICT alignment: MEASURED: fine\n'), None
         self.end, self.db = CLEAN_END, gs_run.NEW_KEYS['RTABMAP_DB']
@@ -62,7 +65,7 @@ class World:
             (self.state / 'session.env').write_text('# options\n' + ''.join(f"{k}={v or chr(39) * 2}\n" for k, v in env.items()))
             (self.state / 'sim.log').write_text('[rtabmap-13] [INFO] [1.0] [rtabmap]: rtabmap (1): Rate=1.00s, RTAB-Map=0.0300s, x\n')
         if name == 'sim_doctor.sh':
-            return (0, self.preflight if '--preflight' in args else self.doctor)
+            return (0, self.preflight) if '--preflight' in args else (self.doctor_code, self.doctor)
         return self.start if name == 'start_sim_session.sh' else (0, '')
 
     def tee(self, run, argv, log, env=None):
@@ -194,6 +197,15 @@ def test_a_fail_of_the_doctor_is_no_measurement(world):
     assert ('drive', 'mapping_drive.yaml') not in world.calls
 
 
+@pytest.mark.parametrize('said', ['', 'PASS  session: x\n'])
+def test_a_doctor_that_died_is_no_measurement(world, capsys, said):
+    """It ends at its first error (set -e): no FAIL line, and not every check was made."""
+    world.doctor_code, world.doctor = 1, said
+    assert gs_run.main(['map', 'hall1']) == 3
+    assert ('drive', 'mapping_drive.yaml') not in world.calls and 'stop_sim_session.sh' in [c[0] for c in world.calls]
+    assert 'map: NOT RUN: mapping: sim_doctor: ended with exit code 1' in capsys.readouterr().out
+
+
 def test_a_changed_database_is_refused(world, capsys):
     world.keep('hall1')
     (world.kept / 'hall1.db').write_bytes(b'another map')
@@ -209,6 +221,62 @@ def test_the_probe_s_verdict_is_the_run_s(world, capsys, out, code):
     world.probe_out = out
     assert gs_run.main(['cold', 'hall1']) == code
     assert len(verdicts(capsys.readouterr().out)) == 1
+
+
+# -- the terminal is closed ---------------------------------------------------------------------------
+
+# run.py with scripts of its own, in the middle of a measurement (the program in the container is a sleep).
+IN_A_TERMINAL = '''
+import sys
+sys.path.insert(0, {lib!r})
+import run as gs_run
+for name in ('ROOT', 'KEPT', 'RESULTS', 'STATE'):
+    setattr(gs_run, name, {tmp!r} + ('' if name == 'ROOT' else '/' + name.lower()))
+gs_run.exec_argv = lambda argv, env=None: ['bash', '-c', 'touch {tmp}/measuring; exec sleep {measure_s}']
+sys.exit(gs_run.main(['session-check']))
+'''
+
+
+def in_a_terminal(tmp_path, measure_s, ignore_hangup=False):
+    """Starts it from a shell in a terminal of its own, and closes that terminal while it measures; the text of
+    verdict.txt once it is there."""
+    scripts = tmp_path / 'scripts'
+    scripts.mkdir()
+    (tmp_path / 'state').mkdir()
+    (tmp_path / 'state' / 'session.env').write_text('')
+    for name, body in (('sim_doctor.sh', f"printf '{PREFLIGHT}'"), ('start_sim_session.sh', 'echo "Simulator session sim_session_78"'),
+                       ('stop_sim_session.sh', f'for i in 1 2 3; do echo "stopping $i"; sleep 0.2; done; touch {tmp_path}/stopped')):
+        (scripts / name).write_text(f'#!/usr/bin/env bash\nset -e\n{body}\n')
+        (scripts / name).chmod(0o755)
+    (tmp_path / 'tool.py').write_text(IN_A_TERMINAL.format(lib=os.path.dirname(gs_run.__file__), tmp=str(tmp_path), measure_s=measure_s))
+    tool = f'{sys.executable} {tmp_path}/tool.py'
+    command = f"(trap '' HUP; exec {tool} > {tmp_path}/log 2>&1); true" if ignore_hangup else f'{tool}; true'      # as nohup does it
+    shell, terminal = pty.fork()
+    if shell == 0:
+        os.execvp('bash', ['bash', '-c', command])
+    wait_for(tmp_path / 'measuring')
+    os.close(terminal)
+    os.waitpid(shell, 0)
+    wait_for(tmp_path / 'results', '*/verdict.txt')
+    return next((tmp_path / 'results').glob('*/verdict.txt')).read_text()
+
+
+def wait_for(path, pattern=None, wall_s=20.0):
+    end = time.time() + wall_s
+    while not (any(path.glob(pattern)) if pattern else path.exists()):
+        assert time.time() < end, f'{path} {pattern or ""} did not come'
+        time.sleep(0.05)
+
+
+def test_a_closed_terminal_stops_the_session(tmp_path):
+    """SIGHUP to the whole job, and every later print to the terminal is an error: the clean-up has to outlive both."""
+    assert 'session-check: NOT RUN: interrupted' in in_a_terminal(tmp_path, 60)
+    assert (tmp_path / 'stopped').exists()
+
+
+def test_a_run_started_with_nohup_goes_on(tmp_path):
+    said = in_a_terminal(tmp_path, 1, ignore_hangup=True)
+    assert 'interrupted' not in said and (tmp_path / 'stopped').exists()
 
 
 # -- a tool that did not do its work, and errors of run.py itself ------------------------------------

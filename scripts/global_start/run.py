@@ -39,6 +39,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -229,10 +230,10 @@ def session(run, label, options):
             raise NotRun(f'{label}: start_sim_session.sh refused: {(out.strip().splitlines() or [""])[-1]}')
         if code or 'FAILED' in out:
             raise NotRun(f'{label}: the session did not start (exit code {code}, {run.path(label, "start.txt")})')
-        _, out = run.script('sim_doctor.sh', '--domain', DOMAIN, log=f'{label}/doctor.txt')
+        code, out = run.script('sim_doctor.sh', '--domain', DOMAIN, log=f'{label}/doctor.txt')
         bad = [line for line in out.splitlines() if line.startswith('FAIL')]
-        if bad:
-            raise NotRun(f'{label}: sim_doctor: {bad[0]}')
+        if code or bad:              # without a FAIL line: it died before its last check
+            raise NotRun(f'{label}: sim_doctor: {bad[0] if bad else f"ended with exit code {code}"}')
         yield
     finally:
         if ours:
@@ -681,6 +682,17 @@ def arguments(argv=None):
     return a
 
 
+def terminal_closed(signum, frame):
+    """SIGHUP ends the run through its clean-up, as SIGTERM does. A print to a closed terminal is an error, which
+    would end the clean-up too: what is still said goes to the run's logs only. A second SIGHUP is ignored."""
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    null = os.open(os.devnull, os.O_WRONLY)
+    for fd in (1, 2):
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.dup2(null, fd)
+    signal.default_int_handler(signum, frame)
+
+
 def main(argv=None):
     a = arguments(argv)
     if os.path.isfile(os.path.join(ROOT, '.git')):
@@ -689,6 +701,8 @@ def main(argv=None):
     run = Run('_'.join(x for x in (a.command, getattr(a, 'case', None) or getattr(a, 'name', None),
                                    getattr(a, 'set', None) if a.command == 'cold' else None) if x))
     signal.signal(signal.SIGTERM, signal.default_int_handler)
+    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:      # nohup: the run goes on
+        signal.signal(signal.SIGHUP, terminal_closed)
     try:
         {'session-check': session_check, 'map': map_drive, 'cut': cut, 'cold': cold, 'before': before, 'moving': moving,
          'load': load, 'carried': carried, 'recording': recording}[a.command](run, a)
