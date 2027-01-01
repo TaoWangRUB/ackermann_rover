@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-px4_mavlink_vpe.py — Vision Position Estimate via MAVLink on ttyACM0
+px4_mavlink_vpe.py — Vision Position Estimate via MAVLink on ttyACM0.
 
 Subscribes to /odometry/filtered (nav_msgs/Odometry, ENU/FLU) and sends
 MAVLink VISION_POSITION_ESTIMATE + ATT_POS_MOCAP to PX4 via ttyACM0.
@@ -24,15 +24,15 @@ import math
 import threading
 import time
 
+from nav_msgs.msg import Odometry
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, QoSReliabilityPolicy, QoSHistoryPolicy
-from nav_msgs.msg import Odometry
+from rclpy.qos import QoSHistoryPolicy, QoSProfile, QoSReliabilityPolicy
 
 try:
     from pymavlink import mavutil
 except ImportError:
-    raise SystemExit("pymavlink not found — install with: pip install pymavlink")
+    raise SystemExit('pymavlink not found — install with: pip install pymavlink')
 
 
 # ── Quaternion helpers (all in [x, y, z, w] order) ──────────────────────────
@@ -52,9 +52,9 @@ def _quat_to_euler_ned_frd(q_xyzw):
     """Return (roll, pitch, yaw) in radians for a NED/FRD quaternion [x,y,z,w]."""
     x, y, z, w = q_xyzw
     # Standard aerospace ZYX Euler from quaternion
-    roll  = math.atan2(2*(w*x + y*z), 1 - 2*(x*x + y*y))
-    pitch = math.asin( max(-1.0, min(1.0, 2*(w*y - z*x))))
-    yaw   = math.atan2(2*(w*z + x*y), 1 - 2*(y*y + z*z))
+    roll = math.atan2(2*(w*x + y*z), 1 - 2*(x*x + y*y))
+    pitch = math.asin(max(-1.0, min(1.0, 2*(w*y - z*x))))
+    yaw = math.atan2(2*(w*z + x*y), 1 - 2*(y*y + z*z))
     return roll, pitch, yaw
 
 
@@ -67,6 +67,7 @@ def enu_flu_to_ned_frd(pos_enu, q_enu_xyzw, vel_flu):
     pos_ned  : [N, E, D]
     q_ned_xyzw : quaternion [x,y,z,w] in NED/FRD
     vel_frd  : [vx, vy, vz] in body FRD
+
     """
     # Position: ENU [E, N, U] → NED [N, E, D]
     pos_ned = [pos_enu[1], pos_enu[0], -pos_enu[2]]
@@ -76,7 +77,7 @@ def enu_flu_to_ned_frd(pos_enu, q_enu_xyzw, vel_flu):
     #   FLU→FRD:  180° about X            →  q = [1, 0, 0, 0]          (x,y,z,w)
     q_enu_to_ned = [math.sqrt(0.5), math.sqrt(0.5), 0.0, 0.0]
     q_flu_to_frd = [1.0, 0.0, 0.0, 0.0]
-    q_tmp     = _quat_mul(q_enu_to_ned, q_enu_xyzw)
+    q_tmp = _quat_mul(q_enu_to_ned, q_enu_xyzw)
     q_ned_frd = _quat_mul(q_tmp, q_flu_to_frd)
 
     # Velocity: body FLU → body FRD (negate Y and Z)
@@ -91,25 +92,26 @@ class MavlinkVPENode(Node):
     def __init__(self, conn_target: str, baud: int, rate_hz: float, odom_topic: str):
         super().__init__('mavlink_vpe')
 
-        self._lock       = threading.Lock()
+        self._lock = threading.Lock()
         self._odom_ready = False
-        self._pos_ned    = [0.0, 0.0, 0.0]
+        self._pos_ned = [0.0, 0.0, 0.0]
         self._q_ned_xyzw = [0.0, 0.0, 0.0, 1.0]
-        self._vel_frd    = [0.0, 0.0, 0.0]
-        self._last_odom  = time.time()
+        self._vel_frd = [0.0, 0.0, 0.0]
+        self._last_odom = time.time()
         self._odom_timeout = 5.0
 
         # MAVLink connection (serial or UDP depending on conn_target)
         self.get_logger().info(f'Connecting MAVLink: {conn_target} @ {baud} baud …')
-        if isinstance(conn_target, str) and (conn_target.startswith('udpout:') or conn_target.startswith('udp:') or conn_target.startswith('udpin:')):
+        if isinstance(conn_target, str) and conn_target.startswith(('udpout:', 'udp:', 'udpin:')):
             # UDP connection string (no baud)
-            self._mav = mavutil.mavlink_connection(conn_target, source_system=1,
-                                                   source_component=mavutil.mavlink.MAV_COMP_ID_PERIPHERAL)
+            self._mav = mavutil.mavlink_connection(
+                conn_target, source_system=1,
+                source_component=mavutil.mavlink.MAV_COMP_ID_PERIPHERAL)
         else:
             # Serial device
-            self._mav = mavutil.mavlink_connection(conn_target, baud=baud,
-                                                   source_system=1,
-                                                   source_component=mavutil.mavlink.MAV_COMP_ID_PERIPHERAL)
+            self._mav = mavutil.mavlink_connection(
+                conn_target, baud=baud, source_system=1,
+                source_component=mavutil.mavlink.MAV_COMP_ID_PERIPHERAL)
         self.get_logger().info('MAVLink connection open')
 
         # ROS subscriber
@@ -128,7 +130,7 @@ class MavlinkVPENode(Node):
 
         self.get_logger().info(
             f'VPE bridge ready — topic: {odom_topic} | '
-            f'MAVLink: {device} @ {baud} | rate: {rate_hz} Hz')
+            f'MAVLink: {conn_target} @ {baud} | rate: {rate_hz} Hz')
 
     # ── Odom callback ─────────────────────────────────────────────────────────
 
@@ -137,18 +139,18 @@ class MavlinkVPENode(Node):
         o = msg.pose.pose.orientation
         lv = msg.twist.twist.linear
 
-        pos_enu  = [p.x, p.y, p.z]
-        q_enu    = [o.x, o.y, o.z, o.w]
-        vel_flu  = [lv.x, lv.y, lv.z]
+        pos_enu = [p.x, p.y, p.z]
+        q_enu = [o.x, o.y, o.z, o.w]
+        vel_flu = [lv.x, lv.y, lv.z]
 
         pos_ned, q_ned, vel_frd = enu_flu_to_ned_frd(pos_enu, q_enu, vel_flu)
 
         with self._lock:
-            self._pos_ned    = pos_ned
+            self._pos_ned = pos_ned
             self._q_ned_xyzw = q_ned
-            self._vel_frd    = vel_frd
+            self._vel_frd = vel_frd
             self._odom_ready = True
-            self._last_odom  = time.time()
+            self._last_odom = time.time()
 
     # ── Publish timer ─────────────────────────────────────────────────────────
 
@@ -157,8 +159,7 @@ class MavlinkVPENode(Node):
             if not self._odom_ready:
                 return
             pos = list(self._pos_ned)
-            q   = list(self._q_ned_xyzw)
-            vel = list(self._vel_frd)
+            q = list(self._q_ned_xyzw)
 
         usec = int(time.time() * 1e6)
         roll, pitch, yaw = _quat_to_euler_ned_frd(q)
