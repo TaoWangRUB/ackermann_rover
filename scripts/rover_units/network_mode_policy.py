@@ -13,7 +13,8 @@ scripts/rover_units/tests run hours of rover time in a second.
 
     policy = Policy(Settings(), mode='auto', pending=None)
     d = policy.decide(now, net, vehicle, request)
-    d.action     # Action: the one nmcli command to run now, or None
+    d.action     # Action: the one nmcli command to run now, or None; with
+                 # `busy` it takes the place of the one still running
     d.state      # fields of the state file, see render_state()
     d.persist    # Persist: what /etc/rover-network must say now, or None
     d.logs       # lines for the journal, for a developer
@@ -82,7 +83,9 @@ what D6 leaves open, always on the side of a rover that can be reached:
   "unavailable" for a moment does not.
 - Rule 5 needs "disarmed" in a fresh vehicle file: stale or missing counts as
   armed for leaving the rover network. Armed while it looks for known
-  networks brings the rover network back at once (the page carries E-STOP).
+  networks brings the rover network back at once (the page carries E-STOP):
+  a connection attempt or a rescan still running is cut short, and a
+  connection that came up in the same tick is given up.
   armed=1 counts also with px4_connected=0 (the last known state), and so
   does a flight controller that went silent after its last word "armed".
   Rule 8 refuses on a fresh file that says armed, on a stale one whose last
@@ -637,7 +640,8 @@ class Policy(object):
             self.last_id = request.id
             self.last_result = ''
         action = None   # type: Optional[Action]
-        if not busy and self.current is None:
+        # Armed during a search does not wait for the search's nmcli command.
+        if (not busy and self.current is None) or self._armed_in_search(v):
             if self.request is not None:
                 action = self._take_or_hold(v, logs)
             if action is None:
@@ -1009,6 +1013,12 @@ class Policy(object):
             self.tried = {}
             self.rescanned_at = None
 
+    def _armed_in_search(self, v):
+        # type: (View) -> bool
+        """Rule 5 looks for known networks and the vehicle is armed: the rover
+        network has to come back, whatever the search has reached."""
+        return self.phase == 'searching' and v.usable and v.armed and not v.net.rover
+
     def _phase(self, v, logs):
         # type: (View, List[str]) -> Optional[Action]
         s, now, net = self.settings, v.now, v.net
@@ -1027,6 +1037,12 @@ class Policy(object):
             return None
         if self.phase not in ('leaving', 'searching'):
             return None
+        if self._armed_in_search(v):    # before the station: one that just connected does not count
+            logs.append('armed while looking for known networks: the rover network comes back '
+                        'now (the page carries E-STOP)%s'
+                        % ('; cut short: ' + self.current.text() if self.current is not None else ''))
+            self._enter('idle', now)
+            return self._start(v, 'rule 5: armed')
         if v.station:
             logs.append('connected to %s (%s), %.0f s after the rover network went down'
                         % (net.ssid or net.connection, net.address or 'no address yet', elapsed))
@@ -1043,11 +1059,6 @@ class Policy(object):
             logs.append('the rover network is up again while looking for known networks')
             return None
         if self.phase == 'searching':
-            if v.armed:
-                logs.append('armed while looking for known networks: the rover network comes back '
-                            'now (the page carries E-STOP)')
-                self._enter('idle', now)
-                return self._start(v, 'rule 5: armed')
             if elapsed >= s.probe_s + PROBE_GRACE_S or (elapsed >= s.probe_s and not v.connecting):
                 logs.append('rule 5: no known network connected within %.0f s' % elapsed)
                 self._enter('idle', now)

@@ -503,6 +503,11 @@ class Executor(object):
 
     def start(self, action, now):
         # type: (policy.Action, float) -> None
+        """A command still running is given up for this one (armed during a
+        search): NetworkManager replaces what that one asked for."""
+        if self._proc is not None:
+            self._proc.kill()       # nothing happens if it has just ended
+            self._reap()
         self.action = action
         self._result = None
         self._deadline = now + action.timeout_s

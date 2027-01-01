@@ -171,6 +171,14 @@ idcc --mirror-host=100.124.173.51 --rover-id=Bad >/dev/null 2>&1 || true
 [[ "$(tree_sum "${ID_ROOT}")" == "${before_refusal}" ]] && pass "a refused id changes nothing" || fail "a refused id wrote files"
 
 refuses "page on 0.0.0.0" "every address" cc --dry-run --page-hosts=0.0.0.0
+# The same address in other spellings (task 8.5): zeros, brackets, a zone, IPv4 written as IPv6.
+for every in 000.0.0.0 0.00.000.0 :: ::0 0::0 0:0:0:0:0:0:0:0 0000:0000:0000:0000:0000:0000:0000:0000 \
+             '[::]' '[::0]' '[0:0:0:0:0:0:0:0]' '::%wlan0' '[::0%wlan0]' '[::]%wlan0' \
+             ::ffff:0:0 ::FFFF:0000:0000 0:0:0:0:0:ffff:0:0 ::ffff:0.0.0.0 ::0.0.0.0; do
+    refuses "page on ${every}" "every address" cc --dry-run --page-hosts="127.0.0.1,${every}"
+done
+expect "other addresses with zeros in them are not that one" \
+    cc --dry-run --page-hosts=10.0.0.0,0.0.0.10,::1,fd00::,fd7a:0:0::1,::ffff:0:1,1::ffff:0:0
 refuses "page on a name" "not an IP address" cc --dry-run --page-hosts=rover.local
 refuses "mirror to itself" "own broker" cc --dry-run --mirror-host=127.0.0.1
 refuses "bad retention" "retention" cc --dry-run --retention=forever
@@ -178,6 +186,26 @@ joined="$(ip -4 -o addr show 2>/dev/null | awk '$2 ~ /^(wl|en|eth)/ { split($4, 
 if [[ -n "${joined}" ]]; then
     refuses "page on a joined network's address (${joined})" "a network the rover joins" cc --dry-run --page-hosts="${joined}"
 fi
+
+# The rover's own network is up (task 8.6): a fake `ip` gives wlan0 its address, and eth0 one
+# of a network the rover joined.
+mkdir -p "${WORK}/ip-bin"
+cat > "${WORK}/ip-bin/ip" <<'EOF'
+#!/bin/sh
+echo "1: lo    inet 127.0.0.1/8 scope host lo"
+echo "2: eth0    inet 192.168.77.5/24 brd 192.168.77.255 scope global eth0"
+echo "3: wlan0    inet 10.43.0.1/24 brd 10.43.0.255 scope global wlan0"
+echo "3: wlan0    inet 192.168.78.5/24 scope global secondary wlan0"
+EOF
+chmod +x "${WORK}/ip-bin/ip"
+apcc() { PATH="${WORK}/ip-bin:${PATH}" cc "$@"; }
+apcc --dry-run > "${WORK}/ap-1.txt" 2>&1 \
+    && grep -q '^  page: *port 8080 on 127.0.0.1 100.86.179.22 10.43.0.1$' "${WORK}/ap-1.txt" \
+    && pass "the default addresses while the rover's own network is up" \
+    || fail "the default addresses while the rover's own network is up ($(grep ERROR "${WORK}/ap-1.txt" | head -n 1))"
+expect "10.43.0.1 given while the rover's own network is up" apcc --dry-run --page-hosts=127.0.0.1,10.43.0.1
+refuses "a joined network's address on eth0 (fake)" "a network the rover joins" apcc --dry-run --page-hosts=10.43.0.1,192.168.77.5
+refuses "another address on wlan0 (fake)" "a network the rover joins" apcc --dry-run --page-hosts=10.43.0.1,192.168.78.5
 
 echo
 if (( failures )); then echo "FAILED: ${failures}"; exit 1; fi

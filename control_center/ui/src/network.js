@@ -48,6 +48,7 @@ const JOIN_ROVER = `Join the rover's own Wi-Fi and open ${ROVER_PAGE_URL}.`;
 const ROVER_TRIAL = 'If no device joins within 3 minutes, the rover goes back by itself.';
 const OPEN_AT_HOME = 'Open it again over the home Wi-Fi / Tailscale.';
 const HOME_TRIAL = 'If the rover cannot join the home Wi-Fi within 90 seconds, it starts its own network again.';
+const REJOIN_ROVER = `Then join that network again and open ${ROVER_PAGE_URL}.`;
 
 const countOf = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -113,8 +114,8 @@ export function confirmFor(network, mode) {
         'If the home Wi-Fi is gone for a minute, it starts its own network.');
     }
     if (active === 'rover') {
-      return say(false, 'No interruption expected: the rover keeps its own network while a device is joined.',
-        'With no device joined, it changes to the home Wi-Fi when that is in range.');
+      // The rover leaves its own network at once, also while a device is joined.
+      return say(true, LOSES_CONNECTION, OPEN_AT_HOME, HOME_TRIAL, REJOIN_ROVER);
     }
     return say(false, 'The rover joins the home Wi-Fi when it is in range, otherwise it starts its own network.');
   }

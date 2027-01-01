@@ -239,6 +239,13 @@ is_ipv4() {
     for part in $1; do (( 10#${part} <= 255 )) || return 1; done
 }
 is_ipv6() { [[ "$1" == *:* && "$1" =~ ^[0-9A-Fa-f:]+$ ]]; }
+# ADDRESS means every interface, however it is written: nothing but zeros, or that as
+# IPv4 in IPv6 (::ffff:0:0), with or without brackets and a zone.
+is_every_address() {
+    local a="${1%%%*}"
+    a="${a#[}"; a="${a%]}"
+    [[ "${a}" =~ ^[0:.]+$ || "${a}" =~ ^[0:]*:[Ff]{4}:(0+:0+|0+(\.0+){3})$ ]]
+}
 # The interface that holds ADDRESS on this machine, if any.
 iface_of() { ip -o addr show 2>/dev/null | awk -v a="$1" '{ split($4, p, "/"); if (p[1] == a) { print $2; exit } }'; }
 is_own_address() {
@@ -496,13 +503,14 @@ parse_page_hosts() {
     for host in "${hosts[@]}"; do
         host="${host// /}"
         [[ -n "${host}" ]] || continue
-        case "${host}" in
-            0.0.0.0|::|"[::]"|*'*'*)
-                die "--page-hosts: ${host} means every address, including those of networks the rover joins; the page can arm the rover and has no login" ;;
-        esac
+        if [[ "${host}" == *'*'* ]] || is_every_address "${host}"; then
+            die "--page-hosts: ${host} means every address, including those of networks the rover joins; the page can arm the rover and has no login"
+        fi
         is_ipv4 "${host}" || is_ipv6 "${host}" \
             || die "--page-hosts: '${host}' is not an IP address (names are refused: they can resolve to any address)"
-        iface="$(iface_of "${host}")"
+        # The rover's own network is no network it joins: wlan0 holds its address while it is up.
+        iface=""
+        [[ "${host}" == "${AP_ADDRESS}" ]] || iface="$(iface_of "${host}")"
         case "${iface}" in
             wl*|en*|eth*)
                 die "--page-hosts: ${host} is the address of ${iface}, a network the rover joins; everyone on that network could arm the rover" ;;
