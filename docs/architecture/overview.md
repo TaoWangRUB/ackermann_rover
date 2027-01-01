@@ -716,7 +716,7 @@ docker-compose -f docker/docker-compose.yml exec ackermann_slam bash -c "pkill -
 | `ackermann_rover.urdf`             | Passes `enable_px4_sitl` to cubepilot macro   |
 | `worlds/warehouse.sdf`             | Spherical coordinates for GPS reference       |
 | `gazebo_bringup.launch.py`         | Conditional ros2_control skip                 |
-| `robot_bringup.launch.py`          | `enable_px4_sitl` and `px4_mode_type` args    |
+| `robot_bringup.launch.py`          | `enable_px4_sitl` arg                         |
 | `scripts/start_px4_sitl.sh`        | PX4 SITL launcher (airframe 51000); `--official` for stock model, `--vio` for VIO-only EKF2 (no GPS) |
 | `scripts/start_microxrce_agent.sh` | MicroXRCEAgent launcher (UDP port 8888)       |
 | `scripts/start_ros2_nodes.sh`      | Host-side launcher (Gazebo + optional bridge) |

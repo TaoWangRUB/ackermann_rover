@@ -55,7 +55,8 @@ A second, hand-edited parameter file would duplicate the FollowLane overlay and 
 - rover_monitor: `readiness.drive_mode_name` and `ego.cmd_angular_is_steering`.
 
 px4_bringup is started separately (its `mode_type` is the session's choice); robot_bringup's old
-`px4_mode_type` argument is unused and was left alone.
+`px4_mode_type` argument is unused and was left alone. (2027-01-01: the argument is removed; nothing
+read or set it.)
 
 ### D3. The collision monitor without the adapter in speed and rate mode
 

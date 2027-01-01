@@ -270,15 +270,18 @@ See [System Monitor Architecture](docs/architecture/system_monitor.md) and [Cont
 HZ_WINDOW=5 ECHO_TIMEOUT=3 ./scripts/debug_vio.sh
 ```
 
-**Odometry source priority:** cuVSLAM > VINS-Fusion > T265 > RGB-D VO > ICP.
+**Odometry source priority:** cuVSLAM > cuVSLAM RGB-D > VINS-Fusion > T265.
 Both `--cuvslam-odom` and `--vins-odom` automatically enable the T265 fisheye
-streams (required for stereo VIO). When no VIO flag is given, RTAB-Map uses its
-built-in RGB-D visual odometry.
+streams (required for stereo VIO). On the rover (`--hw`) one of these sources
+has to be chosen: RTAB-Map's own RGB-D and ICP odometry nodes are not started,
+so without a source flag RTAB-Map waits for an odometry topic that nothing
+publishes (`--t265` alone starts the T265 camera and does not choose its
+odometry). In the simulator the simulated T265's odometry is used when no
+source is given.
 
-With `--t265-odom`, RTAB-Map and Nav2 use `/t265/odom_base`, while
-`rgbd_odometry` stays independent on `/vo_odom` for debugging and comparison.
-The relayed T265 base odometry publishes in the standard `odom ->
-ackermann/base_link` frame chain.
+With `--t265-odom`, RTAB-Map and Nav2 use `/t265/odom_base`. The relayed T265
+base odometry publishes in the standard `odom -> ackermann/base_link` frame
+chain.
 
 ### Quick Start — Host (base station)
 
