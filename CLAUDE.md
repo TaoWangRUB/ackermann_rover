@@ -64,6 +64,11 @@ Ask first, every time, whatever was approved earlier:
 - `git push`, merging to `main`, force-push, rewriting pushed history
 - anything sent to people or outside services (mail, issues, PR comments)
 
+In this repository one thing is excepted from the last two points: the pull
+request loop under "Commits and pull requests" runs without asking. Where the
+hook below is on, it still asks for the loop's commands; that is not a false
+positive.
+
 A hook (`.claude/hooks/ask_first.py`) asks the user before the commands on
 this list that it recognises. It is a net, not the rule: what it misses is
 still ask-first. Never change it, switch it off or rephrase a command to get
@@ -150,6 +155,17 @@ why, the choices made on the user's behalf, and what waits for the user.
 
 ## Commits and pull requests
 
+- The pull request loop for your own work in this repository runs without
+  asking each time. As TaoWangRUB, push a short branch from `main`, open the
+  pull request and keep its description true. When the finish condition is
+  met with proof, CI is green on the pull request and the independent review
+  has no open finding that blocks, approve it as TaoWang876. Then, as
+  TaoWangRUB, merge it at the approved commit, delete the merged branch and
+  confirm CI on `main`. The active `gh` account stays TaoWangRUB;
+  TaoWang876's token is used for the review call only. Ask-first as before:
+  force-push, rewriting pushed history, a push straight to `main`, mail,
+  issues, comments other than the loop's own review, and every other
+  repository.
 - Do not add a `Co-Authored-By: Claude ...` line (or any other Claude or AI
   co-author trailer) to commit messages.
 - Do not add "Generated with Claude Code" or any similar attribution line to
