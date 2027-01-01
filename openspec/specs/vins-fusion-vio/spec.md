@@ -2,7 +2,6 @@
 
 ## Purpose
 VINS-Fusion as a selectable visual-inertial odometry source for the rover, comparable with the other sources.
-
 ## Requirements
 ### Requirement: Selectable VINS-Fusion odometry bringup
 The system SHALL provide a VINS-Fusion bringup path that consumes T265 stereo fisheye images and IMU data as a selectable visual-inertial odometry source.
@@ -12,7 +11,7 @@ The system SHALL provide a VINS-Fusion bringup path that consumes T265 stereo fi
 - **THEN** the VINS estimator SHALL subscribe to `/t265/fisheye1/image_raw`, `/t265/fisheye2/image_raw`, and `/t265/imu` and publish an odometry output for downstream adaptation
 
 ### Requirement: Rover-frame odometry adaptation
-The system SHALL adapt the selected VINS-Fusion odometry output into the rover's standard odometry contract before exposing it to EKF and other consumers.
+The system SHALL adapt the selected VINS-Fusion odometry output into the rover's standard odometry contract before exposing it to its consumers.
 
 #### Scenario: Adapted VINS odometry output
 - **WHEN** VINS-Fusion odometry is active
@@ -30,7 +29,7 @@ The system SHALL preserve access to existing odometry topics when VINS-Fusion is
 
 #### Scenario: Debugging alongside existing odometry sources
 - **WHEN** VINS-Fusion is selected as the active odometry source
-- **THEN** the stack SHALL continue publishing the non-selected odometry topics needed for debugging and comparison, including RTAB-Map VO/ICP and T265 built-in odometry where their producers are enabled
+- **THEN** the stack SHALL continue publishing the non-selected odometry topics needed for debugging and comparison, including T265 built-in odometry where its producer is enabled
 
 ## Architecture / Data Flow
 
@@ -42,16 +41,14 @@ T265 Fisheye (848x800 @30Hz) + IMU
   → /vins/raw_odometry (t265_pose_frame)
   → [odom_tf_relay] (frame adaptation: t265_pose_frame → ackermann/base_link)
   → /vins_odom (odom → ackermann/base_link)
-  → EKF (odom0, IMU yaw fusion disabled for external VIO)
-  → /odometry/filtered → RTAB-Map / Nav2 / PX4
+  → RTAB-Map (odometry input); PX4 when the VO bridge's odom_topic is /vins_odom
 ```
 
-**Odometry priority**: VINS-Fusion > T265 built-in > RGB-D VO > ICP
+**Odometry priority**: cuVSLAM > cuVSLAM RGB-D > VINS-Fusion > T265 built-in
 
 **Key nodes**:
 - `vins_node` (`vins` package) — stereo VIO estimator, subscribes fisheye + IMU
 - `vins_odom_relay` (`realsense_camera_bringup/odom_tf_relay`) — adapts raw VINS output to rover frame contract
-- `robot_localization` EKF — fuses `/vins_odom` as `odom0`, disables IMU yaw when external VIO active
 
 **Key files**:
 - `src/vins_fusion_bringup/launch/vins_fusion.launch.py` — VINS launch + relay wiring

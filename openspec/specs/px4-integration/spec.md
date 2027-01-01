@@ -2,7 +2,6 @@
 
 ## Purpose
 The link between ROS 2 and the PX4 flight controller: rover drive modes, odometry in both directions and the transports.
-
 ## Requirements
 ### Requirement: PX4 custom rover modes via XRCE-DDS
 The system SHALL provide C++ custom PX4 rover modes via the px4-ros2-interface-lib over Micro XRCE-DDS, supporting speed+steering, speed+attitude, manual, and offboard trajectory modes.
@@ -20,7 +19,7 @@ The system SHALL provide C++ custom PX4 rover modes via the px4-ros2-interface-l
 - **THEN** the mode node SHALL retry connection with 5-second delay between attempts
 
 ### Requirement: Vision odometry bridge (ROS 2 → PX4)
-The system SHALL bridge `/odometry/filtered` (ENU/FLU) to `/fmu/in/vehicle_visual_odometry` (NED/FRD) at 10 Hz, performing coordinate frame conversion.
+The system SHALL bridge the odometry topic given by the `odom_topic` argument of `px4_bringup.launch.py` (ENU/FLU, default `/t265/odom_base`) to `/fmu/in/vehicle_visual_odometry` (NED/FRD) at 10 Hz, performing coordinate frame conversion.
 
 #### Scenario: Coordinate conversion
 - **WHEN** an ENU/FLU odometry message is received
@@ -68,3 +67,4 @@ The PX4 bringup SHALL NOT be launched from `robot_bringup.launch.py`. It SHALL b
 #### Scenario: Launch sequence
 - **WHEN** starting the full stack
 - **THEN** the operator SHALL first start MicroXRCEAgent, then PX4 (SITL or hardware), then `px4_bringup.launch.py` separately
+
