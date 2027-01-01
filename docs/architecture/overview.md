@@ -12,42 +12,40 @@ ros_distro: jazzy
 Autonomous Ackermann rover with UAV-grade autonomy stack. Primary workflow:
 
 1. **Simulation-first**: `robot_bringup.launch.py` boots Gazebo via `description_robot` and keeps ROS ↔ Gazebo resources discoverable through `GZ_SIM_RESOURCE_PATH`. The ros_gz parameter bridge exports depth camera, IMU, LiDAR, odometry, and `/clock` directly into ROS 2 topics the rest of the stack consumes.
-2. **Perception & Localization**: `rtabmap_bringup` orchestrates RGB-D synchronization, IMU preprocessing, VIO/ICP odometry, robot_localization fusion, and RTAB-Map SLAM or localization-only mode. Outputs include TF (`map`→`odom`→`ackermann/base_link`), `/rtabmap/odom`, `/odometry/filtered`, and map data for Nav2.
-3. **Planning & Control**: Nav2 planners consume RTAB-Map localization and costmaps to generate `/cmd_vel_nav`. This is smoothed and collision-checked to produce the final `/cmd_vel`. The `ackermann_steering_controller` directly consumes `/cmd_vel` to command the `gz_ros2_control` hardware interface.
-4. **Vehicle Interface**: Gazebo runs the Ackermann hardware through `gz_ros2_control`; when real hardware arrives the same ros2_control interface will connect to the vehicle CAN/drive stack.
+2. **Perception & Localization**: `rtabmap_bringup` orchestrates RGB-D synchronization, depth-to-scan, and RTAB-Map SLAM or localization-only mode; odometry comes from an external source chosen at launch (T265, VINS-Fusion, cuVSLAM or cuVSLAM RGB-D). Outputs include TF (`map`→`odom`→`ackermann/base_link`) and map data (`/map`, `/mapData`) for Nav2.
+3. **Planning & Control**: Nav2 planners consume RTAB-Map localization and costmaps to generate `/cmd_vel_nav`. This is smoothed and collision-checked to produce the final `/cmd_vel`. Without PX4, the `ackermann_steering_controller` consumes `/cmd_vel` to command the `gz_ros2_control` hardware interface.
+4. **Vehicle Interface**: Without PX4, Gazebo runs the Ackermann hardware through `gz_ros2_control`; with PX4 (SITL, and the flight controller on the real rover) the `px4_bringup` mode nodes send `/cmd_vel` to PX4, which drives the actuators.
 
 ## Core Subsystems
 
-| Layer                      | Responsibilities                                                    | Key Nodes/Tools                                                                                     |
-| -------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Simulation & Bridge        | Gazebo physics, sensor plugins, ros_gz parameter bridge, TF priming | `gazebo_bringup.launch.py`, ros_gz_sim, ros_gz_bridge, joint_state_publisher, robot_state_publisher |
-| Sensor Conditioning        | Sync RGB-D, convert depth→scan, align IMU frames, filter IMU        | `rgbd_sync`, `depthimage_to_laserscan`, `imu_transformer`, `imu_filter_madgwick`                    |
-| Localization & Mapping     | VIO/ICP odom, EKF fusion, loop-closure SLAM, TF publishing          | `rtabmap_odom`, `robot_localization`, `rtabmap_slam`, `rtabmap_viz`                                 |
-| Navigation & Control       | Global + local planners, Ackermann conversion                       | Nav2 stack, `ackermann_steering_controller`                                                         |
-| Safety & Vehicle Interface | Command gating, emergency stop hooks, future hardware drivers       | Safety watchdog (planned), ros2_control hardware adapters                                           |
+| Layer                      | Responsibilities                                                    | Key Nodes/Tools                                                                                                                                             |
+| -------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Simulation & Bridge        | Gazebo physics, sensor plugins, ros_gz parameter bridge, TF priming | `gazebo_bringup.launch.py`, ros_gz_sim, ros_gz_bridge, joint_state_publisher, robot_state_publisher                                                         |
+| Sensor Conditioning        | Sync RGB-D, convert depth→scan                                      | `rgbd_sync`, `depthimage_to_laserscan`                                                                                                                      |
+| Localization & Mapping     | External odometry, loop-closure SLAM, TF publishing                 | T265 / VINS-Fusion / cuVSLAM, `odom_tf_relay`, `rtabmap_slam`, `rtabmap_viz`                                                                                |
+| Navigation & Control       | Global + local planners, Ackermann conversion                       | Nav2 stack, `ackermann_steering_controller`, `px4_bringup`                                                                                                  |
+| Safety & Vehicle Interface | Command gating, emergency stop, vehicle interface                   | Nav2 `collision_monitor`, Control Center E-stop (`rover/cmd/estop`, disarms), RC kill switch (`RC_MAP_KILL_SW` 7), `px4_bringup`, ros2_control (simulation) |
 
 ## Data Flow Summary
 
-- ros_gz parameter bridge exports `/ackermann/depth_camera/image`, `/ackermann/depth_camera/depth_image`, `/ackermann/depth_camera/camera_info`, `/l515/imu/raw`, `/rplidar/scan`, `/ackermann/odom`, and `/clock` into ROS 2.
-- `rgbd_sync` aligns the RGB-D stream in the camera optical frame so RGB and depth arrive time-synchronized; `depthimage_to_laserscan` produces `/scan` so RTAB-Map can switch between vision or ICP pipelines.
-- Raw IMU data arrives in the RealSense optical IMU frame (e.g. `*_optical_imu_frame`). `imu_transformer` provides the required static/dynamic transform from the rover base frame (`ackermann/base_link`) into this IMU frame so all inertial data share a common base frame for fusion. `imu_filter_madgwick` then filters this transformed IMU stream to produce a smooth `/imu/data` signal suitable for EKF and VIO.
-- `rtabmap_odom` runs vision odometry on the synchronized RGB-D stream. For loose coupling, this VO output is fused with filtered IMU data in `robot_localization` to produce `/odometry/filtered`. RTAB-Map SLAM/localization then operates directly on this `/vo_odom` output (plus images) to estimate `map` with loop-closure detection, while exposing `/rtabmap/odom`, `/rtabmap/mapData`, and the TF (`map→odom→base`) chain.
-- Nav2 consumes `/tf`, `/odometry/filtered`, and the map topics to produce `/cmd_vel_nav`.
+- ros_gz parameter bridge exports `/<depth_camera>/image`, `/<depth_camera>/depth_image`, `/<depth_camera>/camera_info`, `/<depth_camera>/points`, `/<depth_camera>/imu/raw`, `/rplidar/scan`, `/ackermann/odom`, `/clock` and, with the T265 enabled, `/t265/*` into ROS 2.
+- `rgbd_sync` aligns the RGB-D stream in the camera optical frame so RGB and depth arrive time-synchronized; `depthimage_to_laserscan` produces `/scan` for RTAB-Map, the Nav2 costmaps and the collision monitor.
+- One external odometry source publishes odometry and, through `odom_tf_relay`, the `odom→base` TF. RTAB-Map SLAM/localization uses this odometry (plus images and `/scan`) to estimate `map` with loop-closure detection, while exposing `/map`, `/mapData`, and the TF `map→odom` that completes the `map→odom→base` chain.
+- Nav2 consumes `/tf`, `/t265/odom_base`, and the map topics to produce `/cmd_vel_nav`.
 - This velocity command routes through a velocity smoother and collision monitor to emerge as `/cmd_vel`.
-- `ackermann_steering_controller` maps `/cmd_vel` to the `gz_ros2_control` interface which actuates the simulated rover; future hardware will expose the same contract.
-- Safety watchdog hooks are being designed to watch `/odometry/filtered`, controller diagnostics, and future hardware health topics (no PX4 dependency in the current stack).
+- Without PX4, `ackermann_steering_controller` maps `/cmd_vel` to the `gz_ros2_control` interface which actuates the simulated rover; with PX4 the `px4_bringup` mode nodes take `/cmd_vel`.
 
 ## Simulation → Hardware Parity
 
-- **Sensors**: Gazebo depth camera + IMU + LiDAR topics mirror hardware drivers. Swapping to real sensors preserves the `/ackermann/*`, `/l515/imu/raw`, and `/scan` contracts so RTAB-Map continues to function.
-- **Localization**: `rtabmap_bringup` exposes parameters for localization-only vs SLAM mode, RGB-D vs ICP odometry, and EKF tuning. Field deployments reuse the same launch with overrides for camera intrinsics, IMU bias, and scan settings.
-- **Vehicle Interface**: `gz_ros2_control` drives the simulated joints today. When hardware shows up, the same ros2_control interface will bridge to the physical actuators without changing controller topics.
+- **Sensors**: Gazebo and the hardware drivers use different camera topic names; `robot_bringup` picks them by `use_gazebo`, and `/scan` is the same in both.
+- **Localization**: `rtabmap_bringup` exposes parameters for localization-only vs SLAM mode and the odometry source. Field deployments reuse the same launch with the hardware camera topics and `/scan` settings (`scan_depth`, `scan_frame`).
+- **Vehicle Interface**: `gz_ros2_control` drives the simulated joints without PX4. On the real rover PX4 drives the actuators, and `px4_bringup` passes `/cmd_vel` to it.
 
 ## Gazebo ↔ RTAB-Map Integration
 
 - `robot_bringup.launch.py` composes `gazebo_bringup` and `rtabmap_slam.launch.py`, ensuring shared launch arguments (`use_sim_time`, pose, namespace) stay consistent across subsystems.
-- The ros_gz parameter bridge topics feed directly into the remaps defined inside `rtabmap_bringup`, so no intermediate republishers are required. Topic names intentionally follow the `ackermann/*` prefix to minimize collisions in multi-robot scenarios.
-- State estimation runs in three tiers: raw VIO/ICP odom, EKF-smoothed `/odometry/filtered`, and RTAB-Map's global map frame. Nav2 and downstream planners consume `/odometry/filtered` plus the RTAB-Map map server outputs.
+- The ros_gz parameter bridge topics feed directly into the remaps of `rtabmap_bringup` (`robot_bringup` passes the topic names), so no intermediate republishers are required. Camera topics are prefixed with the camera's name.
+- State estimation runs in two tiers: the external odometry source (`odom` frame) and RTAB-Map's global map frame. Nav2 and downstream planners consume `/t265/odom_base` plus the RTAB-Map map.
 - Interfaces to Nav2 and ros2_control are now centralized in documentation tables below to keep integrators aligned when topics or QoS policies change.
 
 This overview drives the detailed node graph, interface contracts, and failure mode definitions in the following documents.
@@ -141,7 +139,7 @@ PX4 `VehicleOdometry.velocity_frame` must be set to `VELOCITY_FRAME_BODY_FRD`.
 
 `cmd_vel` (body FLU) is transformed to world NED for `TrajectorySetpoint.velocity`:
 
-1. Rotate body velocity into world ENU using TF2 (`base_footprint` → `odom`)
+1. Rotate body velocity into world ENU using TF2 (`ackermann/base_link` → `odom`)
 2. Swap ENU → NED: `(y, x, -z)`
 3. Negate yaw rate for axis flip: `yawspeed = -angular.z`
 
@@ -172,9 +170,9 @@ Custom registered modes (`px4_ros2::ModeBase`) differ from traditional offboard 
 | Failsafe       | Basic offboard timeout                            | Full failsafe state machine integration   |
 | Coexistence    | One controller                                    | Multiple modes selectable via RC/QGC      |
 
-### Four Implemented Modes
+### Five Implemented Modes
 
-All modes subscribe to `/cmd_vel` (`geometry_msgs/Twist`) and are implemented as header-only C++ classes under `src/px4_bringup/include/px4_bringup/`.
+All modes subscribe to `/cmd_vel` (`geometry_msgs/TwistStamped` for the four rover modes, `use_stamped: true`; `geometry_msgs/Twist` for offboard trajectory) and are implemented as header-only C++ classes under `src/px4_bringup/include/px4_bringup/`.
 
 #### 1. Offboard Trajectory Mode (`offboard_trajectory_mode`)
 
@@ -211,10 +209,10 @@ All modes subscribe to `/cmd_vel` (`geometry_msgs/Twist`) and are implemented as
 
 #### 5. Rover Manual Mode (`rover_manual_mode`)
 
-- **Setpoint type**: `RoverManualSetpointType`
+- **Setpoint type**: `RoverThrottleSteeringSetpointType`
 - **Behavior**: Pass-through open-loop throttle and steering commands from `/cmd_vel` directly to PX4 without higher-level heading integration. Useful for manual teleoperation or baseline hardware testing where the autopilot should not perform trajectory or heading control.
-- **Conversion**: `linear.x` → throttle command (mapped to forward/backward RPM or velocity proxy), `angular.z` → steering command (mapped to steering angle or normalized steering input). Values are clamped to safety limits defined in PX4 parameters.
-- **Use case**: Direct teleoperation and low-level hardware characterization; not recommended for autonomous planning loops where heading stabilization is desired.
+- **Conversion** (`rover_manual_mapping.hpp`): with the one-way ESC (the default) a forward speed maps to throttle `2 * min(|linear.x| / max_speed, 1) - 1`, and a stop or a reverse command to -1. With a bidirectional ESC (`reversible_drive:=true`) the throttle is `linear.x / max_speed` around 0, with the `reversible_esc.*` parameters of `px4_bridge.yaml`, and the steering is mirrored while reversing. Steering is `-angular.z / max_steering_rate`, clamped to [-1, 1].
+- **Use case**: Direct teleoperation and hardware characterization; also the mode the rover drives Nav2 in (`drive_mode:=manual`, the `robot_bringup` default).
 
 ### Odometry Bridge (XRCE)
 
@@ -226,7 +224,7 @@ Two C++ bridge nodes (`src/px4_bringup/src/`) are launched together by `--vo-bri
   - Velocity: body FLU `(x, -y, -z)` → body FRD (`velocity_frame = VELOCITY_FRAME_BODY_FRD`)
   - Angular velocity: body FLU `(x, -y, -z)` → body FRD
 
-- **`px4_vehicle_odometry_node`** — subscribes to `/fmu/out/vehicle_odometry` (NED/FRD from PX4 EKF2) and converts back to ENU/FLU for ROS 2, publishing on `/px4_vehicle_odom` (`frame_id: vehicle_odom`, `child_frame_id: cubepilot_link`) and `/px4_vehicle_odom_base` (re-expressed to `odom → ackermann/base_link` for direct comparison with the EKF odometry).
+- **`px4_vehicle_odometry_node`** — subscribes to `/fmu/out/vehicle_odometry` (NED/FRD from PX4 EKF2) and converts back to ENU/FLU for ROS 2, publishing on `/px4_vehicle_odom` (`frame_id: vehicle_odom`, `child_frame_id: cubepilot_link`) and `/px4_vehicle_odom_base` (re-expressed to `odom → ackermann/base_link` for direct comparison with the stack's odometry).
 
 The `odom_topic` argument applies only to `px4_vision_odom_node` (the input source for the visual odometry feed). `px4_vehicle_odometry_node` always reads from `/fmu/out/vehicle_odometry`.
 
@@ -234,22 +232,23 @@ The `odom_topic` argument applies only to `px4_vision_odom_node` (the input sour
 
 ```bash
 # Inside Docker:
-ros2 launch px4_bringup px4_bringup.launch.py                                                     # manual mode only (default)
+ros2 launch px4_bringup px4_bringup.launch.py                                                     # all four rover modes (default)
 ros2 launch px4_bringup px4_bringup.launch.py mode_type:=trajectory                              # offboard trajectory
 ros2 launch px4_bringup px4_bringup.launch.py mode_type:=speed_attitude                          # heading-hold
 ros2 launch px4_bringup px4_bringup.launch.py mode_type:=speed_steering                          # speed + steering (open-loop steering)
 ros2 launch px4_bringup px4_bringup.launch.py mode_type:=speed_rate                              # speed + yaw rate (Nav2 recommended)
 ros2 launch px4_bringup px4_bringup.launch.py enable_mode_node:=false enable_vo_bridge:=true     # VO bridge only (no mode node)
-ros2 launch px4_bringup px4_bringup.launch.py enable_vo_bridge:=true odom_topic:=/odometry/filtered  # mode + VO bridge
+ros2 launch px4_bringup px4_bringup.launch.py enable_vo_bridge:=true odom_topic:=/t265/odom_base      # mode + VO bridge
 
 # From host (parameterized helper):
 ./scripts/start_px4_bringup_vo.sh --bridge                                                        # mode node only (manual)
 ./scripts/start_px4_bringup_vo.sh --bridge --mode-type speed_rate                                # speed_rate mode (Nav2 recommended)
-./scripts/start_px4_bringup_vo.sh --vo-bridge                                                     # VO bridge only (vision odom + vehicle odom)
-./scripts/start_px4_bringup_vo.sh --bridge --vo-bridge                                            # mode + VO bridge (manual mode)
-./scripts/start_px4_bringup_vo.sh --bridge --mode-type speed_rate --vo-bridge                    # speed_rate mode + VO (Nav2 recommended)
-./scripts/start_px4_bringup_vo.sh --bridge --vo-bridge --odom-topic /rtabmap/odom                 # mode + VO, custom odom topic
+./scripts/start_px4_bringup_vo.sh --vo-bridge --odom-topic /t265/odom_base                        # VO bridge only (vision odom + vehicle odom)
+./scripts/start_px4_bringup_vo.sh --bridge --vo-bridge --odom-topic /t265/odom_base               # mode + VO bridge (manual mode)
+./scripts/start_px4_bringup_vo.sh --bridge --mode-type speed_rate --vo-bridge --odom-topic /t265/odom_base  # speed_rate mode + VO (Nav2 recommended)
 ```
+
+On the rover, every command that starts the manual mode node needs `reversible_drive:=true` (helper script: `--reversible-drive`); the default `mode_type:=all` and a `--bridge` without `--mode-type` both start it. Step 5 of the [Startup Sequence (Real Hardware)](#startup-sequence-real-hardware) says why.
 
 ## PX4 SITL Co-Simulation
 
@@ -270,9 +269,6 @@ optionally the px4 VO/mode bridge) so you don't need to source workspaces or
 type long commands.
 
 ```bash
-# ── Hardware RTAB-Map with D435i + T265 ──
-./scripts/start_ros2_nodes.sh --hw --depth-camera=d435i --t265 --rtabmap
-
 # ── Hardware RTAB-Map with D435i + T265 odom source ──
 ./scripts/start_ros2_nodes.sh --hw --depth-camera=d435i --t265-odom --rtabmap
 
@@ -297,9 +293,6 @@ type long commands.
 
 # ── Gazebo + RTAB-Map + VO bridge (ros2_control active, no PX4 mode node) ──
 ./scripts/start_ros2_nodes.sh --rtabmap --vo-bridge
-
-# ── Gazebo + RTAB-Map + VO bridge using rtabmap/odom directly (bypass EKF) ──
-./scripts/start_ros2_nodes.sh --rtabmap --vo-bridge --odom-topic=/rtabmap/odom
 
 # ── Gazebo + RTAB-Map + Nav2 + VO bridge (ros2_control active) ──
 ./scripts/start_ros2_nodes.sh --rtabmap --nav2 --vo-bridge
@@ -344,14 +337,14 @@ type long commands.
 | `--hw`              | Hardware mode: launch real RealSense cameras instead of Gazebo         |
 | `--depth-camera=NAME` | Select hardware/sim depth camera (`d435i` or `l515`)                |
 | `--t265`            | Hardware mode only: enable T265 + odom relay                           |
-| `--t265-odom`       | Hardware mode only: route RTAB-Map / EKF odom input to `/t265/odom_base` |
-| `--vins-odom`       | Use VINS-Fusion as the RTAB-Map / EKF odom source                      |
-| `--cuvslam-odom`    | Use cuVSLAM as the RTAB-Map / EKF odom source                          |
+| `--t265-odom`       | Use the T265 as the odometry source (`/t265/odom_base`); in simulation it is also the default |
+| `--vins-odom`       | Use VINS-Fusion as the RTAB-Map odom source                            |
+| `--cuvslam-odom`    | Use cuVSLAM as the RTAB-Map odom source                                |
 | `--rtabmap`         | Launch RTAB-Map SLAM                                                   |
 | `--nav2`            | Launch Nav2 navigation stack                                           |
 | `--bridge[=MODE]`   | Launch PX4 mode node only (default: `manual`; options: `speed_rate`, `speed_steering`, `trajectory`, `speed_attitude`) |
 | `--vo-bridge`       | Launch VO bridge: `px4_vision_odom_node` (vision odom → PX4) + `px4_vehicle_odometry_node` (PX4 odom → ROS 2) |
-| `--odom-topic=TOPIC` | Odometry topic for PX4 VO bridge and readiness gate. Auto-resolved from `--cuvslam-odom`/`--rgbd-odom`/`--vins-odom`/`--t265-odom` flags; explicit value overrides. Default: `/odometry/filtered` |
+| `--odom-topic=TOPIC` | Odometry topic for PX4 VO bridge and readiness gate. Auto-resolved from `--cuvslam-odom`/`--rgbd-odom`/`--vins-odom`/`--t265-odom` flags; explicit value overrides. With no source flag: `/t265/odom_base` in simulation; with `--hw` `/odometry/filtered`, which nothing publishes |
 | `--build[=PKG]`     | Build the whole workspace or selected packages before launch           |
 | `--build-only[=PKG]` | Build only, do not start the launch                                  |
 | `--no-rviz`         | Disable RViz                                                           |
@@ -365,14 +358,12 @@ type long commands.
 | `--px4`             | true              | disabled     | yes (auto) | yes (auto) |
 
 With `--t265-odom`, the T265 relay publishes `/t265/odom_base` in the standard
-`odom -> ackermann/base_link` frame chain, and EKF plus RTAB-Map subscribe to
-that topic. RTAB-Map VO/ICP remain independent on `/vo_odom` or `/icp_odom`
-for debugging and side-by-side comparison.
+`odom -> ackermann/base_link` frame chain, and RTAB-Map and Nav2 subscribe to
+that topic.
 
 With `--cuvslam-odom`, `robot_bringup` auto-enables the T265 plus fisheye
-streams, starts `cuvslam_bringup`, and routes EKF plus RTAB-Map to
-`/cuvslam_odom`. RTAB-Map VO/ICP remain published on `/vo_odom` or `/icp_odom`
-for debugging and side-by-side comparison, and `scripts/debug_vio.sh`
+streams, starts `cuvslam_bringup`, and routes RTAB-Map to
+`/cuvslam_odom`; `scripts/debug_vio.sh`
 auto-detects the cuVSLAM raw and adapted odom topics. See
 `docs/architecture/cuvslam_vio.md` for the cuVSLAM-specific build and launch
 workflow.
@@ -400,7 +391,10 @@ HZ_WINDOW=5 ECHO_TIMEOUT=3 ./scripts/debug_vio.sh
 It auto-detects D435i, L515, T265, VINS, cuVSLAM, IMU, VO, EKF, `rgbd_image`,
 and `map` topics, prints timestamp samples, and ends with a per-topic
 statistics summary. Absent cameras are treated as optional and reported as
-`not published`.
+`not published`; so are the VO and EKF topics it still looks for, which
+nothing publishes. It finds a topic by its name in `ros2 topic list`, not by
+its data, so `/imu/data` is not reported as `not published` while it is in
+that list.
 
 For PX4 co-simulation you still need to start MicroXRCEAgent and PX4 SITL in
 separate terminals **before** `--bridge` can register with the FMU:
@@ -606,7 +600,7 @@ ros2 topic echo /fmu/out/vehicle_status --once
 **ros2_control mode** (`enable_px4_sitl:=false`, the default):
 
 ```bash
-ros2 topic pub -r 1 /ackermann/cmd_vel geometry_msgs/msg/TwistStamped \
+ros2 topic pub -r 1 /cmd_vel geometry_msgs/msg/TwistStamped \
   "{header: {frame_id: 'ackermann/base_link'}, twist: {linear: {x: 1.0}, angular: {z: 0.5}}}"
 ```
 
@@ -631,8 +625,8 @@ ros2 topic pub --once /fmu/in/vehicle_command px4_msgs/msg/VehicleCommand \
 Now send velocity commands:
 
 ```bash
-ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist \
-  '{linear: {x: 1.0}, angular: {z: 0.0}}'
+ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/TwistStamped \
+  '{twist: {linear: {x: 1.0}, angular: {z: 0.0}}}'
 ```
 
 The registration-and-activation flow above can be checked with the PX4
@@ -661,7 +655,7 @@ and arming via ROS 2 VehicleCommand:
 
 ### VIO-Only Mode (No GPS)
 
-Use `--vio` to run SITL with External Vision (EV) as the sole navigation source — matching the real-hardware Cube Black configuration.
+Use `--vio` to run SITL with External Vision (EV) as the sole navigation source — like the real-hardware Cube Black configuration (which has `EKF2_EV_CTRL` 13 and `EKF2_HGT_REF` 0).
 
 ```bash
 # Terminal 2:
@@ -701,8 +695,8 @@ cd /px4/build/px4_sitl_default/bin
 ### Shutdown
 
 ```bash
-# Kill all ROS/Gazebo/PX4 processes inside Docker
-docker-compose -f docker/docker-compose.yml exec ackermann_slam bash -c "pkill -9 -f 'ros2|rviz2|gz|ruby|px4|MicroXRCE'"
+# Stop all ROS/Gazebo/PX4 processes inside Docker
+./scripts/stop_all.sh
 ```
 
 ### Key Files
@@ -745,12 +739,12 @@ This section covers deploying the Ackermann rover stack on real hardware with a 
 | Aspect              | SITL Simulation                                | Real Hardware (Cube Black)                      |
 | ------------------- | ---------------------------------------------- | ----------------------------------------------- |
 | DDS transport       | UDP (`MicroXRCEAgent udp4 -p 8888`)            | Serial (`MicroXRCEAgent serial --dev /dev/ttyUSB0 -b 921600`) |
-| Odometry source     | Gazebo ground truth → `/ackermann/odom`        | RTAB-Map SLAM → EKF → `/odometry/filtered`      |
-| EV noise            | Low (`0.01`) — perfect ground truth            | Higher (`0.05`) — real sensor noise              |
+| Odometry source     | Simulated T265 → `/t265/odom_base`             | T265, VINS-Fusion or cuVSLAM → `/t265/odom_base`, `/vins_odom`, `/cuvslam_odom` |
+| EV noise            | `0.1` (`--vio`)                                | `0.1` (`cube_black_ackermann.params`)           |
 | GPS                 | Simulated (can be disabled)                    | Typically disabled for indoor rover (`EKF2_GPS_CTRL=0`) |
 | Magnetometer        | Simulated                                      | Disabled (`EKF2_MAG_TYPE=5`) — VIO heading only  |
 | Actuators           | `gz_bridge` → Gazebo joints                    | PWM → ESC + servo via Cube Black MAIN outputs    |
-| ros2_control        | `gz_ros2_control` active                       | Disabled — PX4 drives actuators directly         |
+| ros2_control        | Skipped with `enable_px4_sitl:=true`           | Disabled — PX4 drives actuators directly         |
 
 ### Parameter Loading Workflow
 
@@ -824,8 +818,8 @@ hang or return garbage.
 2. **Pass 1:** Load `cube_black_ackermann.params` → Reboot.
    This sets `SYS_AUTOSTART=51000` (resets all params to airframe defaults).
 3. **Pass 2:** Load the same file again → Reboot.
-   This applies the RAM-saving params (`GPS_1_CONFIG=0`, `MAV_1_CONFIG=0`,
-   `SDLOG_BACKEND=0`) plus all other settings.
+   This applies the RAM-saving params (`GPS_1_CONFIG=0`, `MAV_0_CONFIG=0`,
+   `MAV_1_CONFIG=0`) plus all other settings.
 4. **USB replug:** Disconnect and reconnect the USB cable.
    Wait for `/dev/ttyACM0` to reappear.
 5. **Verify:** `./scripts/upload_params.sh --verify-only` — all params must pass.
@@ -851,8 +845,9 @@ After this one-time bootstrap, subsequent updates can use Method 1
    | `SER_TEL2_BAUD`   | 921600  | TELEM2 baud rate for DDS throughput              |
    | `COM_RC_IN_MODE`  | 3       | RC + MAVLink joystick (companion + RC)           |
    | `GPS_1_CONFIG`    | 0       | Disable GPS module at boot (frees ~6 KB RAM)     |
-   | `MAV_1_CONFIG`    | 0       | Disable TELEM1 MAVLink at boot (frees ~17 KB RAM)|
-   | `SDLOG_BACKEND`   | 0       | Disable SD logger at boot (no SD card, saves RAM) |
+   | `MAV_0_CONFIG`    | 0       | Disable TELEM1 MAVLink at boot (frees ~17 KB RAM)|
+   | `MAV_1_CONFIG`    | 0       | MAVLink instance 1 off (already the default)     |
+   | `SDLOG_BACKEND`   | 1       | SD card logging                                  |
 
 **Verify after loading:**
 
@@ -868,15 +863,15 @@ After this one-time bootstrap, subsequent updates can use Method 1
 The Cube Black's STM32F427 CPU can be overwhelmed by the default PX4 DDS configuration (60+ topics). A trimmed `dds_topics.yaml` is provided at `src/px4_bringup/config/dds_topics.yaml` that keeps only the topics needed by the ROS 2 bridge:
 
 **Kept publications (PX4 → ROS 2):**
-- `vehicle_status` (5 Hz), `vehicle_control_mode` (5 Hz) — mode logic
-- `vehicle_attitude` (30 Hz), `vehicle_local_position` (30 Hz) — mode nodes
-- `vehicle_global_position` (5 Hz), `vehicle_odometry` (10 Hz) — diagnostics
-- `failsafe_flags` (2 Hz), `battery_status` (1 Hz) — safety
+- `vehicle_status` (5 Hz), `vehicle_control_mode` (10 Hz), `vehicle_command_ack` — mode logic
+- `vehicle_odometry` (10 Hz) — `px4_vehicle_odometry_node`
+- `failsafe_flags` (5 Hz), `battery_status` (1 Hz) — safety
+- `register_ext_component_reply`, `arming_check_request`, `mode_completed`, `message_format_response` — px4_ros2_interface_lib
 
 **Kept subscriptions (ROS 2 → PX4):**
 - `vehicle_visual_odometry` — VO bridge → EKF2
-- `vehicle_command`, `offboard_control_mode`, `trajectory_setpoint` — offboard/mode control
-- `rover_speed_setpoint`, `rover_steering_setpoint`, `rover_attitude_setpoint` — rover modes
+- `vehicle_command`, `offboard_control_mode` — offboard/mode control
+- `rover_position_setpoint`, `rover_speed_setpoint`, `rover_attitude_setpoint`, `rover_rate_setpoint`, `rover_throttle_setpoint`, `rover_steering_setpoint` — rover modes
 - Mode registration topics (`register_ext_component_request`, etc.) — px4_ros2_interface_lib
 
 All other topics are commented out with `# DISABLED:` prefix and can be re-enabled by uncommenting.
@@ -908,12 +903,10 @@ Flash the resulting firmware via QGC: **Vehicle Setup → Firmware → Advanced 
 
 ### VO Pipeline (Real Hardware)
 
-On real hardware, visual odometry comes from RTAB-Map instead of Gazebo ground truth:
+On real hardware, visual odometry comes from the T265, VINS-Fusion or cuVSLAM instead of the simulated T265:
 
 ```
-RTAB-Map rgbd_odometry → /vo_odom
-           ↓
-robot_localization EKF → /odometry/filtered (fused VO + IMU)
+T265, VINS-Fusion or cuVSLAM → /t265/odom_base, /vins_odom or /cuvslam_odom
            ↓
 px4_vision_odom_node → ENU→NED + FLU→FRD conversion
            ↓
@@ -925,7 +918,7 @@ Launch with the VO bridge enabled:
 ```bash
 ros2 launch px4_bringup px4_bringup.launch.py \
     enable_vo_bridge:=true \
-    odom_topic:=/odometry/filtered \
+    odom_topic:=/t265/odom_base \
     odom_frame:=odom \
     base_frame:=ackermann/base_link
 ```
@@ -953,16 +946,16 @@ devices:
 1. Power on Cube Black (PX4 boots with stored parameters).
 2. Start companion computer and Docker container.
 3. Start serial DDS agent: `./scripts/start_microxrce_agent.sh --serial`
-4. Launch RTAB-Map + Nav2: `ros2 launch robot_bringup robot_bringup.launch.py rtabmap:=true nav2:=true`
+4. Launch RTAB-Map + Nav2: `ros2 launch robot_bringup robot_bringup.launch.py use_gazebo:=false use_sim_time:=false depth_camera:=d435i use_t265_odom:=true rtabmap:=true nav2:=true reversible_drive:=true`
 5. Launch PX4 bridge with VO:
    ```bash
    # Using the helper script (from host):
-   ./scripts/start_px4_bringup_vo.sh --vo-bridge --odom-topic /odometry/filtered
+   ./scripts/start_px4_bringup_vo.sh --bridge --vo-bridge --odom-topic /t265/odom_base --reversible-drive
 
    # Or manually (inside Docker):
-   ros2 launch px4_bringup px4_bringup.launch.py \
-       enable_vo_bridge:=true odom_topic:=/odometry/filtered
+   ros2 launch px4_bringup px4_bringup.launch.py enable_mode_node:=true mode_type:=manual enable_vo_bridge:=true odom_topic:=/t265/odom_base enable_vehicle_odometry:=true reversible_drive:=true
    ```
+   The rover's ESC is reversible, so the option is needed there. Without it the manual mode node's stop command, sent while no velocity command arrives and on deactivation, is throttle -1 (`src/px4_bringup/include/px4_bringup/rover_manual_mode.hpp`). With the rover's reversible PWM values that is `PWM_MAIN_MIN1` 1100 µs, which is reverse (`scripts/upload_params.sh`).
 6. Arm and activate mode via QGC or ROS 2 command.
 
 > **QGC Version Requirement:** Custom modes (e.g. "Rover Speed Steering") only
@@ -1010,15 +1003,12 @@ subgraph RobotLayer[Robot / Simulation Layer]
     
     %% Sensors
     Cam[Depth Camera]
-    IMURaw[IMU Raw]
-    LidarScan[2D LiDAR]
 end
 
 %% Internal Robot Layer Connections
 CmdVelFinal --> AckermannCtrl
 AckermannCtrl --> Hardware
-AckermannCtrl -->|"/ackermann/odom"| OdomRaw
-AckermannCtrl -->|"/ackermann/odom (fallback)"| EKF
+Hardware -->|"/ackermann/odom"| OdomRaw
 
 %% ======================
 %% SENSOR CONDITIONING
@@ -1026,32 +1016,22 @@ AckermannCtrl -->|"/ackermann/odom (fallback)"| EKF
 subgraph Conditioning[Sensor Conditioning]
     RGBSync[rgbd_sync]
     DepthToScan[depthimage_to_laserscan]
-    IMUTrans[imu_transformer]
-    IMUFilter[imu_filter_madgwick]
 end
 
-Cam -->|"/ackermann/depth_camera/*"| RGBSync
+Cam -->|"camera image, depth and camera_info"| RGBSync
 Cam -->|"depth_image"| DepthToScan
-DepthToScan -->|"/scan (optional backup)"| LidarScan
-IMURaw -->|"/l515/imu/raw"| IMUTrans
-IMUTrans -->|"/l515/imu/raw_transformed"| IMUFilter
 
 %% ======================
 %% LOCALIZATION / SLAM
 %% ======================
 subgraph Localization[RTAB-Map & State Estimation]
-    VO[rtabmap_odom]
-    EKF[robot_localization EKF]
+    OdomSrc["odometry source + odom_tf_relay<br>(T265 / VINS-Fusion / cuVSLAM)"]
     SLAM[rtabmap_slam]
 end
 
-RGBSync -->|"RGB-D"| VO
-VO -->|"/vo_odom"| EKF
-IMUFilter -->|"/imu/data"| EKF
-EKF[robot_localization EKF]
-
-EKF -->|"TF odom->base"| SLAM
-VO -->|"/vo_odom"| SLAM
+RGBSync -->|"/rgbd_image"| SLAM
+DepthToScan -->|"/scan"| SLAM
+OdomSrc -->|"odometry + TF odom->base"| SLAM
 
 %% ======================
 %% NAV2 STACK (EXISTING)
@@ -1077,7 +1057,7 @@ subgraph Nav2[Nav2 Stack]
     %% ======================
     CP --> PlannerServer[planner_server]
     PlannerServer --> GlobalCostmap[global_costmap]
-    PlannerServer --> PlannerPlugin[NavfnPlanner]
+    PlannerServer --> PlannerPlugin[SmacPlannerHybrid]
 
     PlannerPlugin --> Path[(Global Path)]
 
@@ -1087,7 +1067,7 @@ subgraph Nav2[Nav2 Stack]
     FP --> ControllerServer[controller_server]
 
     ControllerServer --> LocalCostmap[local_costmap]
-    ControllerServer --> MPPI["MPPI Controller<br>motion_model=Ackermann"]
+    ControllerServer --> MPPI["MPPI Controller<br>motion_model=Ackermann<br>(FollowLane on a lane course)"]
 
     Path --> MPPI
 
@@ -1099,7 +1079,7 @@ subgraph Nav2[Nav2 Stack]
     CmdVelRaw --> VelSmooth[velocity_smoother]
     VelSmooth --> CmdVelSmooth[cmd_vel_smoothed]
 
-    CmdVelSmooth --> CollisionMonitor[collision_monitor]
+    CmdVelSmooth --> CollisionMonitor["collision_monitor<br>(with monitor_steering_adapter in drive_mode manual)"]
 
     CollisionMonitor --> CmdVelFinal[cmd_vel]
 
@@ -1107,21 +1087,20 @@ subgraph Nav2[Nav2 Stack]
     %% RECOVERY
     %% ======================
     REC --> BehaviorServer[behavior_server]
-    BehaviorServer --> Backup[BackUp]
+    BehaviorServer --> Backup[BackUp, reversible drive only]
     BehaviorServer --> Wait[Wait]
-    BehaviorServer --> Spin[Spin ⚠]
 end
 
 %% ======================
 %% NAV2 EXTERNAL CONNECTIONS
 %% ======================
-LidarScan -->|"/scan"| LocalCostmap
-LidarScan -->|"/scan"| GlobalCostmap
+DepthToScan -->|"/scan"| LocalCostmap
+DepthToScan -->|"/scan"| GlobalCostmap
 
-EKF -->|"/odometry/filtered"| ControllerServer
-EKF -->|"/odometry/filtered"| BTNAV
+OdomSrc -->|"/t265/odom_base"| ControllerServer
+OdomSrc -->|"/t265/odom_base"| BTNAV
 
-SLAM -->|"/rtabmap/mapData & TF map->odom"| GlobalCostmap
+SLAM -->|"/map & TF map->odom"| GlobalCostmap
 SLAM -->|"TF map->odom"| LocalCostmap
 
 %% ======================
@@ -1219,34 +1198,34 @@ Run each in a **separate terminal** from the host (project root):
 # 1. Start DDS agent on TELEM2 (serial mode)
 ./scripts/start_microxrce_agent.sh --serial
 
-# 2. Publish fake odometry at 30 Hz on /odom
+# 2. Publish fake odometry at 10 Hz on /odometry/filtered
 ./scripts/pub_odom.sh
 
 # 3. Publish static TF: odom → ackermann/base_link
 ./scripts/pub_tf.sh
 
 # 4. Launch px4_bringup with VO bridge (speed_rate mode)
-./scripts/start_px4_bringup_vo.sh
+./scripts/start_px4_bringup_vo.sh --bridge --mode-type speed_rate --vo-bridge
 ```
 
 | Script | Location | Purpose |
 |--------|----------|---------|
 | `start_microxrce_agent.sh` | `scripts/start_microxrce_agent.sh` | DDS agent on `/dev/ttyUSB0` @ 921600 |
-| `pub_odom.sh` | `scripts/pub_odom.sh` | 30 Hz mock Odometry to `/odom` |
+| `pub_odom.sh` | `scripts/pub_odom.sh` | 10 Hz mock Odometry to `/odometry/filtered` |
 | `pub_tf.sh` | `scripts/pub_tf.sh` | Static TF odom → ackermann/base\_link |
 | `start_px4_bringup_vo.sh` | `scripts/start_px4_bringup_vo.sh` | px4\_bringup with VO bridge |
 
 #### Phase 4 — Verify VO Pipeline
 
 ```bash
-# Check VO rate at PX4 input (~50 Hz expected)
+# Check VO rate at PX4 input (10 Hz expected)
 docker-compose -f docker/docker-compose.yml exec ackermann_slam bash -c "
   source /opt/ros/jazzy/setup.bash && source /workspace/install/setup.bash
   timeout 3 ros2 topic hz /fmu/in/vehicle_visual_odometry
 "
 
-# Check odom source rate (30 Hz expected)
-# ... same pattern with /odom
+# Check odom source rate (10 Hz expected)
+# ... same pattern with /odometry/filtered
 
 # Via MAVLink: verify VO arrives at PX4
 ./scripts/px4_cmd.sh 'listener vehicle_visual_odometry -n 1' 10
@@ -1325,8 +1304,7 @@ ros2 topic echo /fmu/out/failsafe_flags --once | grep home_position_invalid
 
 ```bash
 # Stop all ROS2 nodes
-docker-compose -f docker/docker-compose.yml exec ackermann_slam bash -c \
-  "pkill -9 -f 'ros2|gz|ruby|MicroXRCE|px4_offboard|px4_vision'"
+./scripts/stop_all.sh
 ```
 
 ### Test Results
@@ -1501,14 +1479,12 @@ Without GPS, set the origin manually via MAVLink `SET_GPS_GLOBAL_ORIGIN` +
      connection freezes with heartbeat timeout and `tx_buffer_overruns`",
      closed-stale; root cause acknowledged but no fix planned.
 
-   **The proper software-only workaround** (heavier setup, not adopted here)
+   **The proper software-only workaround** (`scripts/start_px4_mavproxy_bridge.sh`,
+   the default path of `px4_cmd.sh` and `upload_params.sh`)
    is to run `mavproxy.py --master=/dev/ttyACM0 --out=udp:127.0.0.1:14550` as
    a persistent relay process. mavproxy's TX/RX threads maintain a continuous
    1 Hz heartbeat to the FC, keeping `mavlink_if1`'s RX path alive
-   indefinitely. Scripts then connect to UDP rather than the raw serial. For
-   our rover, MAVLink is only needed occasionally for parameter pushes via
-   `upload_params.sh`; the unplug-replug procedure is acceptable and the
-   relay process has not been worth the added system complexity.
+   indefinitely. Scripts then connect to UDP rather than the raw serial.
 
 ### Tools
 
@@ -1517,7 +1493,7 @@ Without GPS, set the origin manually via MAVLink `SET_GPS_GLOBAL_ORIGIN` +
 | `px4_cmd.sh` | `scripts/px4_cmd.sh` | Host-side wrapper: run PX4 NSH commands via MAVLink SERIAL_CONTROL |
 | `px4_cmd.py` | `scripts/px4_cmd.py` | Python implementation of MAVLink SERIAL_CONTROL (device ID 10) |
 | `check_hw_connected.sh` | `scripts/check_hw_connected.sh` | Poll `/dev/ttyUSB0` until CubePilot appears |
-| `pub_odom.sh` | `scripts/pub_odom.sh` | Publish fake 30 Hz odometry to `/odom` |
+| `pub_odom.sh` | `scripts/pub_odom.sh` | Publish fake 10 Hz odometry to `/odometry/filtered` |
 | `pub_tf.sh` | `scripts/pub_tf.sh` | Static TF: odom → ackermann/base_link |
 | `start_microxrce_agent.sh` | `scripts/start_microxrce_agent.sh` | Start DDS agent on TELEM2 |
 | `start_px4_bringup_vo.sh` | `scripts/start_px4_bringup_vo.sh` | Launch px4_bringup with VO bridge |

@@ -439,9 +439,9 @@ graph TD
     end
 
     subgraph "gz::transport topics"
-        ESC -->|"gz::msgs::Actuators"| TOPIC_ESC["/<model>/command/motor_speed"]
-        SV -->|"gz::msgs::Double"| TOPIC_SV["/<model>/servo_0..7"]
-        WH -->|"gz::msgs::Actuators"| TOPIC_WH["/model/<name>/command/motor_speed"]
+        ESC -->|"gz::msgs::Actuators"| TOPIC_ESC["/{model}/command/motor_speed"]
+        SV -->|"gz::msgs::Double"| TOPIC_SV["/{model}/servo_0..7"]
+        WH -->|"gz::msgs::Actuators"| TOPIC_WH["/model/{name}/command/motor_speed"]
     end
 
     subgraph "Gazebo SDF Plugins (built-in)"
@@ -1123,11 +1123,11 @@ To persistently override parameters for SITL without typing `param set` every ti
 
 ### Current State in This Workspace
 
-**No PX4 parameter files exist in this repo.** All PX4 parameters use firmware defaults. This means:
+PX4 parameter values of this repo are in `src/px4_bringup/config/cube_black_ackermann.params` (real hardware) and in the `PX4_PARAM_*` exports of `scripts/start_px4_sitl.sh` (SITL).
 
-- EKF2 external vision fusion is **disabled by default**
-- The rover airframe defaults are whatever PX4 ships
-- Any parameter changes must be done manually via `pxh>` or QGC after boot
+- EKF2 external vision fusion is set up by `start_px4_sitl.sh --vio` in SITL and by the params file on the Cube Black
+- Parameters that neither sets keep the PX4 airframe defaults
+- Further changes can be made via `pxh>` or QGC after boot
 
 ---
 
@@ -1135,22 +1135,17 @@ To persistently override parameters for SITL without typing `param set` every ti
 
 ### Overview
 
-PX4's EKF2 can fuse **external vision (EV)** data — odometry from Gazebo ground truth, VIO (T265), or SLAM (RTAB-Map). This gives PX4 a position/velocity/heading estimate without relying on GPS.
+PX4's EKF2 can fuse **external vision (EV)** data — odometry from a VIO source (T265, VINS-Fusion or cuVSLAM; in simulation the simulated T265). This gives PX4 a position/velocity/heading estimate without relying on GPS.
 
 ### Current Odometry Pipeline
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ Gazebo                                                               │
-│  OdometryPublisher plugin → /ackermann/odom (gz topic)               │
-│                          → ros_gz_bridge → /ackermann/odom (ROS 2)   │
-└──────────────┬───────────────────────────────────────────────────────┘
-               │
-               ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│ RTAB-Map (optional)                                                  │
-│  rgbd_odometry → /vo_odom (visual odometry)                          │
-│  robot_localization EKF → /odometry/filtered (fused odom + IMU)      │
+│ Odometry source                                                      │
+│  Simulation: Gazebo T265 model → /t265/odom → odom_tf_relay          │
+│              → /t265/odom_base                                       │
+│  Real rover: T265 → /t265/odom_base, VINS-Fusion → /vins_odom,       │
+│              or cuVSLAM → /cuvslam_odom                              │
 └──────────────┬───────────────────────────────────────────────────────┘
                │
                ▼
@@ -1158,16 +1153,13 @@ PX4's EKF2 can fuse **external vision (EV)** data — odometry from Gazebo groun
 │ PX4 Bridge Nodes (choose one)                                        │
 │                                                                      │
 │  px4_vision_odom_node (recommended XRCE bridge)                      │
-│    /odom → TF2 lookup → ENU→NED + FLU→FRD                           │
-│         → /fmu/in/vehicle_visual_odometry (via XRCE-DDS)            │
+│    odom_topic (default /t265/odom_base) → TF2 lookup                 │
+│         → ENU→NED + FLU→FRD                                          │
+│         → /fmu/in/vehicle_visual_odometry (at 10 Hz, quality=100)    │
 │                                                                      │
 │  px4_mavlink_vpe.py (MAVLink bridge alternative)                     │
-│    /odom → MAVLink VISION_POSITION_ESTIMATE / ATT_POS_MOCAP          │
-│         → sent over serial or UDP (avoids XRCE-DDS contention)      │
-│                                                                      │
-│  (px4_odometry_node.py has been removed — prefer `px4_vision_odom_node` or `px4_mavlink_vpe.py`)
-│    /odom → TF2 lookup → ENU→NED + FLU→FRD                           │
-│         → /fmu/in/vehicle_visual_odometry (at 10 Hz, quality=100)    │
+│    --topic → MAVLink VISION_POSITION_ESTIMATE + ATT_POS_MOCAP        │
+│         → sent over serial or UDP (avoids XRCE-DDS contention)       │
 └──────────────┬───────────────────────────────────────────────────────┘
                │
                ▼
@@ -1182,10 +1174,10 @@ PX4's EKF2 can fuse **external vision (EV)** data — odometry from Gazebo groun
 
 #### 1. SDF / URDF — Gazebo Odometry Source
 
-The Gazebo `OdometryPublisher` plugin is already present in the main robot URDF:
+The Gazebo `OdometryPublisher` plugin in the main robot URDF publishes the ground truth on `/ackermann/odom`. The bridge does not read it: in simulation its source is the same kind of plugin in the simulated T265 (`/t265/odom`, `_t265_sensors.urdf.xacro`).
 
 ```xml
-<!-- src/description_robot/urdf/donkey_sensors.urdf (line ~440) -->
+<!-- src/description_robot/models/ackermann_rover/ackermann_rover.urdf (line ~523) -->
 <plugin filename="ignition-gazebo-odometry-publisher-system"
         name="ignition::gazebo::systems::OdometryPublisher">
   <dimensions>3</dimensions>
@@ -1202,16 +1194,16 @@ The Gazebo `OdometryPublisher` plugin is already present in the main robot URDF:
 <odom_frame>odom</odom_frame>
 ```
 
-**For real hardware (SLAM instead of Gazebo):** Replace the Gazebo odometry source with RTAB-Map's `/odometry/filtered` output. The bridge node input topic must be remapped accordingly:
+**For real hardware:** there is no Gazebo source; pass the odometry topic of the VIO source in use:
 
 ```bash
 # In px4_bringup.launch.py, pass odom_topic argument:
-ros2 launch px4_bringup px4_bringup.launch.py enable_vo_bridge:=true odom_topic:=/odometry/filtered
+ros2 launch px4_bringup px4_bringup.launch.py enable_vo_bridge:=true odom_topic:=/t265/odom_base
 ```
 
 #### 2. PX4 Parameters — Enable EKF2 External Vision Fusion
 
-These parameters **must** be set in the PX4 console (`pxh>`) or QGC to make EKF2 actually use the incoming odometry:
+These parameters **must** be set to make EKF2 actually use the incoming odometry. `start_px4_sitl.sh --vio` sets `EKF2_GPS_CTRL` 0, `EKF2_EV_CTRL` 15, `EKF2_HGT_REF` 3, the three EV noise values 0.1 and `EKF2_EV_DELAY` 50. `cube_black_ackermann.params` sets `EKF2_EV_CTRL` 13, `EKF2_HGT_REF` 0, the three EV noise values 0.1, `EKF2_EV_DELAY` 50 and `EKF2_GPS_CTRL` 0. Neither sets `EKF2_EV_ODOM_FRM` or `EKF2_BARO_CTRL`. By hand, use the PX4 console `pxh>` or QGC; the block below is an example with other values, not what the two sources set.
 
 ##### Essential EKF2 Parameters
 
@@ -1388,7 +1380,7 @@ Timeline:
 
 ##### 2D SLAM Configuration
 
-When using 2D SLAM (e.g. RTAB-Map in 2D mode, GMapping, Cartographer 2D), the odometry only provides **horizontal position (x, y) and yaw** — no reliable vertical position or z-velocity. The `EKF2_EV_CTRL` bitmask must reflect this:
+When using 2D SLAM (e.g. GMapping, Cartographer 2D), the odometry only provides **horizontal position (x, y) and yaw** — no reliable vertical position or z-velocity. The `EKF2_EV_CTRL` bitmask must reflect this:
 
 ```
 EKF2_EV_CTRL bitmask:
@@ -1496,9 +1488,7 @@ The VO bridge node in `src/px4_bringup/src/`:
 
 | Node                   | Subscribes             | Publishes                         | Notes                                                           |
 | ---------------------- | ---------------------- | --------------------------------- | --------------------------------------------------------------- |
-| `px4_vision_odom_node` | `/odom` (configurable) | `/fmu/in/vehicle_visual_odometry` | TF2 lookup, 10 Hz output timer, `quality=100`, fixed variances |
-
-> **Note:** `px4_odometry_node.py` has been removed. Use `px4_vision_odom_node` exclusively — it publishes to `vehicle_visual_odometry` (the standard EV input), uses TF2 for accurate transforms, publishes at a fixed 10 Hz rate, and sets fixed variance values.
+| `px4_vision_odom_node` | `odom_topic` (default `/t265/odom_base`) | `/fmu/in/vehicle_visual_odometry` | TF2 lookup, 10 Hz output timer, `quality=100`, fixed variances |
 
 #### 4. Launch Configuration
 
@@ -1508,8 +1498,8 @@ Use `px4_bringup.launch.py` to launch the mode node and optionally the VO bridge
 # Mode node only (no VO bridge)
 ros2 launch px4_bringup px4_bringup.launch.py
 
-# Mode node + VO bridge feeding /odometry/filtered into PX4 EKF2
-ros2 launch px4_bringup px4_bringup.launch.py enable_vo_bridge:=true odom_topic:=/odometry/filtered
+# Mode node + VO bridge feeding /t265/odom_base into PX4 EKF2
+ros2 launch px4_bringup px4_bringup.launch.py enable_vo_bridge:=true odom_topic:=/t265/odom_base
 ```
 
 The VO bridge is configured via launch arguments:
@@ -1517,10 +1507,12 @@ The VO bridge is configured via launch arguments:
 ```bash
 ros2 launch px4_bringup px4_bringup.launch.py \
     enable_vo_bridge:=true \
-    odom_topic:=/odometry/filtered \
+    odom_topic:=/t265/odom_base \
     odom_frame:=odom \
     base_frame:=ackermann/base_link
 ```
+
+On the rover, every command that starts the manual mode node needs `reversible_drive:=true` (helper script: `--reversible-drive`); the default `mode_type:=all` and a `--bridge` without `--mode-type` both start it. Step 5 of the [Startup Sequence (Real Hardware)](overview.md#startup-sequence-real-hardware) says why.
 
 #### 5. Verification
 
@@ -1540,7 +1532,7 @@ listener vehicle_local_position
 
 # 4. From ROS 2, check the bridge is publishing
 ros2 topic hz /fmu/in/vehicle_visual_odometry
-# Should show ~50 Hz
+# Should show 10 Hz
 ```
 
 ### Validating EKF2 Dual-Fusion (GPS + External Vision)
@@ -1648,15 +1640,15 @@ If any of these fail, see the **Troubleshooting** table below.
 
 ### Summary: Sim vs Real Hardware
 
-| Component          | Simulation (Gazebo)                            | Real Hardware (2D SLAM)                                   | Real Hardware (3D SLAM)                                   |
-| ------------------ | ---------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------- |
-| Odometry source    | Gazebo `OdometryPublisher` → `/ackermann/odom` | RTAB-Map 2D → `robot_localization` → `/odometry/filtered` | RTAB-Map 3D → `robot_localization` → `/odometry/filtered` |
-| Bridge input topic | `/odom` or `/ackermann/odom`                   | `/odometry/filtered`                                      | `/odometry/filtered`                                      |
-| Bridge node        | `px4_vision_odom_node`                         | `px4_vision_odom_node`                                    | `px4_vision_odom_node`                                    |
-| `EKF2_EV_CTRL`     | `15` (all)                                     | `9` (hpos + yaw)                                          | `15` (all)                                                |
-| `EKF2_HGT_REF`     | `3` (vision)                                   | `0` (baro) or `1` (GPS)                                   | `3` (vision)                                              |
-| PX4 EV noise       | Low (`0.01`) — Gazebo is ground truth          | Higher (`0.05–0.1`) — real sensors have noise             | Higher (`0.05–0.1`)                                       |
-| GPS                | Disabled (`EKF2_GPS_CTRL 0`) for indoor        | `0` indoor-only; `7` for GPS+EV dual-fusion               | `0` indoor; `7` dual                                      |
+| Component          | Simulation (Gazebo)              | Real Hardware                                      |
+| ------------------ | -------------------------------- | -------------------------------------------------- |
+| Odometry source    | Simulated T265                   | T265, VINS-Fusion or cuVSLAM                       |
+| Bridge input topic | `/t265/odom_base`                | `/t265/odom_base`, `/vins_odom` or `/cuvslam_odom` |
+| Bridge node        | `px4_vision_odom_node`           | `px4_vision_odom_node`                             |
+| `EKF2_EV_CTRL`     | `15` (`--vio`)                   | `13`                                               |
+| `EKF2_HGT_REF`     | `3` (vision, `--vio`)            | `0` (baro)                                         |
+| PX4 EV noise       | `0.1` (`--vio`)                  | `0.1`                                              |
+| GPS                | Disabled (`EKF2_GPS_CTRL 0`, `--vio`) | Disabled (`EKF2_GPS_CTRL 0`)                  |
 
 ---
 
@@ -1677,11 +1669,11 @@ If any of these fail, see the **Troubleshooting** table below.
 
 ## URDF / SDF Model Comparison
 
-Comparison between the PX4 upstream Ackermann rover SDF (`PX4-Autopilot/Tools/simulation/gz/models/rover_ackermann/model.sdf`) and the project URDF (`description_robot/urdf/donkey_sensors.urdf`).
+Comparison between the PX4 upstream Ackermann rover SDF (`PX4-Autopilot/Tools/simulation/gz/models/rover_ackermann/model.sdf`) and the project URDF (`description_robot/models/ackermann_rover/ackermann_rover.urdf`).
 
 ### Links
 
-| PX4 model.sdf                             | donkey_sensors.urdf                         | Role                                 |
+| PX4 model.sdf                             | ackermann_rover.urdf                        | Role                                 |
 | ----------------------------------------- | ------------------------------------------- | ------------------------------------ |
 | `base_link`                               | `ackermann/base_link`                       | Chassis body                         |
 | *(none)*                                  | `ackermann/base_footprint`                  | Ground-plane frame (URDF convention) |
@@ -1694,7 +1686,7 @@ Comparison between the PX4 upstream Ackermann rover SDF (`PX4-Autopilot/Tools/si
 
 ### Joints
 
-| PX4 model.sdf          | donkey_sensors.urdf                | Type                    | Parent → Child                                                                 | Axis |
+| PX4 model.sdf          | ackermann_rover.urdf               | Type                    | Parent → Child                                                                 | Axis |
 | ---------------------- | ---------------------------------- | ----------------------- | ------------------------------------------------------------------------------ | ---- |
 | `servo_0`              | `front_left_wheel_steering_joint`  | revolute (Z)            | `base_link` → `FrontLeftWheelSteering` / `steering_link`                       | Z    |
 | `servo_1`              | `front_right_wheel_steering_joint` | revolute (Z)            | `base_link` → `FrontRightWheelSteering` / `steering_link`                      | Z    |
@@ -1717,15 +1709,15 @@ base_link
 
 ### Key Differences
 
-| Property                    | PX4 model.sdf                                             | donkey_sensors.urdf                                     |
+| Property                    | PX4 model.sdf                                             | ackermann_rover.urdf                                    |
 | --------------------------- | --------------------------------------------------------- | ------------------------------------------------------- |
 | **Steering limit**          | ±0.5236 rad (±30°)                                        | ±0.6 rad (±34°)                                         |
 | **Steering joint position** | x=0.120, y=±0.1                                           | x=0.174 (`wheel_base`), y=±0.087 (`wheel_separation/2`) |
 | **Rear wheel position**     | x=-0.192, y=±0.1                                          | x=0, y=±0.087                                           |
-| **Wheel radius**            | 0.06                                                      | 0.0365                                                  |
+| **Wheel radius**            | 0.06                                                      | 0.0385                                                  |
 | **base_link origin**        | Between axles (front +0.12, rear -0.192)                  | At rear axle (front at `wheel_base`, rear at 0)         |
-| **Wheel drive**             | All 4 wheels driven (JointController on all)              | Rear 2 only (velocity command); front wheels passive    |
-| **Control**                 | Gz plugins (`JointController`, `JointPositionController`) | ros2_control (`gz_ros2_control/GazeboSimSystem`)        |
+| **Wheel drive**             | All 4 wheels driven (JointController on all)              | ros2_control: rear 2; with `enable_px4_sitl`: all 4     |
+| **Control**                 | Gz plugins (`JointController`, `JointPositionController`) | ros2_control; Gz plugins with `enable_px4_sitl`         |
 | **Namespace**               | `rover_ackermann/`                                        | `ackermann/` (via `$(arg ns)`)                          |
 
 ---
@@ -1741,10 +1733,13 @@ setpoint loop.
 **File:** [`src/px4_bringup/src/rover_manual_main.cpp`](../../src/px4_bringup/src/rover_manual_main.cpp)
 
 ```
-main()
+main()   [loop until a clean shutdown]
   rclcpp::init()
-  rclcpp::spin( NodeWithMode<RoverManualMode>("rover_manual_mode") )
+  NodeWithMode<RoverManualMode>("rover_manual_mode", true)
+  announce_mode(...), start_drive_mode_auto(...)
+  rclcpp::spin(node)
   rclcpp::shutdown()
+  on px4_ros2::Exception → wait 5 s, start again
 ```
 
 `NodeWithMode` is a thin RAII wrapper from px4-ros2-interface-lib that owns the
@@ -1768,14 +1763,15 @@ NodeWithMode::NodeWithMode()
 
 ## 3. RoverManualMode Constructor
 
-**File:** [`src/px4_bringup/include/px4_bringup/rover_manual_mode.hpp:49-109`](../../src/px4_bringup/include/px4_bringup/rover_manual_mode.hpp)
+**File:** [`src/px4_bringup/include/px4_bringup/rover_manual_mode.hpp`](../../src/px4_bringup/include/px4_bringup/rover_manual_mode.hpp)
 
 ```
 RoverManualMode::RoverManualMode(node)
   ├─ ModeBase::ModeBase(node, Settings{"RoverManual"}.preventArming(false))
   ├─ RoverThrottleSteeringSetpointType created
   ├─ ROS 2 parameters declared & read
-  │     cmd_vel_topic, max_speed, max_steering_rate, cmd_vel_timeout, use_stamped
+  │     cmd_vel_topic, max_speed, max_steering_rate, cmd_vel_timeout, use_stamped,
+  │     bidirectional_esc, reversible_esc.*
   └─ Subscription created: /cmd_vel → handleTwist()
 ```
 
@@ -1788,7 +1784,7 @@ RoverManualMode::RoverManualMode(node)
 ```
 ModeBase::doRegister()
   ├─ if NOT skip_message_compatibility_check:
-  │     ├─ waitForFMU(node, 60s, topic_namespace_prefix)    ← blocking
+  │     ├─ waitForFMU(node, 15s, topic_namespace_prefix)    ← blocking
   │     └─ defaultMessageCompatibilityCheck()
   ├─ onAboutToRegister()
   ├─ _registration->doRegister()    ← uORB service call to PX4
@@ -1800,16 +1796,16 @@ ModeBase::doRegister()
 **File:** [`src/px4-ros2-interface-lib/px4_ros2_cpp/src/components/wait_for_fmu.cpp`](../../src/px4-ros2-interface-lib/px4_ros2_cpp/src/components/wait_for_fmu.cpp)
 
 ```
-waitForFMU(node, timeout=60s, prefix)
+waitForFMU(node, timeout=15s, prefix)   // 15 s as passed by doRegister()
   ├─ subscribe to: {prefix}fmu/out/vehicle_status
-  ├─ WaitSet::wait(remaining)    ← blocks up to 60 s total
+  ├─ WaitSet::wait(remaining)    ← blocks up to 15 s total
   ├─ on message received → return true   (FMU alive)
   └─ on timeout         → return false  (doRegister fails → node throws)
 ```
 
 **Key point:** this is a one-shot blocking call. There is no retry inside the
-library. If PX4 / the XRCE bridge is not yet running, the node crashes after 60 s.
-See [Retry Workaround](#6-retry-workaround-fmu-not-yet-available) below.
+library. If PX4 / the XRCE bridge is not yet running, the constructor throws after 15 s.
+`main()` retries, see [Retry Workaround](#6-retry-workaround--fmu-not-yet-available) below.
 
 ---
 
@@ -1821,12 +1817,11 @@ whenever `RoverManualMode` is the active mode.
 ```
 updateSetpoint(dt_s)   [called by PX4 at FMU rate]
   ├─ read last_cmd_vel_ under mutex
-  ├─ if no cmd_vel received yet  → throttle=0, steering=0 (safe default)
-  ├─ if cmd_vel age > timeout    → throttle=0, steering=0 (watchdog)
+  ├─ if no cmd_vel received yet  → stop throttle, steering=0 (safe default)
+  ├─ if cmd_vel age > timeout    → stop throttle, steering=0 (watchdog)
   └─ else:
-       ├─ throttle  = clamp(linear.x  / max_speed,         -1, 1)
-       ├─ steering  = clamp(-angular.z / max_steering_rate, -1, 1)
-       └─ RoverThrottleSteeringSetpointType::update(throttle, steering)
+       ├─ out = map_cmd_vel(linear.x, angular.z, mapping_)   // rover_manual_mapping.hpp
+       └─ RoverThrottleSteeringSetpointType::update(out.throttle, out.steering)
 
 /cmd_vel callback  [any time, independent thread]
   └─ handleTwist() → store twist + timestamp under mutex
@@ -1836,33 +1831,36 @@ Lifecycle callbacks:
 
 ```
 onActivate()    → reset cmd_vel state (received=false, timed_out=false)
-onDeactivate()  → send zero setpoint immediately
+onDeactivate()  → send stop setpoint immediately
 ```
 
 ---
 
 ## 6. Retry Workaround — FMU Not Yet Available
 
-Because `waitForFMU` is one-shot, the node must be restarted if PX4 is not
-ready within 60 s. The recommended fix is a retry loop in `main()`:
+Because `waitForFMU` is one-shot, `main()` starts the node again when PX4 is not
+ready within 15 s:
 
 ```cpp
-// rover_manual_main.cpp
-while (rclcpp::ok()) {
+// rover_manual_main.cpp (abridged)
+while (true) {
+  rclcpp::init(argc, argv);
   try {
-    rclcpp::spin(
-      std::make_shared<px4_ros2::NodeWithMode<RoverManualMode>>(
-        "rover_manual_mode", true));
+    auto node = std::make_shared<px4_ros2::NodeWithMode<RoverManualMode>>(
+      "rover_manual_mode", true);
+    rclcpp::spin(node);
+    rclcpp::shutdown();
     break;                          // clean shutdown
   } catch (const px4_ros2::Exception & e) {
     RCLCPP_WARN(rclcpp::get_logger("rover_manual_main"),
-      "FMU not available (%s) — retrying in 5 s...", e.what());
-    rclcpp::sleep_for(std::chrono::seconds(5));
+      "FMU unavailable: %s — retrying in %lds...", e.what(), kRetryDelay.count());
+    rclcpp::shutdown();
+    std::this_thread::sleep_for(kRetryDelay);   // 5 s
   }
 }
 ```
 
-This keeps the 60 s FMU check (safety), but loops until PX4 comes online rather
+This keeps the 15 s FMU check (safety), but loops until PX4 comes online rather
 than exiting the process.
 
 ---
@@ -1874,7 +1872,7 @@ main()
  └─ NodeWithMode<RoverManualMode>
       ├─ RoverManualMode()           [ctor: params, /cmd_vel sub]
       └─ doRegister()
-           ├─ waitForFMU()           [blocks ≤60 s on /fmu/out/vehicle_status]
+           ├─ waitForFMU()           [blocks ≤15 s on /fmu/out/vehicle_status]
            ├─ compatibility check
            └─ registration service → PX4
                 └─ ── registered ──

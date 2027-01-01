@@ -183,6 +183,8 @@ ros2 launch px4_bringup px4_bringup.launch.py mode_type:=speed_steering enable_v
 ./scripts/start_px4_bringup_vo.sh --bridge --vo-bridge
 ```
 
+On the rover, every command that starts the manual mode node needs `reversible_drive:=true` (helper script: `--reversible-drive`); the default `mode_type:=all` and a `--bridge` without `--mode-type` both start it. Step 5 of the [Startup Sequence (Real Hardware)](docs/architecture/overview.md#startup-sequence-real-hardware) says why.
+
 ### Odometry Bridge
 
 `px4_vision_odom_node` converts `nav_msgs/Odometry` (ENU/FLU) to PX4 `VehicleOdometry` (NED/FRD). `px4_vehicle_odometry_node` does the inverse — PX4 EKF2 output back to ROS 2 frames for diagnostics. See [Architecture Overview](docs/architecture/overview.md) for the full coordinate conversion reference.
@@ -235,9 +237,6 @@ See [System Monitor Architecture](docs/architecture/system_monitor.md) and [Cont
 # With VINS-Fusion odometry instead of cuVSLAM:
 ./scripts/start_jetson_session.sh --depth-camera=d435i --vins-odom --with-telemetry
 
-# With T265 tracking camera (no VIO):
-./scripts/start_jetson_session.sh --depth-camera=d435i --t265 --with-telemetry
-
 # With T265 as odometry source (T265 internal VIO):
 ./scripts/start_jetson_session.sh --depth-camera=d435i --t265-odom --with-telemetry
 
@@ -253,9 +252,6 @@ See [System Monitor Architecture](docs/architecture/system_monitor.md) and [Cont
 
 # D435i + VINS-Fusion odometry + RTAB-Map
 ./scripts/start_ros2_nodes.sh --hw --depth-camera=d435i --vins-odom --rtabmap
-
-# D435i + T265 tracking + RTAB-Map (T265 internal VIO)
-./scripts/start_ros2_nodes.sh --hw --depth-camera=d435i --t265 --rtabmap
 
 # T265 as the odometry source (no external VIO)
 ./scripts/start_ros2_nodes.sh --hw --depth-camera=d435i --t265-odom --rtabmap
