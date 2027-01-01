@@ -1157,7 +1157,7 @@ PX4's EKF2 can fuse **external vision (EV)** data — odometry from Gazebo groun
 ┌──────────────────────────────────────────────────────────────────────┐
 │ PX4 Bridge Nodes (choose one)                                        │
 │                                                                      │
-│  px4_vision_odom.py (recommended XRCE bridge)                        │
+│  px4_vision_odom_node (recommended XRCE bridge)                      │
 │    /odom → TF2 lookup → ENU→NED + FLU→FRD                           │
 │         → /fmu/in/vehicle_visual_odometry (via XRCE-DDS)            │
 │                                                                      │
@@ -1165,9 +1165,9 @@ PX4's EKF2 can fuse **external vision (EV)** data — odometry from Gazebo groun
 │    /odom → MAVLink VISION_POSITION_ESTIMATE / ATT_POS_MOCAP          │
 │         → sent over serial or UDP (avoids XRCE-DDS contention)      │
 │                                                                      │
-│  (px4_odometry_node.py has been removed — prefer `px4_vision_odom.py` or `px4_mavlink_vpe.py`)
+│  (px4_odometry_node.py has been removed — prefer `px4_vision_odom_node` or `px4_mavlink_vpe.py`)
 │    /odom → TF2 lookup → ENU→NED + FLU→FRD                           │
-│         → /fmu/in/vehicle_visual_odometry (at 50 Hz, quality=100)    │
+│         → /fmu/in/vehicle_visual_odometry (at 10 Hz, quality=100)    │
 └──────────────┬───────────────────────────────────────────────────────┘
                │
                ▼
@@ -1417,7 +1417,7 @@ param set EKF2_EVA_NOISE 0.05
 param set EKF2_EV_ODOM_FRM 0
 ```
 
-**Bridge node requirement:** When using `EKF2_EV_CTRL = 9` (no velocity fusion), the bridge must still send position and orientation. Set the z-position and z-velocity fields to `NaN` in the `VehicleOdometry` message so EKF2 ignores them. The current `px4_vision_odom.py` sends all components — for strict 2D, modify it to set `position[2] = NaN` and `velocity[2] = NaN`.
+**Bridge node requirement:** When using `EKF2_EV_CTRL = 9` (no velocity fusion), the bridge must still send position and orientation. Set the z-position and z-velocity fields to `NaN` in the `VehicleOdometry` message so EKF2 ignores them. The current `px4_vision_odom_node` sends all components — for strict 2D, modify it to set `position[2] = NaN` and `velocity[2] = NaN`.
 
 ##### GPS + EV Dual-Fusion (Automatic Switching)
 
@@ -1492,13 +1492,13 @@ param set EKF2_EV_QMIN 1        # 0 = accept all; 1–100 = minimum quality
 
 #### 3. Bridge Node Selection
 
-The VO bridge node in `src/px4_bringup/scripts/`:
+The VO bridge node in `src/px4_bringup/src/`:
 
-| Node                 | Subscribes             | Publishes                         | Notes                                                           |
-| -------------------- | ---------------------- | --------------------------------- | --------------------------------------------------------------- |
-| `px4_vision_odom.py` | `/odom` (configurable) | `/fmu/in/vehicle_visual_odometry` | TF2 lookup, 50 Hz output timer, `quality=100`, proper variances |
+| Node                   | Subscribes             | Publishes                         | Notes                                                           |
+| ---------------------- | ---------------------- | --------------------------------- | --------------------------------------------------------------- |
+| `px4_vision_odom_node` | `/odom` (configurable) | `/fmu/in/vehicle_visual_odometry` | TF2 lookup, 10 Hz output timer, `quality=100`, fixed variances |
 
-> **Note:** `px4_odometry_node.py` has been removed. Use `px4_vision_odom.py` exclusively — it publishes to `vehicle_visual_odometry` (the standard EV input), uses TF2 for accurate transforms, publishes at a fixed 50 Hz rate, and sets proper variance values.
+> **Note:** `px4_odometry_node.py` has been removed. Use `px4_vision_odom_node` exclusively — it publishes to `vehicle_visual_odometry` (the standard EV input), uses TF2 for accurate transforms, publishes at a fixed 10 Hz rate, and sets fixed variance values.
 
 #### 4. Launch Configuration
 
@@ -1652,7 +1652,7 @@ If any of these fail, see the **Troubleshooting** table below.
 | ------------------ | ---------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------- |
 | Odometry source    | Gazebo `OdometryPublisher` → `/ackermann/odom` | RTAB-Map 2D → `robot_localization` → `/odometry/filtered` | RTAB-Map 3D → `robot_localization` → `/odometry/filtered` |
 | Bridge input topic | `/odom` or `/ackermann/odom`                   | `/odometry/filtered`                                      | `/odometry/filtered`                                      |
-| Bridge node        | `px4_vision_odom.py`                           | `px4_vision_odom.py`                                      | `px4_vision_odom.py`                                      |
+| Bridge node        | `px4_vision_odom_node`                         | `px4_vision_odom_node`                                    | `px4_vision_odom_node`                                    |
 | `EKF2_EV_CTRL`     | `15` (all)                                     | `9` (hpos + yaw)                                          | `15` (all)                                                |
 | `EKF2_HGT_REF`     | `3` (vision)                                   | `0` (baro) or `1` (GPS)                                   | `3` (vision)                                              |
 | PX4 EV noise       | Low (`0.01`) — Gazebo is ground truth          | Higher (`0.05–0.1`) — real sensors have noise             | Higher (`0.05–0.1`)                                       |

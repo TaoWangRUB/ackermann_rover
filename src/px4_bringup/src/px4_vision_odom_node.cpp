@@ -1,9 +1,8 @@
 /**
  * px4_vision_odom_node.cpp
  *
- * C++ replacement for px4_vision_odom.py — converts ROS nav_msgs/Odometry
- * (ENU/FLU) to PX4 VehicleOdometry (NED/FRD) for the EKF2 visual-inertial
- * fusion pipeline.
+ * Converts ROS nav_msgs/Odometry (ENU/FLU) to PX4 VehicleOdometry (NED/FRD)
+ * for the EKF2 visual-inertial fusion pipeline.
  *
  * Pipeline (lazy conversion — convert only at publish time):
  *   1. Subscribe to odom topic, stash latest message (no math in callback).

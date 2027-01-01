@@ -28,17 +28,15 @@ Use this skill for any task in this repository. Start by reading [references/pro
 - `control_center` is the host-side base-station subsystem. It consumes `rover_monitor` telemetry over MQTT/Protobuf, serves a FastAPI + React dashboard, stores history in InfluxDB, gates outbound commands, and tracks command ACKs.
 - `scripts/` is a first-class operational layer, not just miscellaneous helpers. `scripts/lib/dc.sh` normalizes Compose usage, and the `start_*`, `stop_all.sh`, `verify_*`, and test scripts encode the canonical launch, tmux-session, and smoke-test workflows.
 - When deciding how to reproduce, launch, build, verify, or tear down the stack, prefer the existing script in `scripts/` first and fall back to raw commands only when no script covers the workflow.
-- `ackermann_control` and `safety` are small focused nodes with their own parameters and tests.
 
 ## Read These First For Common Task Types
 
 - Launch orchestration, topics, TF, startup ordering: `docs/architecture/overview.md`, `docs/architecture/interfaces.md`, `docs/architecture/node_graph.md`
 - PX4 mode or odometry bridge work: `docs/architecture/px4_overview.md`, `docs/decisions/ADR-004-rover-manual-mode.md`, `docs/decisions/ADR-005-rover-speed-steering-mode.md`, `docs/decisions/ADR-006-rover-speed-attitude-mode.md`, `docs/decisions/ADR-008-px4-odometry-frames.md`
 - Gazebo / ros2_control joint behavior: `docs/decisions/ADR-007-steering-joint-control.md`
-- Nav2 behavior and tuning: `docs/architecture/nav2_overview.md`, `docs/decisions/ADR-002-nav2.md`
+- Nav2 behavior and tuning: `docs/architecture/nav2_overview.md`
 - Host-side monitoring and command flows: `docs/architecture/control_center.md`, `docs/architecture/system_monitor.md`
 - Operational entrypoints and smoke tests: `scripts/lib/dc.sh`, `scripts/start_ros2_nodes.sh`, `scripts/start_px4_sitl.sh`, `scripts/start_microxrce_agent.sh`, `scripts/start_px4_bringup_vo.sh`, `scripts/start_host_session.sh`, `scripts/start_system_monitor_session.sh`, `scripts/test_control_center.sh`, `scripts/verify_agent_work.sh`
-- Safety expectations: `docs/requirements/safety.md`, `docs/decisions/ADR-003-safety.md`
 
 ## Debugging Defaults
 

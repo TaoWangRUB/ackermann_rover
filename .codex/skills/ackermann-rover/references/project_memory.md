@@ -49,10 +49,6 @@
   - `docker-compose.yaml` starts Mosquitto, InfluxDB, and the Control Center app on the host network.
   - `ui/src/App.jsx` is the React dashboard for health panels, alerts, drive controls, and command history.
   - Operational contract: it pairs with `src/rover_monitor` over MQTT/Protobuf topics such as `rover/health/#`, `rover/alerts`, and `rover/cmd/ack`.
-- `src/ackermann_control`
-  - Converts `/cmd_vel` into `ackermann_msgs/AckermannDriveStamped`.
-- `src/safety`
-  - Hosts the safety watchdog node and its tests.
 
 ## Scripts Layer
 
@@ -153,7 +149,7 @@
 ## Known Repo Conventions
 
 - The repo documentation is already structured for durable context:
-  - `docs/context/` for assumptions and constraints
+  - `docs/context/` for the project context
   - `docs/architecture/` for nodes, topics, and subsystem behavior
   - `docs/decisions/` for ADRs that should be read before changing interfaces
 - Many practical workflows live in shell scripts and tmux sessions rather than only in ROS launch files, so repo understanding is incomplete unless `scripts/` is inspected alongside `src/` and `docs/`.

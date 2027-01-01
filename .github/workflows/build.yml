@@ -5,47 +5,8 @@ on:
   pull_request:
 
 jobs:
-  lint:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          submodules: false
-
-      - name: Install the ROS 2 apt source
-        uses: ./.github/actions/ros-apt-source
-
-      - name: Setup ROS 2 Jazzy
-        uses: ros-tooling/setup-ros@v0.7
-        with:
-          required-ros-distributions: jazzy
-
-      - name: Install lint dependencies
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y ros-jazzy-ament-cpplint cppcheck
-
-      - name: Run cpplint (ament)
-        shell: bash
-        run: |
-          set -eo pipefail
-          source /opt/ros/jazzy/setup.bash
-          ament_cpplint src/ackermann_control src/safety
-
-      - name: Run cppcheck static analysis
-        shell: bash
-        run: |
-          set -euo pipefail
-          cppcheck --enable=warning,performance,style --std=c++17 --error-exitcode=1 \
-            src/ackermann_control/src \
-            src/safety/src
-
   build:
     runs-on: ubuntu-24.04
-    needs: lint
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -79,7 +40,7 @@ jobs:
           rosdep update
           rosdep install --from-paths src --ignore-src --rosdistro jazzy -y
 
-      - name: Build and test
+      - name: Build
         shell: bash
         run: |
           set -eo pipefail
@@ -99,17 +60,13 @@ jobs:
           # because it calls ament_index_get_resource() at configure time).
           colcon build --symlink-install "${COLCON_SKIP_ARGS[@]}" --packages-select px4_ros2_cpp
           source install/setup.bash
-          # Stage 2: Build the project's own packages (and remaining
+          # Stage 3: Build the project's own packages (and remaining
           # deps).  Skips unneeded examples from the
           # px4-ros2-interface-lib submodule.
           colcon build --symlink-install "${COLCON_SKIP_ARGS[@]}" --packages-up-to \
-            ackermann_control \
-            safety \
             px4_bringup \
             robot_bringup \
             ackermann_nav2_bringup \
             rtabmap_bringup \
             cuvslam_bringup \
             description_robot
-          colcon test --event-handlers console_direct+ --packages-select ackermann_control safety
-          colcon test-result --verbose

@@ -104,9 +104,8 @@ row() {  # row STEP RESULT: the summary table has STEP with RESULT
     if grep -Eq "^  $1 +(gating|advisory) +$2" <<< "${OUT}"; then ok "row ${1} ${2}"; else bad "no row ${1} ${2}"; fi
 }
 # Lint calls as the script makes them (gating lists start with these dirs).
-CMAKE_GATING='ament_lint_cmake src/ackermann_control'
+CMAKE_GATING='ament_lint_cmake src/description_robot'
 FLAKE8_GATING='ament_flake8 src/cuvslam_bringup$'
-CPPLINT_GATING='ament_cpplint src/ackermann_control src/safety$'
 FLAKE8_ADVISORY='ament_flake8 scripts tools'
 
 echo "== everything passes -> exit 0, verdict PASS, container left running"
@@ -119,7 +118,7 @@ row patches PASS; row build PASS; row "unit tests" PASS; row simulator PASS
 row 'lint lint_cmake \(gating\)' PASS; row 'lint flake8 \(advisory\)' PASS
 called '^apply_vins_fusion_patch $'; called '^apply_px4_ros2_patch $'
 called 'colcon build .*--packages-up-to px4_ros2_cpp'
-called 'colcon build .*--packages-up-to ackermann_control safety px4_bringup robot_bringup ackermann_nav2_bringup rtabmap_bringup cuvslam_bringup description_robot realsense_camera_bringup rover_monitor driving_scenarios'
+called 'colcon build .*--packages-up-to px4_bringup robot_bringup ackermann_nav2_bringup rtabmap_bringup cuvslam_bringup description_robot realsense_camera_bringup rover_monitor driving_scenarios'
 called 'source /opt/ros/\$\{ROS_DISTRO\}/setup.bash'
 not_called 'jazzy/setup.bash'
 called 'colcon test .*--return-code-on-test-failure --packages-select ackermann_nav2_bringup course_map driving_scenarios frenet_pursuit_controller px4_bringup realsense_camera_bringup robot_bringup rover_monitor && colcon test-result --verbose'
@@ -156,11 +155,11 @@ run_verify
 expect_rc 1
 expect_line '^VERDICT: FAIL: gating step\(s\) failed: patches\. The work is not verified\.'
 row patches FAIL; row build "NOT RUN"; row "unit tests" "NOT RUN"; row simulator "NOT RUN"
-row 'lint cpplint \(gating\)' PASS
+row 'lint cpplint \(advisory\)' PASS
 not_called 'colcon build'; not_called 'start_sim_session'
 
 echo "== the build fails -> exit 1, tests and simulator NOT RUN, lint runs"
-reset; export FAKE_FAIL='colcon build .*--packages-up-to ackermann_control'
+reset; export FAKE_FAIL='colcon build .*--packages-up-to px4_bringup'
 run_verify
 expect_rc 1
 expect_line '^VERDICT: FAIL: gating step\(s\) failed: build\.'
@@ -204,11 +203,11 @@ expect_rc 1
 expect_line '^VERDICT: FAIL: gating step\(s\) failed: lint flake8 \(gating\)\.'
 row 'lint flake8 \(gating\)' FAIL; row 'lint flake8 \(advisory\)' PASS
 
-echo "== cpplint gating fails too -> both named"
-reset; export FAKE_FAIL="${CPPLINT_GATING}|${CMAKE_GATING}"
+echo "== two gating lints fail -> both named"
+reset; export FAKE_FAIL="${FLAKE8_GATING}|${CMAKE_GATING}"
 run_verify
 expect_rc 1
-expect_line '^VERDICT: FAIL: gating step\(s\) failed: lint lint_cmake \(gating\), lint cpplint \(gating\)\.'
+expect_line '^VERDICT: FAIL: gating step\(s\) failed: lint lint_cmake \(gating\), lint flake8 \(gating\)\.'
 
 echo "== an advisory lint fails -> exit 0, the table shows it"
 reset; export FAKE_FAIL="${FLAKE8_ADVISORY}"
