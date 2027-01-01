@@ -13,7 +13,7 @@
 #
 # Usage:
 #   ./scripts/start_camera_px4_test_session.sh                                         # defaults
-#   ./scripts/start_camera_px4_test_session.sh --depth-camera=d435i --t265 --rtabmap   # pass flags to ROS 2 nodes
+#   ./scripts/start_camera_px4_test_session.sh --depth-camera=d435i --t265-odom --rtabmap   # pass flags to ROS 2 nodes
 #   ./scripts/start_camera_px4_test_session.sh --no-verify                             # skip verification pane
 #
 # The Micro-XRCE-DDS Agent starts first. ROS 2 nodes start after a short

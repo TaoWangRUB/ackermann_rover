@@ -74,7 +74,7 @@ The `scripts/` directory provides wrapper scripts that handle container entry an
 ./scripts/start_ros2_nodes.sh --rtabmap --nav2
 
 # Launch hardware stack (D435i + T265 + RTAB-Map)
-./scripts/start_ros2_nodes.sh --hw --depth-camera=d435i --t265 --rtabmap
+./scripts/start_ros2_nodes.sh --hw --depth-camera=d435i --t265-odom --rtabmap
 
 # Launch with cuVSLAM odometry
 ./scripts/start_ros2_nodes.sh --hw --depth-camera=d435i --cuvslam-odom --rtabmap
