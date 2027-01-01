@@ -9,15 +9,15 @@ ros_distro: jazzy
 ---
 ## Gazebo ↔ ROS 2 Bridge
 
-`description_robot/launch/gazebo_bringup.launch.py` launches `ros_gz_bridge parameter_bridge` so Gazebo topics land directly on the ROS graph. All entities are prefixed with `ackermann` to simplify multi-robot simulation.
+`description_robot/launch/gazebo_bringup.launch.py` launches `ros_gz_bridge parameter_bridge` so Gazebo topics land directly on the ROS graph. The depth camera's topics are prefixed with the camera's name (`depth_camera:=l515`, the default, or `d435i`).
 
 | Gazebo Topic | ROS 2 Topic | ROS Type | Notes |
 | --- | --- | --- | --- |
-| `/world/default/clock` | `/clock` | rosgraph_msgs/msg/Clock | Drives `use_sim_time` for every node in `robot_bringup` |
-| `/ackermann/depth_camera/image` | `/ackermann/depth_camera/image` | sensor_msgs/msg/Image | RGB stream processed by `rgbd_sync` |
-| `/ackermann/depth_camera/depth_image` | `/ackermann/depth_camera/depth_image` | sensor_msgs/msg/Image | Registered depth image |
-| `/ackermann/depth_camera/camera_info` | `/ackermann/depth_camera/camera_info` | sensor_msgs/msg/CameraInfo | Shared by RGB, depth, and laserscan nodes |
-| `/l515/imu/raw` | `/l515/imu/raw` | sensor_msgs/msg/Imu | Raw IMU prior to frame alignment |
+| `/clock` | `/clock` | rosgraph_msgs/msg/Clock | Drives `use_sim_time` for every node in `robot_bringup` |
+| `/<depth_camera>/image` | `/<depth_camera>/image` | sensor_msgs/msg/Image | RGB stream processed by `rgbd_sync` |
+| `/<depth_camera>/depth_image` | `/<depth_camera>/depth_image` | sensor_msgs/msg/Image | Registered depth image |
+| `/<depth_camera>/camera_info` | `/<depth_camera>/camera_info` | sensor_msgs/msg/CameraInfo | Shared by RGB, depth, and laserscan nodes |
+| `/<depth_camera>/imu/raw` | `/<depth_camera>/imu/raw` | sensor_msgs/msg/Imu | Raw camera IMU; in simulation the monitor's camera probe reads it, nothing else does |
 | `/rplidar/scan` | `/rplidar/scan` | sensor_msgs/msg/LaserScan | Alternative/backup planar scan |
 | `/ackermann/odom` | `/ackermann/odom` | nav_msgs/msg/Odometry | Ground-truth odom used for validation only |
 
@@ -27,29 +27,25 @@ Resource paths (`GZ_SIM_RESOURCE_PATH`, etc.) are extended so Gazebo can discove
 
 | Node | Input Topic(s) | Output Topic(s) | Type(s) | Purpose |
 | --- | --- | --- | --- | --- |
-| `rgbd_sync` (`rtabmap_sync`) | `/ackermann/depth_camera/image`, `/ackermann/depth_camera/depth_image`, `/ackermann/depth_camera/camera_info` | `/rgb/image`, `/depth/image`, `/rgb/camera_info`, `/depth/camera_info` | sensor_msgs/msg/Image, sensor_msgs/msg/CameraInfo | Provides tightly time-synchronized RGB-D streams |
-| `depthimage_to_laserscan` | `/ackermann/depth_camera/depth_image`, `/ackermann/depth_camera/camera_info` | `/scan` | sensor_msgs/msg/LaserScan | Generates planar scan for ICP odom or redundant sensing |
-| `imu_transformer` | `/l515/imu/raw` (from Gazebo) | `/l515/imu/raw_transformed` | sensor_msgs/msg/Imu | Transforms raw Gazebo IMU data into a frame aligned with `ackermann/base_link` |
-| `imu_filter_madgwick` | `/l515/imu/raw_transformed` | `/imu/data` | sensor_msgs/msg/Imu | Filters transformed IMU data and outputs orientation + angular velocity to `/imu/data` for downstream nodes (e.g. EKF) |
+| `rgbd_sync` (`rtabmap_sync`) | `/<depth_camera>/image`, `/<depth_camera>/depth_image`, `/<depth_camera>/camera_info` (rover: `<depth_camera>/color/image_raw`, `<depth_camera>/aligned_depth_to_color/image_raw`, `<depth_camera>/color/camera_info`) | `/rgbd_image` | rtabmap_msgs/msg/RGBDImage | Provides tightly time-synchronized RGB-D streams |
+| `rgbd_to_scan` (`depthimage_to_laserscan`) | `/<depth_camera>/depth_image`, `/<depth_camera>/camera_info` (rover: `<depth_camera>/depth/image_rect_raw`, `<depth_camera>/depth/camera_info`) | `/scan` | sensor_msgs/msg/LaserScan | Planar scan for RTAB-Map, the Nav2 costmaps and the collision monitor |
 
 ## RTAB-Map & State Estimation Interfaces
 
 | Topic | Direction | Type | Producer | Notes |
 | --- | --- | --- | --- | --- |
-| `/vo_odom` | out | nav_msgs/msg/Odometry | `rtabmap_odom` (RGB-D) | Selected when `vision=true` |
-| `/icp_odom` | out | nav_msgs/msg/Odometry | `rtabmap_odom` (ICP) | Selected when `vision=false` |
-| `/odometry/filtered` | out | nav_msgs/msg/Odometry | `robot_localization` | Primary odom for Nav2 and RTAB-Map |
-| `/rtabmap/odom` | out | nav_msgs/msg/Odometry | `rtabmap_slam` | Pose in `map` frame (SLAM mode) |
-| `/rtabmap/mapData`, `/rtabmap/mapGraph`, `/rtabmap/mapPath` | out | rtabmap_msgs/msg/Map* | `rtabmap_slam` | Graph + occupancy data |
-| `/tf`, `/tf_static` | out | tf2_msgs/msg/TFMessage | `robot_state_publisher`, RTAB-Map | TF tree linking `map` → `odom` → `ackermann/base_link` |
-| `/rtabmap/goal` | in | geometry_msgs/msg/PoseStamped | Mission manager | Optional localization goal reset |
-| `/odom` | in | nav_msgs/msg/Odometry | RTAB-Map | Remaps to `/odometry/filtered` during SLAM |
-| `/imu/data` | in | sensor_msgs/msg/Imu | RTAB-Map + EKF | Orientation constraints |
-| `/scan` | in | sensor_msgs/msg/LaserScan | RTAB-Map | Only used when in ICP mode |
+| `/t265/odom_base`, `/vins_odom`, `/cuvslam_odom` or `/cuvslam_rgbd_odom` | in | nav_msgs/msg/Odometry | T265, VINS-Fusion, cuVSLAM (through `odom_tf_relay`) | The selected odometry source, read by RTAB-Map |
+| `/map`, `/mapData`, `/mapGraph`, `/mapPath` | out | nav_msgs/msg/OccupancyGrid, rtabmap_msgs/msg/MapData, rtabmap_msgs/msg/MapGraph, nav_msgs/msg/Path | `rtabmap_slam` | Occupancy grid, graph data and path |
+| `/tf`, `/tf_static` | out | tf2_msgs/msg/TFMessage | `robot_state_publisher`, `odom_tf_relay`, RTAB-Map | TF tree linking `map` → `odom` → `ackermann/base_link` |
+| `/goal` | in | geometry_msgs/msg/PoseStamped | Mission manager | Optional localization goal reset |
+| `/odom` | in | nav_msgs/msg/Odometry | RTAB-Map | Remapped to the selected odometry source's topic |
+| `/imu/data` | in | sensor_msgs/msg/Imu | RTAB-Map | RTAB-Map's `imu` input is remapped here; nothing in the stack publishes it |
+| `/scan` | in | sensor_msgs/msg/LaserScan | RTAB-Map | Subscribed in every mode |
 
 Launch arguments:
 
-- `vision` toggles between `/vo_odom` (RGB-D) and `/icp_odom` (ICP).
+- `use_t265_odom`, `use_vins_odom`, `use_cuvslam_odom`, `use_rgbd_odom` select the odometry source. In simulation the T265 is used when none is set; on the rover one has to be set.
+- `vision` (default `true`) runs `depthimage_to_laserscan`. With no odometry source it also selects which of `/vo_odom` or `/icp_odom` RTAB-Map waits for; nothing publishes either.
 - `localization` switches RTAB-Map to localization-only mode (no new nodes in the map graph).
 - `rtabmap_viz` gates the visualization client for debugging.
 
@@ -57,20 +53,21 @@ Launch arguments:
 
 | Topic | Producer → Consumer | Type | Notes |
 | --- | --- | --- | --- |
-| `/cmd_vel_nav` | Nav2 (Behavior & Controller Server) → Velocity Smoother | geometry_msgs/msg/Twist | Raw velocity commands generated by Nav2 |
-| `/cmd_vel_smoothed` | Velocity Smoother → Collision Monitor | geometry_msgs/msg/Twist | Smoothed velocity commands |
-| `/cmd_vel` | Collision Monitor / Docking → ackermann_steering_controller | geometry_msgs/msg/Twist | Final velocity commands sent to the steering controller |
+| `/cmd_vel_nav` | Nav2 (Behavior & Controller Server) → Velocity Smoother | geometry_msgs/msg/TwistStamped | Raw velocity commands generated by Nav2 |
+| `/cmd_vel_smoothed` | Velocity Smoother → Collision Monitor | geometry_msgs/msg/TwistStamped | Smoothed velocity commands |
+| `/cmd_vel` | Collision Monitor → `ackermann_steering_controller` or `px4_bringup` mode nodes | geometry_msgs/msg/TwistStamped | Final velocity commands; with `drive_mode:=manual` (default) `monitor_steering_adapter` sits around the Collision Monitor |
+| `/t265/odom_base` | T265 relay → Nav2 | nav_msgs/msg/Odometry | Nav2's `odom` input |
 
 ## PX4 DDS Bridge Interfaces
 
-The `px4_bringup` package provides four C++ custom flight modes (via `px4_ros2_interface_lib`) and the C++ odometry bridges `px4_vision_odom_node` (vision odometry to PX4) and `px4_vehicle_odometry_node` (PX4 odometry back to ROS 2). Two vision bridge options are supported: the XRCE-based `px4_vision_odom_node` or the MAVLink-based `px4_mavlink_vpe.py`. All C++ modes communicate with PX4 over Micro-XRCE-DDS; the MAVLink bridge uses a separate MAVLink link.
+The `px4_bringup` package provides five C++ custom flight modes (four rover modes and offboard trajectory, via `px4_ros2_interface_lib`) and the C++ odometry bridges `px4_vision_odom_node` (vision odometry to PX4) and `px4_vehicle_odometry_node` (PX4 odometry back to ROS 2). Two vision bridge options are supported: the XRCE-based `px4_vision_odom_node` or the MAVLink-based `px4_mavlink_vpe.py`. All C++ modes communicate with PX4 over Micro-XRCE-DDS; the MAVLink bridge uses a separate MAVLink link.
 
 ### Input Topics (ROS 2 → PX4)
 
 | Topic | Type | Consumer | Description |
 |---|---|---|---|
-| `/cmd_vel` | `geometry_msgs/msg/Twist` | All 4 C++ mode nodes | Velocity command from Nav2 (body FLU) |
-| `/odom` | `nav_msgs/msg/Odometry` | `px4_vision_odom_node` | Fused odometry (ENU/FLU), converted to NED/FRD for PX4 EKF |
+| `/cmd_vel` | `geometry_msgs/msg/TwistStamped` (`offboard_trajectory_mode`: `Twist`) | The 5 C++ mode nodes | Velocity command from Nav2 (body FLU). `offboard_trajectory_mode` subscribes with `Twist` while Nav2 publishes `TwistStamped`, so it receives nothing from Nav2 |
+| `/t265/odom_base` (`odom_topic` argument) | `nav_msgs/msg/Odometry` | `px4_vision_odom_node` | Odometry (ENU/FLU), converted to NED/FRD for PX4 EKF2 |
 
 ### Output Topics (to PX4 via DDS)
 
@@ -89,7 +86,7 @@ The `px4_bringup` package provides four C++ custom flight modes (via `px4_ros2_i
 | Topic | Type | Consumer | Description |
 |---|---|---|---|
 | `/fmu/out/vehicle_status_v2` | `px4_msgs/msg/VehicleStatus` | Mode nodes | Navigation state, arming state, `valid_nav_states_mask` |
-| `/fmu/out/vehicle_odometry` | `px4_msgs/msg/VehicleOdometry` | Diagnostics | EKF2 fused odometry output |
+| `/fmu/out/vehicle_odometry` | `px4_msgs/msg/VehicleOdometry` | `px4_vehicle_odometry_node` | EKF2 fused odometry output |
 | `/fmu/out/register_ext_component_reply_v1` | `px4_msgs/msg/RegisterExtComponentReply` | Mode nodes | External mode registration handshake |
 | `/fmu/out/arming_check_request_v1` | `px4_msgs/msg/ArmingCheckRequest` | Mode nodes | Arming check callbacks |
 | `/fmu/out/failsafe_flags` | `px4_msgs/msg/FailsafeFlags` | Mode nodes | Failsafe state |
@@ -114,5 +111,5 @@ Bridge parameters are in `config/px4_bridge.yaml`.
 ## Simulation ↔ Hardware Switches
 
 - `use_sim_time` parameter toggled globally by `robot_bringup`.
-- Sensor interfaces remain identical between Gazebo and hardware; replace Gazebo plugins with hardware drivers that publish on the same `/ackermann/*`, `/l515/imu/raw`, `/scan` topics.
-- DDS bridge selects SITL vs hardware endpoints via `config/px4_bridge.yaml` parameter file.
+- Camera topic names differ between Gazebo and hardware; `robot_bringup` picks them by `use_gazebo`. `/scan` is the same in both.
+- The DDS link is chosen when the agent is started: UDP for SITL, `start_microxrce_agent.sh --serial` on hardware.
