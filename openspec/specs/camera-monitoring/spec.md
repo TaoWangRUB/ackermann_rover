@@ -1,7 +1,8 @@
 # camera-monitoring Specification
 
 ## Purpose
-TBD - created by archiving change system-monitor. Update Purpose after archive.
+Watches the rover's RealSense camera: connection, frame timing, depth quality and rate and the IMU
+stream, and publishes the result as the camera status.
 ## Requirements
 ### Requirement: Camera device liveness detection
 The cam_probe component SHALL detect RealSense camera connection state by monitoring the librealsense `rs2::context` device list and ROS 2 topic activity.

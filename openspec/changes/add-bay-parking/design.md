@@ -13,7 +13,7 @@ says so; the decisions are left as written for the parts still to come.
 | D5 controller | As designed: `ParkPath` = Regulated Pure Pursuit, 0.30 m/s, look-ahead 0.20 m, `allow_reversing`, collision detection on the local costmap; velocity smoother and collision monitor in the path as before. Changed: `park_goal_checker` is the package's own `StopDistanceGoalChecker` since 2026-12-19 (Nav2's `PositionGoalChecker` with 0.08 m before; why: Open points). Position only, the heading is judged by D6. A part ends when base_link is within 0.018 m + |v| x 0.207 s of the part's last pose, |v| the linear speed of the odometry twist that Nav2's controller server passes to its goal checker (`odom_topic` /odom, remapped to `/t265/odom_base` by `nav2_bringup.launch.py`) [code]. 0.207 s is the run-on after a stop from 0.30 m/s, 0.062 m (px4brake, `nav2_params_sim_speed.yaml`) [measured], divided by that speed [arithmetic]: a part driven at 0.30 m/s ends 0.080 m before its last pose, as with the 0.08 m before, and a part the rover has not got up to speed on ends closer to it, meant to be where the rover comes to rest; at standstill 0.018 m; a speed that is not finite counts as 0. Stateful as before (once reached it stays reached until the next path). The run-on is taken as proportional to the speed [choice]; below 0.30 m/s it is measured once only, and above this rule: ended at 0.115 m/s while still accelerating, the rover ran on 0.035 m against the 0.024 m the rule assumes (the run in Open points), so a short part may end beyond its last pose rather than before it. Unit tests `test_stop_distance_goal_checker` and `_plugin` (loaded by name as the controller server loads it); the overlay keeps the plugin name, so the tree is unchanged. And the path is driven in two FollowPath calls split at the cusp (a goal checker on the whole path ended the reverse part where it passes near the parked pose). A 1 s wait before planning and before the judge. |
 | D6 judge | `ParkedInBay` with the scenario files' limits (perpendicular 0.123 / 0.082 m / 22 deg since the half width 0.108 m, 0.103 m / 28 deg before; parallel 0.17 / 0.052 m / 13 deg, 0.073 m / 19 deg before), no estimate margin; outside: error 95 with the numbers. No second attempt (correction move: not in this round). |
 | D7 | Nothing built beyond D5. |
-| D8 leaving | Not built. A goal sent while the rover stands in a bay is driven by the lane part as before (FollowLane cannot back out). |
+| D8 leaving | Not built. A goal sent while the rover stands in a bay is driven by the lane part as before (FollowLane cannot back out). Built since: `BayExit` (the "As built" block of 2026-12-28 below, tasks.md 7.1). |
 | D9 tree | `navigate_to_pose_on_lanes_parking_reversible.xml`: the lane tree with `BayGoal` in its route sequence (route to `lane_goal`), then `Precondition bay_id != ''`: wait, `BayParkingPath`, FollowPath(ParkPath), the part after the cusp if any, wait, `ParkedInBay`. A lane goal runs exactly as in the lane tree (the lane trees' unit tests run on it too). Error codes in `bay_parking_error_code` / `_msg`. |
 | D10 switch | `bay_parking` launch argument of `nav2_bringup.launch.py` and `robot_bringup.launch.py`, default false: the same trees and parameters for every node (launch test). True needs a route graph with `lane_map.json` beside it, `lane_controller:=frenet`, `reversible_drive:=true`, `drive_mode:=speed_rate` and no `bt_xml`, else the launch stops with the reason. `start_sim_session.sh --bay-parking`, `BAY_PARKING` in `session.env`. No `session: bay_parking` key for scenarios (a scenario run uses the running session; `run_scenario.sh --fresh` would start one without bay parking). |
 | D11 runner | The lane guard does not apply while base_link is inside the polygon of the bay the act's goal lies in (not a zone). The scenario files are unchanged. |
@@ -40,6 +40,7 @@ driven backward). The heading at the stop is the part of the last arc the goal c
 the 8 runs (0.37 to 0.39; laptop on a 43 W charger, CPU clamped); `sim_doctor.sh` after each run
 ended without FAIL. With bay parking on, `lane_keep_lap_sim` (acc5) and `pass_box_on_straight`
 PASS once each. Not run: the scenarios of D11 items 3 to 5, `--all`, anything on the rover.
+(Items 3 to 5 were run since, and `--all` on 2026-12-29, tasks.md 8.1; on the rover still nothing.)
 
 As built (2026-12-26; unit tests, and one simulator run per scenario, listed after this block):
 - D11 item 3, occupied bay. Before the rover leaves the lane, the whole path into the bay
@@ -67,7 +68,7 @@ As built (2026-12-26; unit tests, and one simulator run per scenario, listed aft
     Out of the bay: the largest error seen, rounded up, not a share of the cycles. The six recorded
     ways out of A2 run wide to one side each time, with a peak of 23.7 to 26.4 mm and up to 5.9 deg
     (`artifacts/ai/open-tasks-sim/wp2e/exit_errors.txt`). Until 2026-12-29 it was 25 mm and 3 deg,
-    which every one of them left at some moment. No simulator run with the new value yet.
+    which every one of them left at some moment. Run since, 2026-12-29: `park_and_leave` PASS in the suite of tasks.md 8.1.
   - What keeping the allowance tests: nine combinations, 0 and +- the limits across and in heading,
     at the path's own poses, 0.02 m apart (code). It does not say that every state inside the
     allowance is free: in a desk sample of 150 kept ways into A2 with at most 0.06 m of room, 62 had
@@ -185,12 +186,15 @@ factor is the run's own; `artifacts/ai/close-open-tasks/bay/sim/`):
   contact); 0.37 with the CPU clamped. Open.
 - D11 item 5, `park_and_leave` FAIL: parked in A2 at 15.5 deg, then the goal out of the bay was
   refused with 94 (best clearance -0.013 m after one reverse arc), nothing moved; 0.50. Open.
-- D11 item 6: not run. Item 7, with `bay_parking` false on the final tree at the rover's speed
+- D11 item 6: not run (run since, 2026-12-29, tasks.md 8.1). Item 7, with `bay_parking` false on the final tree at the rover's speed
   profile: `drive_and_stop` PASS (0.59), `lane_keep_lap` PASS (0.55), the lane tree in the launch
   log.
 - D11 item 8: ackermann_nav2_bringup 283 tests, driving_scenarios 545, course_map 342, 0 failures.
 So the change is not done: items 4 (the perpendicular bay) and 5 fail, item 6 is not run. The open
 choices are in tasks.md 7.1.
+(As of 2026-12-26. Since then: `park_and_leave` 3 of 3 PASS (tasks.md 7.1), `park_beside_parked`
+asks for the refusal (the user's decision, 2026-12-29), `--all` was run (8.1). Open now are
+tasks.md 1.4, 2.1, 2.2 and 8.1.)
 
 As built (2026-12-28; unit tests and desk checks at that date, the simulator runs since are in
 tasks.md 6.4 and 7.1; numbers and scripts in
@@ -761,7 +765,7 @@ requires, when the files are written.
 ## Open points (for the lead)
 
 - Leaving a bay (D8) in this change, as proposed, or as its own change with a rule that
-  refuses goals from inside a bay until then.
+  refuses goals from inside a bay until then. Settled: built in this change (tasks.md 7.1).
 - Nose in with a reverse arc first (As built, D3, since 2026-12-19): `park_nose_in`'s
   `backward_m` is now 0.149 m (A2's planned 0.086 m plus the run-on 0.062 m after a stop from
   0.30 m/s that `park_goal_checker`'s comment cites), was 0.02 m ("nose in needs no

@@ -1,7 +1,8 @@
 # control-center Specification
 
 ## Purpose
-TBD - created by archiving change system-monitor. Update Purpose after archive.
+The operator station: it receives the telemetry of the rovers, stores it, raises alerts, shows a
+web dashboard and sends commands through the safety gate.
 ## Requirements
 ### Requirement: Async MQTT subscription
 The mqtt_receiver SHALL maintain a single `paho.mqtt.client` connection to the Mosquitto broker, subscribing to all `rover/#` topics. It SHALL deserialize Protobuf payloads and emit typed events onto the internal asyncio event bus via `loop.call_soon_threadsafe`.
@@ -349,4 +350,11 @@ another rover.
 #### Scenario: Report for one rover
 - **WHEN** `POST /api/hw_mode?rover=a` reports `px4: mock`
 - **THEN** `GET /api/hw_mode?rover=a` SHALL return it and `GET /api/hw_mode?rover=b` SHALL NOT
+
+### Requirement: Note while the course position is unknown
+While the rover holds a course map but has no position on it, the ego view's note SHALL say that the position is not known yet and that the rover needs a start place or an initial pose, or, with `course_start` `auto`, has to be switched on where it was switched off. It SHALL NOT say that the rover finds its position by looking for markers.
+
+#### Scenario: Course held, position unknown
+- **WHEN** the ego state carries a course map and no valid pose in its frame
+- **THEN** the note SHALL start with `Position on the course not known yet:` and SHALL NOT contain the word `markers`
 

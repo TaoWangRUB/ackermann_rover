@@ -526,7 +526,8 @@ speed about 0.46 m/s below the command, and at a zero speed the steering is 0: i
 F2 laps 0.052-0.062 m outward in the last metre of the west half circle before the start place,
 where the stop's zero comes at the curve's end (curve maxima 0.011-0.035 m in the confirmation).
 Taking the rate controller's speed from `vehicle_local_position` and keeping the PID while braking
-(5.1a) is expected to let the profile brake at 3.0 m/s^2 again (not measured yet).
+(5.1a) is expected to let the profile brake at 3.0 m/s^2 again (measured since: tasks.md 5.2a,
+design D12).
 
 ### D11. PX4 patch: the yaw-rate controller steers with the measured speed (simulator only)
 

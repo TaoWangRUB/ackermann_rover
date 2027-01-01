@@ -1,7 +1,8 @@
 # jetson-monitoring Specification
 
 ## Purpose
-TBD - created by archiving change system-monitor. Update Purpose after archive.
+Reports the state of the rover's computer: CPU, GPU, memory, disk, temperatures, throttling,
+Wi-Fi signal and power mode.
 ## Requirements
 ### Requirement: Hardware abstraction via SystemMetricsProvider
 The jetson_probe SHALL delegate all system metric reads (sysfs, procfs, GPU load) to a pluggable `SystemMetricsProvider` interface. This allows the same probe code to run on both Jetson hardware (real reads) and x86_64 development machines (mock metrics for Jetson-specific paths).

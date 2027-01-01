@@ -11,6 +11,12 @@ the bay was not reached.
 
 ## What Changes
 
+The list below is the proposal as made. As built it differs (design "As built"; tasks.md 2.1,
+3.1, 4.2): the manoeuvre is planned by the package's own geometric generator (`planBayPath`),
+not by SmacPlannerHybrid, and there are no planners `ParkForward` and `ParkReverse`; there are no
+nodes `BayAt` and `PathInZone`; `BayGoal` computes the hand-over pose, and `course_map` writes no
+`handover`, `exit`, `zone` or `room` into `lane_map.json`.
+
 - **A goal in a bay becomes a parking goal.** A goal whose position lies inside a bay of the
   course's lane map is parked at that bay's pose from the map. Any other goal is a lane goal
   as today.

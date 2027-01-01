@@ -1,6 +1,6 @@
 # Appliance mode: task tracker
 
-Branch: `task/motion-control-tuning`. See `design.md` for the contracts.
+On `main`. See `design.md` for the contracts.
 
 ## 1. Contracts
 
@@ -97,6 +97,8 @@ Branch: `task/motion-control-tuning`. See `design.md` for the contracts.
 - [x] 7.3 Rover, disarmed: supervisor in dry-run on a healthy stack (no action), then active with an injected software fault (frozen monitor) and its recovery.
 - [x] 7.4 Control Center on the TX1 updated; page checked with screenshots.
 - [x] 7.5 Rover-hosted Control Center tried on the rover (install, switch, both pages live, commands answered). The rover's own Wi-Fi network is not tried yet (needs a name and password).
+      2027-01-01: 6b.6 records the network service installed on the rover in `auto` since
+      (2026-11-22); switching to the rover's own network with a phone is still open there.
 
 - [x] 7.6 Whole-system power cycle (2026-11-22 22:20, rover switched off and on, TX1 rebooted): every unit came up by itself; RoverManual registered in External Mode 1 again and was selected on the first try about 2 min after power-on; Nav2 active about 6 min 15 s after power-on (later than 15 Nov because SLAM and Nav2 wait for odometry and a map); D435i 11.8/13.2 Hz to a subscriber, T265 188/27 Hz, /scan 13 Hz, SLAM 0 errors; verdict CHECK with only Battery and Lighting; supervisor no action; network service stayed on PangMi; rover-hosted Control Center and mirror back; TX1 back on its cable about 1 min after its reboot.
 
@@ -121,6 +123,7 @@ Branch: `task/motion-control-tuning`. See `design.md` for the contracts.
       8.7. No code was changed. `openspec validate add-appliance-mode --strict` passes.
 - [ ] 8.2 Operator manual and developer reference updated.
 - [x] 8.3 Commits per part, pushed (parts 2-5; part 6 stays local until tried on the rover).
+      2027-01-01: nothing is local any more, part 6 included: all of it is on `origin/main`.
 - [ ] 8.4 FINDING (review of the spec deltas, 2026-12-29): armed while the rover looks for known networks, its own network does not always come back at once. The armed check (`scripts/rover_units/network_mode_policy.py:1046`) is reached only while no nmcli command runs (line 640), and a running command is not cut short (`scripts/rover_units/network_mode.py:524-531`). Case: mode `auto`, the search is connecting a known network (`nmcli --wait` up to 30 s plus 5 s, lines 133, 135 and 1208-1214) when the vehicle is armed: the return waits up to about 35 s; if the connection succeeds, the rover stays on the known network, because a connected station (line 1030) is looked at before armed. The requirement "Looking for known networks from the rover's own network" says that the rover's own network SHALL come back at once when the vehicle is armed during the search. Read from the code; not fixed; not tried on a rover.
 - [ ] 8.5 FINDING (review of the spec deltas, 2026-12-29): the installer accepts addresses that mean every interface. `scripts/install_rover_control_center.sh:499-502` refuses only `0.0.0.0`, `::`, `[::]` and anything with `*`. Case: `--page-hosts=::0`, `0:0:0:0:0:0:0:0` or `000.0.0.0` passes `is_ipv4` / `is_ipv6` (lines 236-241) and belongs to no interface (lines 505-509), so the page would listen on every network the rover joins; it can arm the rover and has no login. The requirement "Page addresses on the rover" says that the installer SHALL refuse an address that means every interface. The review tried the patterns and the address lookup in a shell, not the installer; not fixed; not tried on a rover.
 - [ ] 8.6 FINDING (review of the spec deltas, 2026-12-29): the installer refuses its own default address while the rover's own network is up. `wlan0` then holds 10.43.0.1, the default list contains it (`scripts/install_rover_control_center.sh:492`), and lines 505-509 refuse every address on `wl*`, `en*` or `eth*`, 10.43.0.1 included. Case: the installer run without `--page-hosts` over the rover's own Wi-Fi stops with "a network the rover joins". The requirement "Page addresses on the rover" has 10.43.0.1 in the default list and, since this review, excepts it from the refusal. Read from the code; not fixed; not tried on a rover.

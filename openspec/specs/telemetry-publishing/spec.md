@@ -1,7 +1,7 @@
 # telemetry-publishing Specification
 
 ## Purpose
-TBD - created by archiving change system-monitor. Update Purpose after archive.
+Sends the rover's health data to an MQTT broker as Protocol Buffers messages.
 ## Requirements
 ### Requirement: Protobuf serialization
 The telemetry_publisher component SHALL serialize `RoverHealth` data using Protocol Buffers binary encoding, not JSON. Protobuf is ~3-10x smaller and ~5x faster to serialize than equivalent JSON structs.

@@ -1,7 +1,8 @@
 # command-system Specification
 
 ## Purpose
-TBD - created by archiving change system-monitor. Update Purpose after archive.
+How an operator's command reaches a rover: the messages and MQTT topics, their acknowledgement,
+the safety gate, and how each command is addressed to one rover.
 ## Requirements
 ### Requirement: Command Protobuf schema
 The command system SHALL define the following Protobuf messages in `rover_health.proto`: `RoverCommand` (cmd_id UUID, command type, issued_at timestamp, issued_by identity, oneof payload), `CommandAck` (cmd_id, ack status, detail, timestamp), `NavGoal` (x_m, y_m, yaw_rad, tolerance_m), `SetMode` (mode string), `SetParam` (param_name, param_value). It SHALL define `CommandType` enum (CMD_UNKNOWN, CMD_NAV_GOAL, CMD_ARM, CMD_DISARM, CMD_SET_MODE, CMD_ESTOP, CMD_CANCEL_GOAL, CMD_SET_PARAM) and `AckStatus` enum (ACK_RECEIVED, ACK_ACCEPTED, ACK_REJECTED, ACK_COMPLETED, ACK_FAILED).
