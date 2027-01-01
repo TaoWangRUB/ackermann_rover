@@ -44,8 +44,8 @@ Resource paths (`GZ_SIM_RESOURCE_PATH`, etc.) are extended so Gazebo can discove
 
 Launch arguments:
 
-- `use_t265_odom`, `use_vins_odom`, `use_cuvslam_odom`, `use_rgbd_odom` select the odometry source. In simulation the T265 is used when none is set; on the rover one has to be set.
-- `vision` (default `true`) runs `depthimage_to_laserscan`. With no odometry source it also selects which of `/vo_odom` or `/icp_odom` RTAB-Map waits for; nothing publishes either.
+- `use_t265_odom`, `use_vins_odom`, `use_cuvslam_odom`, `use_rgbd_odom` select the odometry source. In simulation the T265 is used when none is set; on the rover one has to be set: with mapping and none set, the launch ends with an error that names the four.
+- `vision` (default `true`) runs `depthimage_to_laserscan`. It does not choose the odometry.
 - `localization` switches RTAB-Map to localization-only mode (no new nodes in the map graph).
 - `rtabmap_viz` gates the visualization client for debugging.
 
