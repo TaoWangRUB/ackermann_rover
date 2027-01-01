@@ -67,7 +67,10 @@
 //   whether or not it set a line) is followed on over the whole road, the band included: in each
 //   scan the group of hits on the road nearest to where it should be by now (within match_m)
 //   carries its place on, and the slope of that place's middle over window_s is its speed across
-//   the lane. While no hit shows it, it is carried on at its last speed. It holds a pass
+//   the lane. An end that the scan cuts off (something in front of it, the field's edge: the rule
+//   of the scan's cuts above) moves with the cut: with one end cut off within window_s the other
+//   end alone gives the speed, with both the middle. While no hit shows it, it is carried on at its
+//   last speed, and longer than window_s without one does not count as standing. It holds a pass
 //   (crossingAhead()) while it moves towards the oncoming lane or its far end is beyond the band
 //   on that side (the footprint's half width from the lane centre, so already a little before the
 //   oncoming lane's edge: 0.158 m against 0.20 m here), until its rear has left the road on the far
@@ -79,6 +82,7 @@
 #define FRENET_PURSUIT_CONTROLLER__RUN_OUT_WATCH_HPP_
 
 #include <deque>
+#include <functional>
 #include <limits>
 #include <vector>
 
@@ -247,16 +251,21 @@ private:
     Point2 right;
     Point2 left;
     bool seed{false};   // the track's place it started from: a point, no width seen yet
+    bool right_cut{false};   // something hid what lies beside that end
+    bool left_cut{false};
   };
   /// A hit on the road ahead of base_link.
   struct RoadHit
   {
     Point2 p;
     double d;
+    std::size_t k;   // its ray and range
+    double r;
   };
   /// Station and signed lateral offset (left positive) of (x, y) on the cycle's reference. Beyond
   /// its end the last segment is carried on; before its start the station is that of the second
-  /// station (false with a reference of two stations): behindBase() tells what base_link has passed.
+  /// station (false with a reference of two stations): behindBase() tells what base_link has
+  /// passed.
   bool project(double x, double y, double * s, double * d) const;
   /// (x, y) lies behind base_link, along the reference's first segment.
   bool behindBase(const Point2 & q) const;
@@ -268,7 +277,10 @@ private:
   /// A track that comes in at speed_mps (left positive) is a crossing object from now on.
   void startCrosser(const Place & at, double speed_mps);
   /// The scan's hits on the road (in the order of its rays) carry the crossing objects' places on.
-  void followCrossers(double t, const std::vector<RoadHit> & hits);
+  /// hides(k, before, r): something hides what is beside ray k's hit at range r (addScan).
+  void followCrossers(
+    double t, const std::vector<RoadHit> & hits,
+    const std::function<bool(std::size_t, bool, double)> & hides);
   /// The crossing objects now: speed, place, whether they hold a pass; the ones that are gone go.
   void evaluateCrossers(double t_now);
 

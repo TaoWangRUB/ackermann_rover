@@ -1253,13 +1253,13 @@ void printHeld(const std::string & what, const std::vector<std::pair<double, dou
 // From the right, 0.15 m/s: held without a break from before it is in the band until its rear has
 // left the road on the far side (y 0.67), 1.2 m ahead (in the camera's view all the way) and 0.6 m
 // ahead (it leaves the view on the left with the rear still in the oncoming lane: carried on at
-// its speed). Also 0.20 and 0.30 m wide, the near face from the same place (0.37 m right of the lane
-// centre): the first thing known of a crossing object is a point, the track's place, and its visible
-// width comes with the next scan. Taken into the speed, that step of its middle by half the width
-// read as moving away, and the object was dropped for a cycle or more again and again in its first
-// 1.3 to 2.2 s (until 2027-01-01: the two cases 1.2 m ahead marked "gaps"). At 0.10 m/s the hold may
-// end up to horizon_s late: while the road's edge cuts the far side off, the middle of the rest moves
-// at half the speed and counts as standing.
+// its speed). Also 0.20 and 0.30 m wide, the near face from the same place (0.37 m right of the
+// lane centre): the first thing known of a crossing object is a point, the track's place, and its
+// visible width comes with the next scan. Taken into the speed, that step of its middle by half the
+// width read as moving away, and the object was dropped for a cycle or more again and again in its
+// first 1.3 to 2.2 s (until 2027-01-01: the two cases 1.2 m ahead marked "gaps"). At 0.10 m/s the
+// hold may end up to horizon_s late: while the road's edge cuts the far side off, the middle of the
+// rest moves at half the speed and counts as standing.
 TEST(RunOutWatchCrossing, WalkerFromTheRightHoldsAPassUntilItHasLeftTheRoad)
 {
   struct S
@@ -1578,10 +1578,8 @@ void expectHeldUntilOffTheRoad(
 }  // namespace
 
 // Slow walkers (0.07 to 0.15 m/s) that leave the camera's view on the far side with their rear
-// still on the road. While the field's edge cuts the front face off, the speed (the slope of the
-// middle of what is seen) is half the walker's, and below about 0.12 m/s it counts as standing; but
-// the scenarios' walker, a 0.10 m box, shows its side after that, all of which moves at the
-// walker's speed, and is carried on at that: held until it has left the road.
+// still on the road. The scenarios' walker, a 0.10 m box, shows its side last, all of which moves
+// at the walker's speed, and is carried on at that: held until it has left the road.
 TEST(RunOutWatchCrossing, SlowWalkerWithASideIsHeldUntilItHasLeftTheRoad)
 {
   for (const double ahead : {0.6, 0.9}) {
@@ -1593,16 +1591,16 @@ TEST(RunOutWatchCrossing, SlowWalkerWithASideIsHeldUntilItHasLeftTheRoad)
   }
 }
 
-// FINDING (2026-12-28, DISABLED, not built): the same without a side to see. A thin walker (0.02 m
-// deep) at the field's edge, or the 0.10 m walker behind a box in the own lane (0.20 m deep, its
-// edges 0.10 m either side of the lane centre): what is last seen of it is the front face being cut
-// off, so a walker below about 0.12 m/s counts as standing. Beyond the band it is dropped horizon_s
-// after its last scan, with its rear still on the road (thin, 0.07 m/s, 0.45 m ahead: 2.7 s early,
-// its rear at 0.43 m). Behind the box it has not reached the band's far side yet and holds nothing
-// from then on: at 0.07 to 0.10 m/s the hold ends with it at the band's near edge, 7.7 to 11.5 s
-// before it has left the road. At 0.12 and 0.15 m/s the hold never ends early, but up to 1.9 s
-// late.
-TEST(RunOutWatchCrossing, DISABLED_SlowWalkerWithoutASideIsHeldUntilItHasLeftTheRoad)
+// The same without a side to see: a thin walker (0.02 m deep) at the field's edge, or the 0.10 m
+// walker behind a box in the own lane (0.20 m deep, its edges 0.10 m either side of the lane
+// centre). What is last seen of it is the front face being cut off: its leading end stays at the
+// cut, and only the other end moves at the walker's speed. Until 2027-01-02 the middle of the two
+// gave the speed, half the walker's, and a walker below about 0.12 m/s counted as standing (the
+// finding of 2026-12-28): thin, the hold ended up to 2.7 s before it had left the road, behind the
+// box 7.7 to 11.5 s. Hidden for longer than hold_s it must not count as standing when it comes out
+// again either. The hold may end up to horizon_s late: where the road's edge cuts the leading end
+// off, the middle still gives the speed.
+TEST(RunOutWatchCrossing, SlowWalkerWithoutASideIsHeldUntilItHasLeftTheRoad)
 {
   for (const double ahead : {0.45, 0.6, 0.9}) {
     for (const double v : {0.0, 0.1}) {
