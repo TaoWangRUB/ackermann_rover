@@ -434,7 +434,7 @@ NCAP, ISO 23374-1); the files are not those tests.
 Measured results are kept with the design documents, not here:
 [`openspec/changes/add-driving-scenarios/`](openspec/changes/add-driving-scenarios/design.md)
 (section "Simulator results") and, for lane borrowing,
-[`openspec/changes/add-lane-borrow-pass/`](openspec/changes/add-lane-borrow-pass/design.md).
+[`openspec/changes/archive/2027-01-01-add-lane-borrow-pass/`](openspec/changes/archive/2027-01-01-add-lane-borrow-pass/design.md).
 
 To write a scenario (file format, actions, triggers, verdicts), see
 [`src/driving_scenarios/README.md`](src/driving_scenarios/README.md).

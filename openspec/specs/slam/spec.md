@@ -2,7 +2,6 @@
 
 ## Purpose
 Mapping and localisation with RTAB-Map and the odometry sources that feed it.
-
 ## Requirements
 ### Requirement: Visual SLAM with RTAB-Map
 The system SHALL provide 2D occupancy-grid SLAM using RTAB-Map with RGB-D input, visual odometry (ORB features), IMU fusion via EKF, and loop-closure detection.
@@ -74,3 +73,11 @@ The SLAM stack SHALL support VINS-Fusion as an external odometry source in addit
 #### Scenario: T265 built-in odometry selected
 - **WHEN** `use_vins_odom:=false` and `use_t265_odom:=true`
 - **THEN** the SLAM stack SHALL use the relayed T265 odometry topic as the odometry input consumed by RTAB-Map and the EKF
+
+### Requirement: Marker detection settings slot
+The RTAB-Map launch SHALL take `marker_params_file`, a parameter file merged after the Jetson profile and before `extra_rtabmap_params_file`. Its default SHALL be the empty stub, which changes no parameter.
+
+#### Scenario: Course marker settings
+- **WHEN** `marker_params_file` names the settings generated from a course
+- **THEN** RTAB-Map SHALL detect the course's markers and register them as landmarks in its graph (position only), and a setting in `extra_rtabmap_params_file` SHALL still override them
+
