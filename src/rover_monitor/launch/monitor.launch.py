@@ -98,7 +98,7 @@ def _build_container(context):
     }
 
     if use_gazebo:
-        # Gazebo bridge names (description_robot/config/gz_ros_bridge.yaml),
+        # Gazebo bridge names (bridge_topics in description_robot/launch/gazebo_bringup.launch.py),
         # the same ones robot_bringup feeds to RTAB-Map in simulation.
         cam_topic_overrides = {
             'probes.cam.camera_id': depth_camera,
