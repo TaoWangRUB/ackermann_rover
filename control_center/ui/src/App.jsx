@@ -41,6 +41,7 @@ const ALERT_TEXT = {
   PX4_BATTERY_CRITICAL: 'Battery critical',
   PX4_BATTERY_LOW: 'Battery low',
   JETSON_CPU_HOT: 'Onboard computer is hot',
+  JETSON_GPU_HOT: 'Onboard graphics processor is hot',
   HW_THROTTLE_THERMAL: 'Onboard computer throttled: too hot',
   HW_THROTTLE_POWER: 'Onboard computer throttled: low power',
   JETSON_RAM_HIGH: 'Onboard memory almost full',

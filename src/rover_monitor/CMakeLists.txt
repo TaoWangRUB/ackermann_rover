@@ -225,6 +225,19 @@ if(BUILD_TESTING)
     )
   endif()
 
+  # The GPU temperature alert through the Aggregator node, on the same kind of
+  # graph as the test above.
+  ament_add_gtest(test_aggregator_gpu_alert test/test_aggregator_gpu_alert.cpp
+    TIMEOUT 60
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS=)
+  if(TARGET test_aggregator_gpu_alert)
+    target_link_libraries(test_aggregator_gpu_alert ${PROJECT_NAME}_components)
+    ament_target_dependencies(test_aggregator_gpu_alert rclcpp)
+    target_include_directories(test_aggregator_gpu_alert PRIVATE
+      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    )
+  endif()
+
   # The ego view's command parameters against the drive's and FollowLane's
   # files in this source tree.
   find_package(ament_cmake_pytest REQUIRED)

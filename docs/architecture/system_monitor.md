@@ -212,6 +212,7 @@ The rules are written in [`src/aggregator.cpp`](../../src/rover_monitor/src/aggr
 | `PX4_BATTERY_CRITICAL` | ERROR | `battery_remaining_pct < 20.0` (`px4_battery_error_pct`) |
 | `PX4_BATTERY_LOW` | WARN | not critical and `battery_remaining_pct < 40.0` (`px4_battery_warn_pct`) |
 | `JETSON_CPU_HOT` | ERROR | `temp_cpu_c > 80.0` (`jetson_cpu_temp_error_c`) |
+| `JETSON_GPU_HOT` | ERROR | `temp_gpu_c > 83.0` (`jetson_gpu_temp_error_c`) |
 | `HW_THROTTLE_THERMAL` | ERROR | `is_thermal_throttled == true` (no key) |
 | `HW_THROTTLE_POWER` | ERROR | `is_power_throttled == true` (no key) |
 | `JETSON_RAM_HIGH` | WARN | `ram_total_mb > 0` and `ram_used_mb / ram_total_mb > 0.90` (`jetson_ram_warn_pct`) |
@@ -220,8 +221,6 @@ The rules are written in [`src/aggregator.cpp`](../../src/rover_monitor/src/aggr
 | `NET_DROP` | WARN | `wifi_signal_dbm < -75.0` (`wifi_signal_warn_dbm`) and not 0 |
 | `NAV2_GOAL_ERROR` | WARN | `nav2.navigating` and `nav2.error_code != 0` (no key) |
 | `NAV2_REVERSING` | WARN | a Nav2 command (`/cmd_vel_nav`) at `linear.x <= -0.05` m/s (`nav2_reverse_threshold_mps`); stays for 3.0 s after the last one (`nav2_reverse_hold_s`) |
-
-`jetson_gpu_temp_error_c` (83.0) is in the `alerts:` block, but no rule compares it: there is no GPU temperature alert.
 
 ### 2.4 Protobuf Schema
 

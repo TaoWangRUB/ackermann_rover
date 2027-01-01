@@ -411,7 +411,8 @@ rover_monitor::msg::Readiness Aggregator::evaluate_readiness(
              health.active_alerts.end();
     };
   input.computer_hot =
-    jetson_fresh && (has_alert("JETSON_CPU_HOT") || has_alert("HW_THROTTLE_THERMAL"));
+    jetson_fresh && (has_alert("JETSON_CPU_HOT") || has_alert("JETSON_GPU_HOT") ||
+    has_alert("HW_THROTTLE_THERMAL"));
   input.disk_low = jetson_fresh && has_alert("JETSON_DISK_LOW");
 
   // The mode node repeats its status every 2 s; silence means it is gone.
@@ -507,6 +508,9 @@ std::vector<std::string> Aggregator::evaluate_alerts(
   if (health.jetson.temp_cpu_c > jetson_cpu_temp_error_c_) {
     alerts.push_back("JETSON_CPU_HOT");
   }
+  if (health.jetson.temp_gpu_c > jetson_gpu_temp_error_c_) {
+    alerts.push_back("JETSON_GPU_HOT");
+  }
   if (health.jetson.is_thermal_throttled) {
     alerts.push_back("HW_THROTTLE_THERMAL");
   }
@@ -557,7 +561,7 @@ std::string Aggregator::derive_overall_health(const std::vector<std::string> & a
   // ERROR-level alerts (suffix-matched for camera alerts with dynamic prefix)
   static const std::vector<std::string> error_suffixes = {
     "_DISCONNECTED", "_HEARTBEAT_LOST", "_BATTERY_CRITICAL",
-    "_CPU_HOT", "_THROTTLE_THERMAL", "_THROTTLE_POWER",
+    "_CPU_HOT", "_GPU_HOT", "_THROTTLE_THERMAL", "_THROTTLE_POWER",
     "_DISK_LOW"
   };
 
