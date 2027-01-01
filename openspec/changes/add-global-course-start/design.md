@@ -48,9 +48,9 @@ to 0.08 % and 0.06 % with the same correct shares (start design, phase G, "Synth
   (`docs/architecture/rtabmap_tuning.md:734-741`): 0 localizations with the default
   `RGBD/OptimizeMaxError` 3.0, 8 with 5.0; p95 141 and 248 ms per update. How far off the 8 were is not
   recorded there.
-- *Bend of the map* in the simulated hall (`add-course-lane-world/design.md:123-137`): over a lap the
+- *Bend of the map* in the simulated hall (`archive/2027-01-01-add-course-lane-world/design.md:123-137`): over a lap the
   marker-based course position was at most 16.4 cm off, mean 4.8 cm, with exact odometry; 23 of 51
-  visual loop closures were more than 5 cm off, at most 20.1 cm. Task 5.4 of that change is open for it.
+  visual loop closures were more than 5 cm off, at most 20.1 cm. Task 5.4 of that change was open for it; met 2026-12-28 with the correction from the painted lines.
   Such errors fit in the window. Loops closed between *different* places would not; none that large
   was seen.
 - *Load on the Jetson*: p95 per update about 250 ms by default and 150 ms with the Jetson profile, 126

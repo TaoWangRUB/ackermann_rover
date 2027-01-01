@@ -1,6 +1,6 @@
 # Simulator speed profile: task tracker
 
-Worktree `.worktrees/step7`, branch `wip/step7-sim-speed` (uncommitted, for review). See
+On `main`. See
 `design.md` for the decisions S1 to S15 and the numbers.
 
 ## Implementation, without the simulator
@@ -11,7 +11,7 @@ Worktree `.worktrees/step7`, branch `wip/step7-sim-speed` (uncommitted, for revi
 - [x] 1.3 Launch arguments `speed_params`, `nav2_speed_params`, `drive_calibration`, empty by
   default (S1).
 - [x] 1.4 `start_px4_sitl.sh --fast-wheels`; `start_sim_session.sh` profile and `--rover-speed`
-  (written, not run).
+  (run since: 2.9 `--rover-speed`, and the sim profile in 2.5 to 2.12).
 - [x] 1.5 `ControlPeriodEstimator` in the lane controller, unit tests for wall-time loops at RTF
   0.25 to 1, a sim-time loop, coarse clocks, pauses, resets, overruns (S6).
 - [x] 1.6 Closed-loop model at the simulator's limits with today's plant, sweep of the tracking

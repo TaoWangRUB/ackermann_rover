@@ -19,7 +19,7 @@
   <xacro:property name="wheel_thickness" value="0.040"/>
   <xacro:property name="base_elevation" value="0.01"/>
 
-  <!-- Reference dimensions from the donkey SDF mesh (model.sdf) -->
+  <!-- Reference dimensions of the donkey meshes BaseReduced.dae and Wheel.dae -->
   <xacro:property name="mesh_wheelbase" value="0.2255"/>
   <xacro:property name="mesh_separation" value="0.200"/>
   <xacro:property name="mesh_wheel_diameter" value="0.073"/>

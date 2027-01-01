@@ -101,8 +101,8 @@ source install/setup.bash
 colcon build "${COMMON[@]}" --packages-select px4_ros2_cpp
 source install/setup.bash
 
-# stage 3: the rover packages (about 5 min, 15 packages)
-colcon build "${COMMON[@]}" --packages-up-to ackermann_control safety px4_bringup \
+# stage 3: the rover packages (about 5 min)
+colcon build "${COMMON[@]}" --packages-up-to px4_bringup \
   robot_bringup ackermann_nav2_bringup rtabmap_bringup cuvslam_bringup \
   description_robot rover_monitor
 EOF

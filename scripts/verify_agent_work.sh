@@ -53,15 +53,16 @@
 #               variant is dropped: the session script has no cuVSLAM option,
 #               and the old `timeout ... ros2 launch ... || true` could never
 #               fail.
-#   lint        ament_lint_cmake, ament_flake8, ament_cpplint in the
-#               container, each in two calls: the directories that were clean
-#               when measured (2026-12-12) are gating, those with violations
-#               then are advisory (counts in the lists below).
+#   lint        ament_lint_cmake and ament_flake8 in the container, each in
+#               two calls: the directories that were clean when measured
+#               (2026-12-12) are gating, those with violations then are
+#               advisory (counts in the lists below). ament_cpplint in one
+#               advisory call: its list has no directory that passed then.
 #
 # Packages tested: ackermann_nav2_bringup course_map driving_scenarios
 # frenet_pursuit_controller px4_bringup realsense_camera_bringup robot_bringup
-# rover_monitor. (ackermann_control, safety and cuvslam_bringup are built but
-# register no test; the vendor trees VINS-Fusion, cuVSLAM,
+# rover_monitor. (cuvslam_bringup, description_robot and rtabmap_bringup are
+# built but register no test; the vendor trees VINS-Fusion, cuVSLAM,
 # px4-ros2-interface-lib, px4_msgs are not tested.)
 #
 # For tests of this script (scripts/tests/agent_tools/test_verify_agent_work.sh):
@@ -217,7 +218,7 @@ trap 'exit 143' TERM
 
 # ── step bodies ────────────────────────────────────────────────────────
 COLCON_SKIP_ARGS="--packages-ignore-regex '^example_.*' --packages-ignore px4_ros2_py"
-BUILD_PACKAGES="ackermann_control safety px4_bringup robot_bringup ackermann_nav2_bringup rtabmap_bringup cuvslam_bringup description_robot realsense_camera_bringup rover_monitor driving_scenarios"
+BUILD_PACKAGES="px4_bringup robot_bringup ackermann_nav2_bringup rtabmap_bringup cuvslam_bringup description_robot realsense_camera_bringup rover_monitor driving_scenarios"
 TEST_PACKAGES="ackermann_nav2_bringup course_map driving_scenarios frenet_pursuit_controller px4_bringup realsense_camera_bringup robot_bringup rover_monitor"
 # shellcheck disable=SC2016  # expanded in the container
 ROS_SETUP='source /opt/ros/${ROS_DISTRO}/setup.bash'
@@ -262,7 +263,7 @@ lint() {  # lint TOOL DIR...
 # Lint directory lists, split by a measurement on 2026-12-12 (main checkout,
 # artifacts/ai/agent-autonomy/lint_measure.txt): clean then = gating; with
 # violations then = advisory, with the count measured then.
-LINT_CMAKE_GATING=(src/ackermann_control src/safety src/description_robot src/rtabmap_bringup
+LINT_CMAKE_GATING=(src/description_robot src/rtabmap_bringup
     src/ackermann_nav2_bringup src/robot_bringup src/vins_fusion_bringup src/cuvslam_bringup src/px4_bringup)
 LINT_CMAKE_ADVISORY=(
     src/realsense_camera_bringup    # 1
@@ -278,7 +279,6 @@ FLAKE8_ADVISORY=(
     src/vins_fusion_bringup         # 1
     src/px4_bringup                 # 244
 )
-CPPLINT_GATING=(src/ackermann_control src/safety)
 CPPLINT_ADVISORY=(
     src/description_robot           # 0, but no C++ files: ament_cpplint exits 1 ("No files found")
     src/cuvslam_bringup             # 35
@@ -415,7 +415,6 @@ lint_step "lint lint_cmake (gating)"   gating   ament_lint_cmake "${LINT_CMAKE_G
 lint_step "lint lint_cmake (advisory)" advisory ament_lint_cmake "${LINT_CMAKE_ADVISORY[@]}"
 lint_step "lint flake8 (gating)"       gating   ament_flake8     "${FLAKE8_GATING[@]}"
 lint_step "lint flake8 (advisory)"     advisory ament_flake8     "${FLAKE8_ADVISORY[@]}"
-lint_step "lint cpplint (gating)"      gating   ament_cpplint    "${CPPLINT_GATING[@]}"
 lint_step "lint cpplint (advisory)"    advisory ament_cpplint    "${CPPLINT_ADVISORY[@]}"
 
 summary

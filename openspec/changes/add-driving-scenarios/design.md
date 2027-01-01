@@ -465,6 +465,9 @@ estimate is reported beside it.
 - F5. `/scan` (depthimage_to_laserscan, `output_frame` ackermann/base_link) is
   labelled base_link while its ranges are taken in the depth camera's frame,
   0.198 m ahead: obstacles appear 0.198 m nearer (being fixed separately).
+  Fixed since for the stack: `robot_bringup.launch.py` `scan_frame:=auto` takes
+  `<depth_camera>_depth_frame`; `rtabmap_slam.launch.py` started alone still defaults to
+  `ackermann/base_link`.
 - F6. (Lead's measurement) at the stop before the box the depth camera is about
   0.17 m from it, under its 0.3 m minimum range, so the box stays in the local
   costmap from memory only; clearing the costmap let the rover move within
@@ -797,7 +800,7 @@ scenarios ran in that round only (lane borrowing off, D20 does not act there):
 `crossing_box_nearside` PASS (0.191 m, RTF 0.51); `crossing_box_behind_parked` run 1 FAIL, real
 contact with the walker (-0.024 m, then 0.336 m backwards; act RTF 0.41, story 0.39), run 2 PASS
 (0.171 m, 0.53): an open finding of the run-out watch (add-crossing-object-stop, Open points; round
-6 failed it at valid RTF too), not of D20.
+6 failed it at valid RTF too), not of D20. Closed 2026-12-29 (`add-sim-speed-rate-drive` 5.3b).
 
 Before the final code two runs of `oncoming_box_during_pass` (the rover moved out to D17's commit
 point and waited there) FAILed `goal`: the car went by at 0.136 m, the box was taken away, and the
@@ -824,7 +827,7 @@ a65e570 with the change (`artifacts/ai/close-open-tasks/bay/sim/`, not in git):
 | `park_parallel_beside_parked` | 0.40 | PASS | parked in P1 at 12.6 deg (limit 13), 0.135 m from the box |
 | `park_and_leave` | 0.50 | FAIL | parked in A2 at 15.5 deg, the goal out of the bay refused with 94, nothing moved |
 
-`--all` was not run with these files.
+`--all` was not run with these files (run since, 2026-12-29: `add-bay-parking` tasks.md 8.1).
 
 ## Open points
 
@@ -836,6 +839,9 @@ a65e570 with the change (`artifacts/ai/close-open-tasks/bay/sim/`, not in git):
   `latency_used_s` of runs.
 - D9 is tested with fakes only: the watches on a live session (that they stay
   silent through every scenario, the flags as the bridge delivers them, the
-  evidence commands against the running PX4) need a simulator run.
+  evidence commands against the running PX4) need a simulator run. (Done since: tasks.md 6.7
+  ran the watches live, 2026-12-10; 6.9 saw a health flag while armed, a refused arm and the
+  restart of the session by `--all` in the simulator, 2026-12-29.)
 - F1 to F3 need decisions outside this change before the simulator drives at
-  2 m/s; the `sim` speed profile then needs its own scenarios or limits.
+  2 m/s; the `sim` speed profile then needs its own scenarios or limits. (Done since: the 2 m/s `sim`
+  profile and its scenarios exist, `add-sim-speed-profile`.)

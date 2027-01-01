@@ -70,7 +70,7 @@ ament_target_dependencies(rover_manual_mode
 
 # --- C++ odometry bridge nodes ---
 
-# 5. PX4 Vision Odometry (ENU/FLU → NED/FRD, replaces px4_vision_odom.py)
+# 5. PX4 Vision Odometry (ENU/FLU → NED/FRD: the odometry source to PX4)
 add_executable(px4_vision_odom_node
   src/px4_vision_odom_node.cpp
 )
@@ -79,7 +79,7 @@ ament_target_dependencies(px4_vision_odom_node
 )
 target_link_libraries(px4_vision_odom_node Eigen3::Eigen)
 
-# 6. PX4 Vehicle Odometry (NED/FRD → ENU/FLU, replaces px4_vehicle_odometry.py)
+# 6. PX4 Vehicle Odometry (NED/FRD → ENU/FLU: PX4's estimate to ROS)
 add_executable(px4_vehicle_odometry_node
   src/px4_vehicle_odometry_node.cpp
 )
@@ -173,9 +173,6 @@ install(DIRECTORY
 )
 
 install(PROGRAMS
-  scripts/px4_offboard_control.py
-  scripts/px4_vision_odom.py
-  scripts/px4_vehicle_odometry.py
   scripts/px4_mavlink_vpe.py
   DESTINATION lib/${PROJECT_NAME}
 )

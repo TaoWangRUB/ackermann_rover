@@ -219,7 +219,7 @@ supervisor".
   on localhost, page on the addresses given, InfluxDB with a retention, and
   `ROVER_BROKER_HOST=127.0.0.1`. With `--mirror-host` the broker bridges
   telemetry out to a second Control Center and takes its commands in.
-- `scripts/install_rover_hotspot.sh` adds a virtual AP interface next to the
+- `scripts/install_rover_hotspot.sh` (never committed; replaced, see D6) adds a virtual AP interface next to the
   station interface (the Intel 8265 supports one managed and one AP interface
   on two channels) and a NetworkManager profile on 10.43.0.1/24. `--trial`
   brings it up without persistence and removes it after a timeout unless

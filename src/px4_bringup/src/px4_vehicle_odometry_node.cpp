@@ -1,7 +1,7 @@
 /**
  * px4_vehicle_odometry_node.cpp
  *
- * C++ replacement for px4_vehicle_odometry.py — two-stage pipeline:
+ * Converts PX4's estimated odometry to ROS nav_msgs/Odometry, in two stages:
  *
  * Stage 1: /fmu/out/vehicle_odometry (NED/FRD) → /px4_vehicle_odom (ENU/FLU)
  *   Converts raw PX4 VehicleOdometry to ROS Odometry in ENU/FLU frame.

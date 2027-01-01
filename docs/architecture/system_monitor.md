@@ -93,8 +93,7 @@ src/rover_monitor/
 ├── launch/
 │   └── monitor.launch.py          # Composable container + node loading
 ├── config/
-│   ├── rover_monitor.yaml         # Master config (rates, timeouts, thresholds)
-│   ├── alert_rules.yaml           # Named alert rules with severity/thresholds
+│   ├── rover_monitor.yaml         # Master config (rates, timeouts, `alerts:` thresholds)
 │   ├── publisher.yaml             # MQTT config (production — Jetson IP)
 │   └── publisher.localhost.yaml   # MQTT config (dev — localhost)
 ├── proto/
@@ -115,7 +114,7 @@ src/rover_monitor/
     ├── cam_probe.cpp
     ├── px4_probe.cpp
     ├── jetson_probe.cpp
-    ├── aggregator.cpp
+    ├── aggregator.cpp                # Merge + alert rules (evaluate_alerts)
     ├── telemetry_publisher.cpp
     ├── system_metrics_provider.cpp
     ├── jetson_metrics_provider.cpp   # Real sysfs/procfs reads (aarch64)
@@ -166,7 +165,7 @@ Publishes `JetsonStatus` on `/monitor/jetson`.
 Timer-driven merge of latest probe data into `RoverHealth`:
 - Caches latest `CamStatus`, `Px4Status`, `JetsonStatus`
 - Computes map → odom TF age from the latest TF timestamp (`-1` when unavailable)
-- Runs the **Alert Engine** — evaluates `alert_rules.yaml` against current state
+- Runs the **Alert Engine** — `evaluate_alerts` in `src/aggregator.cpp` checks the current state against the thresholds of the `alerts:` block in `config/rover_monitor.yaml`
 - Sets `overall_health` to the highest severity among active alerts (`OK` / `WARN` / `ERROR`)
 - Publishes `RoverHealth` on `/monitor/health`
 
@@ -202,19 +201,27 @@ Bridges ROS 2 health data to MQTT and handles inbound commands.
 
 ### 2.3 Alert Rules
 
-Defined in [`config/alert_rules.yaml`](../../src/rover_monitor/config/alert_rules.yaml). Each rule maps a condition to a named alert with severity.
+The rules are written in [`src/aggregator.cpp`](../../src/rover_monitor/src/aggregator.cpp) (`evaluate_alerts`), with thresholds from the `alerts:` block of [`config/rover_monitor.yaml`](../../src/rover_monitor/config/rover_monitor.yaml). Each rule maps a condition to a named alert.
 
-| Alert ID | Severity | Condition |
+| Alert ID | Severity | Condition (key in `alerts:`, default) |
 |---|---|---|
-| `CAM_STUTTER` | WARN | `frame_delta_ms > 66` (below 15 FPS) |
-| `CAM_DISCONNECTED` | ERROR | `connected == false` |
-| `PX4_HEARTBEAT_LOST` | ERROR | `heartbeat_age_ms > 3000` |
-| `PX4_BATTERY_CRITICAL` | ERROR | `battery_remaining_pct < 20` |
-| `HW_THROTTLE_THERMAL` | WARN | `is_thermal_throttled == true` |
-| `HW_THROTTLE_POWER` | WARN | `is_power_throttled == true` |
-| `SLAM_LATE` | WARN | `map → odom` TF age exceeds threshold |
-| `NET_DROP` | WARN | `wifi_signal_dbm < -75` |
-| `JETSON_DISK_LOW` | ERROR | `disk_free_gb < 2.0` |
+| `<id>_DISCONNECTED` | ERROR | `connected == false` (`<id>` is the camera's `camera_id`, `CAM` if that is empty) |
+| `<id>_STUTTER` | WARN | connected, `stream_available` and `frame_delta_ms > 99.0` (`cam_stutter_delta_ms`) |
+| `<id>_DEPTH_QUALITY` | WARN | connected and `0 <= depth_quality_sampled < 0.5` (`cam_depth_quality_warn`) |
+| `PX4_HEARTBEAT_LOST` | ERROR | `heartbeat_age_ms > 1000` (`px4_heartbeat_error_ms`) |
+| `PX4_BATTERY_CRITICAL` | ERROR | `battery_remaining_pct < 20.0` (`px4_battery_error_pct`) |
+| `PX4_BATTERY_LOW` | WARN | not critical and `battery_remaining_pct < 40.0` (`px4_battery_warn_pct`) |
+| `JETSON_CPU_HOT` | ERROR | `temp_cpu_c > 80.0` (`jetson_cpu_temp_error_c`) |
+| `HW_THROTTLE_THERMAL` | ERROR | `is_thermal_throttled == true` (no key) |
+| `HW_THROTTLE_POWER` | ERROR | `is_power_throttled == true` (no key) |
+| `JETSON_RAM_HIGH` | WARN | `ram_total_mb > 0` and `ram_used_mb / ram_total_mb > 0.90` (`jetson_ram_warn_pct`) |
+| `JETSON_DISK_LOW` | ERROR | `0 <= disk_free_gb < 1.0` (`jetson_disk_error_gb`) |
+| `SLAM_LATE` | WARN | `map → odom` TF age (`slam_latency_ms`) `> 2000.0` (`slam_latency_warn_ms`); not when there is no transform |
+| `NET_DROP` | WARN | `wifi_signal_dbm < -75.0` (`wifi_signal_warn_dbm`) and not 0 |
+| `NAV2_GOAL_ERROR` | WARN | `nav2.navigating` and `nav2.error_code != 0` (no key) |
+| `NAV2_REVERSING` | WARN | a Nav2 command (`/cmd_vel_nav`) at `linear.x <= -0.05` m/s (`nav2_reverse_threshold_mps`); stays for 3.0 s after the last one (`nav2_reverse_hold_s`) |
+
+`jetson_gpu_temp_error_c` (83.0) is in the `alerts:` block, but no rule compares it: there is no GPU temperature alert.
 
 ### 2.4 Protobuf Schema
 

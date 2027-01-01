@@ -1,19 +1,13 @@
 ## Summary
-- What does this change implement?
-- Which requirement IDs/ADRs are addressed (e.g., R1, S1, ADR-002)?
+- What changes, and why
 
-## Checklist
-- [ ] Requirements updated/traced in docs
-- [ ] Architecture/interfaces docs updated if needed
-- [ ] Tests added/updated and pass locally
-- [ ] Safety review run; attach artifacts/ai/safety_report.md
-- [ ] Reviewer checklist run; attach artifacts/ai/reviewer_report.md
-- [ ] Links in docs validated (no broken links)
+## Proof
+- Build and package tests (which packages, result)
+- Simulator: session and doctor, scenarios with drive mode and speed profile (if driving behaviour changes)
+- Real rover: tested, or "not tested on the rover"
 
-## Artifacts
-- Planner: artifacts/ai/planner_report.md (optional)
-- Reviewer: artifacts/ai/reviewer_report.md
-- Safety: artifacts/ai/safety_report.md
+## Not verified
+- What could not be checked, and why
 
 ## Notes
-- Any known limitations or follow-ups
+- Known limits and follow-ups

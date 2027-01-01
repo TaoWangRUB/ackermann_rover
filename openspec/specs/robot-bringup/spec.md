@@ -79,10 +79,14 @@ The top-level bringup SHALL offer, all off by default and named as test settings
 - **THEN** the markers, the marker fits and the simulated odometry SHALL be as without the settings
 
 ### Requirement: Course start without markers in the bringup
-With a course, the top-level bringup SHALL offer `course_start` (`markers` default, `place:<name>`, `pose:<x>,<y>,<yaw_deg>`, `remembered`, `auto`), `course_markers` (`true` default; `false`: RTAB-Map gets no marker parameters, so no tag landmarks, and `course_localizer` ignores landmarks), `course_pose_file` (empty = off; with `remembered` or `auto` `~/.ros/course_map/<course>.pose.yaml`), `course_start_sigma` (`<xy_m>,<yaw_deg>`) and the test setting `course_start_error` (`<along_m>,<across_m>,<yaw_deg>`). Only a marker-free start SHALL give the lane node the covariance topic and `course_localizer` the lane status topic. `scripts/start_sim_session.sh` SHALL pass `--course-start`, `--course-markers on|off`, `--course-pose-file`, `--start-pose-error` and the diagnosis setting `--lane-frame-dump` (`lane_frame_dump`), and with a start other than the markers SHALL report the position and source from `/course_localizer/status` instead of saying that two markers were seen. With none of them given the bringup SHALL be as before. A marker-free start with lane markings off SHALL be logged as a position that can never be confirmed.
+With a course the bringup SHALL offer `course_start` (empty default, `markers`, `place:<name>`, `pose:<x>,<y>,<yaw_deg>`, `remembered`, `auto`), `course_markers` (`false` default: no marker parameters for RTAB-Map, landmarks ignored by `course_localizer`; `true`: both in use), `course_pose_file` (empty = off; with `remembered` or `auto` `~/.ros/course_map/<course>.pose.yaml`), `course_start_sigma` (`<xy_m>,<yaw_deg>`) and the test setting `course_start_error` (`<along_m>,<across_m>,<yaw_deg>`).
 
 #### Scenario: Defaults
 - **WHEN** none of the arguments is given
+- **THEN** RTAB-Map SHALL get the empty marker parameters, `course_localizer` SHALL get `use_markers` false and SHALL NOT wait for markers, and the lane node SHALL search as wide as the position's uncertainty
+
+#### Scenario: Markers on
+- **WHEN** `course_markers:=true` and no `course_start`
 - **THEN** RTAB-Map SHALL get the generated marker parameters, `course_localizer` SHALL start from the markers and the lane node SHALL only track
 
 #### Scenario: Markers off from a place
@@ -107,4 +111,104 @@ With a course, the top-level bringup SHALL offer `course_start` (`markers` defau
 #### Scenario: No course
 - **WHEN** the stack starts without a route graph
 - **THEN** every goal SHALL drive with the `controller` argument's controller, as before
+
+### Requirement: Hall world for a course
+With `use_gazebo:=true` and a course that has a hall (`sim.hall`), the top-level bringup SHALL start the generated hall world in place of the world in `gazebo_args`, keep the other gz arguments, and use the world given there (or the default world) as the hall's shell. The course files SHALL go to one temporary directory per launch, which SHALL be removed when the launch shuts down; directories left by launches that were killed SHALL be removed by the next launch.
+
+#### Scenario: Hall course
+- **WHEN** `course:=hall` and `gazebo_args:="-s -r <base world>"`
+- **THEN** Gazebo SHALL run headless and started with the generated hall world, named as the base world
+
+#### Scenario: Repeated launches
+- **WHEN** launches with a course are started and stopped one after the other
+- **THEN** no more than one course directory per running launch SHALL remain
+
+### Requirement: Start place and heading
+The top-level bringup SHALL take `yaw` (radians, default 0) and pass it with `x`, `y` and `z` to the spawn. With a course in simulation it SHALL take `start`: a place of the course, spawned at through `sim.world_pose`; empty, the default, SHALL mean the course's `sim.start` (or `x`, `y`, `yaw` when it has none); `none` SHALL keep `x`, `y` and `yaw`. Without a course, `start` SHALL change nothing.
+
+#### Scenario: Default start
+- **WHEN** `course:=hall` is given without `start`
+- **THEN** the rover SHALL be spawned at the course's start place, heading along its lane
+
+#### Scenario: Unknown place
+- **WHEN** `start` names no place of the course
+- **THEN** the launch SHALL fail with a message listing the places
+
+#### Scenario: No course
+- **WHEN** no course is given
+- **THEN** the spawn SHALL use `x`, `y`, `z` and `yaw` as given, and the node list and RTAB-Map parameters SHALL be as before
+
+### Requirement: Course argument
+The top-level bringup SHALL take an optional `course` argument (a course file, or the name of a course in `course_map`). Empty, the default, SHALL leave the launch as it was: no new node and no changed RTAB-Map parameter. With a course it SHALL generate the course files, add the marker detection settings to RTAB-Map only with `course_markers:=true`, start the course localiser and, in simulation, replace the world in `gazebo_args` by the base world with the course's markers (a course with a hall: by the generated hall world, see `add-course-lane-world`).
+
+#### Scenario: No course
+- **WHEN** `course` is empty
+- **THEN** the node list and the RTAB-Map parameters SHALL be the same as without the argument
+
+#### Scenario: Course in simulation
+- **WHEN** `use_gazebo:=true`, `rtabmap:=true`, a course, e.g. `course:=hall`, and `course_markers:=true`
+- **THEN** Gazebo SHALL load the generated world, RTAB-Map SHALL run with marker detection and the course localiser SHALL run
+
+#### Scenario: Course without marker detection
+- **WHEN** `use_gazebo:=true`, `rtabmap:=true`, a course, e.g. `course:=hall`, and no `course_markers`
+- **THEN** Gazebo SHALL load the generated world, RTAB-Map SHALL run without marker detection and the course localiser SHALL run
+
+### Requirement: Simulation odometry origin
+The top-level bringup SHALL take `sim_odom_origin` (`auto`, `start`, `world`). With `start` the simulated T265 odometry SHALL start at zero in the plane, like the real T265, whose frame is gravity-aligned: x, y and yaw of the first sample SHALL be taken away, and height, roll and pitch SHALL pass through as Gazebo reports them. With `world` it SHALL start at the rover's Gazebo world pose, as before. `auto` SHALL mean `start` with a course and `world` without. The origin of a separately mounted odometry sensor (the real T265) SHALL be handled as before.
+
+#### Scenario: Course in simulation
+- **WHEN** a course is given and `sim_odom_origin` is `auto`
+- **THEN** `odom -> ackermann/base_link` SHALL start at x, y and yaw zero whatever the spawn position, and its height, roll and pitch SHALL be those of the Gazebo pose, also when the first sample is taken while the rover still settles after the spawn
+
+#### Scenario: Start with a heading
+- **WHEN** the first odometry sample has a yaw of 40 degrees and the rover then moves 0.3 m straight ahead and turns by 30 degrees
+- **THEN** `odom -> ackermann/base_link` SHALL be (0.3 m, 0, 30 degrees) with the height, roll and pitch of the Gazebo pose
+
+### Requirement: Route server follows the course
+With a course that has roads, the top-level bringup SHALL pass the generated route graph to Nav2 (`route_graph`). Without a course, or with a course without roads, it SHALL pass nothing. A `nav2_bt_xml` given by the user SHALL still be used.
+
+#### Scenario: No course
+- **WHEN** `course` is empty
+- **THEN** Nav2 SHALL be launched with an empty `route_graph`
+
+#### Scenario: Hall course
+- **WHEN** `course:=hall`
+- **THEN** Nav2 SHALL be launched with the generated `route_graph.geojson`
+
+### Requirement: Course start when none is given
+With an empty `course_start` the bringup SHALL use the marker fit when `course_markers` is `true`. Otherwise it SHALL use, in simulation, the place the rover is spawned at and, on the rover, no start position. Without one the position SHALL start unknown and the launch log SHALL say so. A pose file SHALL be read only when `remembered` or `auto` is asked for.
+
+#### Scenario: Plain simulation
+- **WHEN** `course:=hall start:=goal_bays` and no other course argument
+- **THEN** `course_localizer` SHALL get `start_mode` place with the pose of `goal_bays`
+
+#### Scenario: Plain start on the rover without a pose file
+- **WHEN** `use_gazebo:=false`, a course is given and no valid pose file exists
+- **THEN** the position SHALL be unknown and lane goals SHALL be refused until a place or a pose is given
+
+#### Scenario: Plain start on the rover with a pose file
+- **WHEN** `use_gazebo:=false`, a course is given, its pose file is valid and no `course_start` is given
+- **THEN** the position SHALL be unknown, the file SHALL NOT be read and lane goals SHALL be refused
+
+#### Scenario: Remembered start asked for
+- **WHEN** `use_gazebo:=false`, `course_start:=auto` and the course's pose file is valid
+- **THEN** the position SHALL be unconfirmed with `source=remembered` until the lane lines back it
+
+### Requirement: Marker options need markers
+The bringup SHALL refuse `course_start:=markers`, `course_markers_first_only:=true` and a `course_marker_survey_error` while `course_markers` is `false`, and `course_markers:=true` on a course without markers, with a message that names what does not fit together. `scripts/start_sim_session.sh` SHALL refuse the same combinations of its options before it starts anything.
+
+#### Scenario: Start from markers that are off
+- **WHEN** `course_start:=markers` and `course_markers` is not given
+- **THEN** the launch SHALL fail and its message SHALL name `course_start` and `course_markers`
+
+### Requirement: Marker-free wiring and the start script's options
+Only a marker-free start SHALL give the lane node the covariance topic and `course_localizer` the lane status topic. `scripts/start_sim_session.sh` SHALL pass `--course-start`, `--course-markers on|off` (default `off`, with `--race-speed` `on`), `--course-pose-file`, `--start-pose-error` and `--lane-frame-dump` (`lane_frame_dump`), and SHALL report position and source from `/course_localizer/status` unless the start is from the markers.
+
+#### Scenario: Plain session
+- **WHEN** `start_sim_session.sh` runs without course options
+- **THEN** its log SHALL give the position's state with `place` as the source, and `session.env` SHALL hold `COURSE_MARKERS=off` and the place as `COURSE_START`
+
+#### Scenario: Session with markers
+- **WHEN** `start_sim_session.sh --course-markers on` runs
+- **THEN** the launch SHALL get `course_markers:=true` and `session.env` SHALL hold `COURSE_START=markers`
 

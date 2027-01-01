@@ -9,6 +9,6 @@
         "/home/taowang/workspace/ackermann_rover_humble/install/px4_msgs/lib/python3.12/site-packages",
         "/opt/ros/jazzy/lib/python3.12/site-packages"
     ],
-    "cmake.sourceDirectory": "/home/taowang/workspace/ackermann_rover_humble/src/ackermann_control",
+    "cmake.sourceDirectory": "/home/taowang/workspace/ackermann_rover_humble/src/robot_bringup",
     "ros.distro": "jazzy"
 }

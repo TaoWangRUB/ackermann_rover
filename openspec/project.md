@@ -1,16 +1,17 @@
 # Project Context
 
 ## Purpose
-Production-grade autonomous Ackermann-steered rover. Real-time SLAM, autonomous navigation, and PX4 flight controller integration on resource-constrained Jetson Xavier NX hardware.
+Production-grade autonomous Ackermann-steered rover. Real-time SLAM, autonomous navigation, and PX4 flight controller integration on resource-constrained Jetson hardware (a Xavier NX rover and a
+Jetson Nano rover).
 
 ## Tech Stack
-- **ROS 2 Humble** (host) / **Jazzy** (Docker container)
+- **ROS 2 Jazzy** in a Docker container (Ubuntu 24.04), for x86_64 and Jetson (aarch64)
 - **Gazebo Harmonic** (simulation)
 - **RTAB-Map** (visual SLAM)
 - **Nav2** (autonomous navigation)
 - **ros2_control** (hardware abstraction, ackermann_steering_controller)
 - **PX4 Autopilot** via Micro XRCE-DDS (flight controller integration)
-- **RealSense D4xx** (depth camera)
+- **RealSense** D435i or L515 (depth camera) and T265 (tracking camera)
 - **Cube Black** (flight controller hardware)
 - **Docker** with NVIDIA runtime, host networking, privileged mode
 
@@ -19,7 +20,7 @@ Production-grade autonomous Ackermann-steered rover. Real-time SLAM, autonomous 
 ### Code Style
 - C++ for performance-critical nodes and PX4 custom modes (rclcpp, rclcpp_components)
 - Python for bridge/converter nodes and utilities (rclpy)
-- All packages use `ament_cmake` build type
+- Packages use the `ament_cmake` build type, except `driving_scenarios` (`ament_python`)
 - Python nodes: class inherits `Node`, parameter declarations in `__init__`, timers for periodic work, `threading.Lock` for shared state
 - C++ components: `rclcpp_components` with `MutuallyExclusiveCallbackGroup` where isolation is needed
 
@@ -49,7 +50,8 @@ Shell scripts in `scripts/` at project root for common operations (build, launch
 
 ## Important Constraints
 - **Jetson Xavier NX**: 8 GB RAM, 6-core ARM, limited thermal headroom. Minimize process count and memory copies.
-- **XRCE-DDS baud rate**: 921600 on `/dev/ttyTHS0`. Limit publish rates to avoid overloading the serial link.
+- **XRCE-DDS serial link**: 921600 baud over a CH340 USB serial adapter (`rover-xrce.service`); on the
+  Jetson's own UARTs (`/dev/ttyTHS*`) use 460800. Limit publish rates to avoid overloading the link.
 - **Docker**: Container runs ROS Jazzy/Noble. Workspace mounted at `/workspace`, sourced as `/workspace/install/setup.bash`.
 - **Privileged mode required**: sysfs, `/dev`, GPU access need privileged Docker or explicit device mappings.
 - **PX4 bringup is separate**: Never launched from `robot_bringup.launch.py` — requires MicroXRCEAgent + PX4 SITL running first.
@@ -60,6 +62,6 @@ Shell scripts in `scripts/` at project root for common operations (build, launch
 - Full simulation stack validation per AGENTS.md (SLAM, Nav2, controller tracking, PX4 offboard)
 
 ## Git Workflow
-- Feature branches: `feature/<name>`
+- Short branches from `main`: `task/<name>`, `fix/<name>`, `feat/<name>`
 - PRs to `main`
 - Commits: conventional style (`feat:`, `fix:`, `refactor:`, `docs:`)

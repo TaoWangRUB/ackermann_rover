@@ -16,7 +16,7 @@ Ackermann autonomous rover using ROS 2 Jazzy.
 - **Gazebo Ackermann RC Simulation** (local workspace: `gazebo_ackermann_rc_sim`)
 	- Purpose: baseline Gazebo simulation and controller setup for an Ackermann RC platform.
 	- Usage: informs world setup, vehicle dynamics, and control topics reused or adapted in this project.
-	- Scope differences: this project adds Nav2 integration, safety watchdog, and RTAB-Map SLAM on top of the reference.
+	- Scope differences: this project adds Nav2 integration and RTAB-Map SLAM on top of the reference.
 
 - **PX4-Autopilot** (local workspace: `/home/taowang/workspace/PX4-Autopilot`)
 	- Version: v1.17.0-alpha1 (main branch, commit `14e3a2da03`)

@@ -1,7 +1,8 @@
 # px4-monitoring Specification
 
 ## Purpose
-TBD - created by archiving change system-monitor. Update Purpose after archive.
+Watches the flight controller over XRCE-DDS (liveness, battery, arming and navigation state) and
+publishes its status.
 ## Requirements
 ### Requirement: PX4 heartbeat monitoring via uORB timestamp
 The px4_probe component SHALL use the `timestamp` field of `/fmu/out/vehicle_global_position` as a liveness signal, since PX4 does not publish a standalone heartbeat topic over XRCE-DDS.

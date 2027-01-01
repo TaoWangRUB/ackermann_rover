@@ -130,7 +130,7 @@ set a domain of their own in CMake keep it.
 
 Packages with tests: `ackermann_nav2_bringup`, `course_map`, `driving_scenarios`,
 `frenet_pursuit_controller`, `px4_bringup`, `realsense_camera_bringup`, `robot_bringup`,
-`rover_monitor`. `ackermann_control` and `safety` have none. The tests of scripts are in
+`rover_monitor`. The tests of scripts are in
 `scripts/rover_units/tests/` and `scripts/tests/`; each file's header says how to run it.
 `robot_bringup`'s bring-up test (`test_bringup_launch`) shows as skipped here: it starts the
 simulator only through `./scripts/run_bringup_test.sh` (section 3.2).

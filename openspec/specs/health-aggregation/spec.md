@@ -1,7 +1,7 @@
 # health-aggregation Specification
 
 ## Purpose
-TBD - created by archiving change system-monitor. Update Purpose after archive.
+Merges the probes' latest data into one rover health message with alerts and an overall verdict.
 ## Requirements
 ### Requirement: Timer-based latest-value merge
 The monitor_aggregator SHALL merge the latest available data from all three probes into a unified `RoverHealth` message on a fixed 2 Hz timer. It SHALL NOT use `ApproximateTimeSynchronizer`, which would buffer messages and introduce latency due to the 0.5 Hz jetson_probe rate.

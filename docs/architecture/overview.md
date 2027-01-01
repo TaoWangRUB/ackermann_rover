@@ -23,7 +23,7 @@ Autonomous Ackermann rover with UAV-grade autonomy stack. Primary workflow:
 | Simulation & Bridge        | Gazebo physics, sensor plugins, ros_gz parameter bridge, TF priming | `gazebo_bringup.launch.py`, ros_gz_sim, ros_gz_bridge, joint_state_publisher, robot_state_publisher |
 | Sensor Conditioning        | Sync RGB-D, convert depth→scan, align IMU frames, filter IMU        | `rgbd_sync`, `depthimage_to_laserscan`, `imu_transformer`, `imu_filter_madgwick`                    |
 | Localization & Mapping     | VIO/ICP odom, EKF fusion, loop-closure SLAM, TF publishing          | `rtabmap_odom`, `robot_localization`, `rtabmap_slam`, `rtabmap_viz`                                 |
-| Navigation & Control       | Global + local planners, Ackermann conversion                       | Nav2 stack, `ackermann_control` package                                                             |
+| Navigation & Control       | Global + local planners, Ackermann conversion                       | Nav2 stack, `ackermann_steering_controller`                                                         |
 | Safety & Vehicle Interface | Command gating, emergency stop hooks, future hardware drivers       | Safety watchdog (planned), ros2_control hardware adapters                                           |
 
 ## Data Flow Summary
@@ -42,14 +42,13 @@ Autonomous Ackermann rover with UAV-grade autonomy stack. Primary workflow:
 - **Sensors**: Gazebo depth camera + IMU + LiDAR topics mirror hardware drivers. Swapping to real sensors preserves the `/ackermann/*`, `/l515/imu/raw`, and `/scan` contracts so RTAB-Map continues to function.
 - **Localization**: `rtabmap_bringup` exposes parameters for localization-only vs SLAM mode, RGB-D vs ICP odometry, and EKF tuning. Field deployments reuse the same launch with overrides for camera intrinsics, IMU bias, and scan settings.
 - **Vehicle Interface**: `gz_ros2_control` drives the simulated joints today. When hardware shows up, the same ros2_control interface will bridge to the physical actuators without changing controller topics.
-- **Safety**: A ROS-native watchdog (planned) will monitor EKF/RTAB-Map diagnostics and controller health to assert `/safety/fault`, which `ackermann_control` can use to halt motion.
 
 ## Gazebo ↔ RTAB-Map Integration
 
 - `robot_bringup.launch.py` composes `gazebo_bringup` and `rtabmap_slam.launch.py`, ensuring shared launch arguments (`use_sim_time`, pose, namespace) stay consistent across subsystems.
 - The ros_gz parameter bridge topics feed directly into the remaps defined inside `rtabmap_bringup`, so no intermediate republishers are required. Topic names intentionally follow the `ackermann/*` prefix to minimize collisions in multi-robot scenarios.
 - State estimation runs in three tiers: raw VIO/ICP odom, EKF-smoothed `/odometry/filtered`, and RTAB-Map's global map frame. Nav2 and downstream planners consume `/odometry/filtered` plus the RTAB-Map map server outputs.
-- Interfaces to Nav2, safety watchdog, and ros2_control are now centralized in documentation tables below to keep integrators aligned when topics or QoS policies change.
+- Interfaces to Nav2 and ros2_control are now centralized in documentation tables below to keep integrators aligned when topics or QoS policies change.
 
 This overview drives the detailed node graph, interface contracts, and failure mode definitions in the following documents.
 
@@ -219,17 +218,17 @@ All modes subscribe to `/cmd_vel` (`geometry_msgs/Twist`) and are implemented as
 
 ### Odometry Bridge (XRCE)
 
-Two Python bridge nodes are launched together by `--vo-bridge`:
+Two C++ bridge nodes (`src/px4_bringup/src/`) are launched together by `--vo-bridge`:
 
-- **`px4_vision_odom.py`** — converts `nav_msgs/Odometry` (ENU/FLU) from `odom_topic` to `VehicleOdometry` (NED/FRD) and publishes to `/fmu/in/vehicle_visual_odometry` via Micro-XRCE-DDS. Coordinate conversion:
+- **`px4_vision_odom_node`** — converts `nav_msgs/Odometry` (ENU/FLU) from `odom_topic` to `VehicleOdometry` (NED/FRD) and publishes to `/fmu/in/vehicle_visual_odometry` via Micro-XRCE-DDS. Coordinate conversion:
   - Position: ENU `(y, x, -z)` → NED (`pose_frame = POSE_FRAME_NED`)
   - Quaternion: `q_ENU→NED · q_FLU→ENU · inv(q_FLU→FRD)` (Hamilton product)
   - Velocity: body FLU `(x, -y, -z)` → body FRD (`velocity_frame = VELOCITY_FRAME_BODY_FRD`)
   - Angular velocity: body FLU `(x, -y, -z)` → body FRD
 
-- **`px4_vehicle_odometry.py`** — subscribes to `/fmu/out/vehicle_odometry` (NED/FRD from PX4 EKF2) and converts back to ENU/FLU for ROS 2, publishing on `/px4_vehicle_odom` (`frame_id: vehicle_odom`, `child_frame_id: cubepilot_link`) and `/px4_vehicle_odom_base` (re-expressed to `odom → ackermann/base_link` for direct comparison with the EKF odometry).
+- **`px4_vehicle_odometry_node`** — subscribes to `/fmu/out/vehicle_odometry` (NED/FRD from PX4 EKF2) and converts back to ENU/FLU for ROS 2, publishing on `/px4_vehicle_odom` (`frame_id: vehicle_odom`, `child_frame_id: cubepilot_link`) and `/px4_vehicle_odom_base` (re-expressed to `odom → ackermann/base_link` for direct comparison with the EKF odometry).
 
-The `odom_topic` argument applies only to `px4_vision_odom.py` (the input source for the visual odometry feed). `px4_vehicle_odometry.py` always reads from `/fmu/out/vehicle_odometry`.
+The `odom_topic` argument applies only to `px4_vision_odom_node` (the input source for the visual odometry feed). `px4_vehicle_odometry_node` always reads from `/fmu/out/vehicle_odometry`.
 
 ### Launch
 
@@ -916,7 +915,7 @@ RTAB-Map rgbd_odometry → /vo_odom
            ↓
 robot_localization EKF → /odometry/filtered (fused VO + IMU)
            ↓
-px4_vision_odom.py → ENU→NED + FLU→FRD conversion
+px4_vision_odom_node → ENU→NED + FLU→FRD conversion
            ↓
 /fmu/in/vehicle_visual_odometry → PX4 EKF2
 ```
@@ -1414,7 +1413,7 @@ Without GPS, set the origin manually via MAVLink `SET_GPS_GLOBAL_ORIGIN` +
    otherwise `pre_flight_checks_pass` stays false due to 0.03V supply voltage.
 
 9. **XRCE-DDS stall causes custom mode unregistration when VO bridge is active.**
-   When `px4_vision_odom.py` publishes `vehicle_visual_odometry` at ≥10 Hz, the
+   When `px4_vision_odom_node` publishes `vehicle_visual_odometry` at ≥10 Hz, the
    `uxrce_dds_client` on the STM32F427 occasionally stalls for up to ~1 second
    (measured: `cycle max 1012245us`). During the stall, `arming_check_reply`
    messages sit in the UART RX buffer. When XRCE finally processes them,

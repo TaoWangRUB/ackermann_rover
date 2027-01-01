@@ -1,7 +1,8 @@
 # host-deployment Specification
 
 ## Purpose
-TBD - created by archiving change system-monitor. Update Purpose after archive.
+How the Control Center's host side is deployed and configured: the containers, the MQTT broker,
+the database, its configuration files and the web page build.
 ## Requirements
 ### Requirement: Docker Compose deployment
 The host-side infrastructure SHALL be deployed via a single `docker-compose.yaml` with three services: `mosquitto` (Eclipse Mosquitto 2), `influxdb` (InfluxDB 2), and `control_center` (Python application). The control_center service SHALL depend on mosquitto and influxdb.

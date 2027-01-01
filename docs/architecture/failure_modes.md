@@ -25,13 +25,11 @@ ros_distro: jazzy
 
 | Failure | Symptoms | Mitigation |
 | --- | --- | --- |
-| DDS bridge disconnect | `/px4/status` heartbeat missing | Safety node commands zero speed and instructs operator to re-establish link |
+| DDS bridge disconnect | `/px4/status` heartbeat missing | Not built: no node commands zero speed on this (the unused `safety` package, removed 2027-01-01, never ran); the operator re-establishes the link |
 | PX4 failsafe triggered | PX4 reports manual takeover/failsafe | Halt mission, hand control to operator, log event |
-| Command saturation | ackermann_controller exceeds PX4 limits | Bridge clamps to PX4-configured speed/yaw rates, reports warning |
 
 ## Mission Control
 
 | Failure | Symptoms | Mitigation |
 | --- | --- | --- |
 | Nav2 goal unreachable (map gap) | Planner oscillates | Switch to teleop/manual, refine map |
-| Safety watchdog trip | `/safety/fault` true | px4-offboard sends brake command, Ackermann controller holds zero speed until cleared |
