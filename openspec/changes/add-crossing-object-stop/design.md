@@ -162,23 +162,40 @@ Limits, what the watch cannot see or does not do:
   the pass for as long as it is seen, though the walker is gone. With its far edge inside the band the
   hold ends while the walker is still crossing behind it (3.2 s; it leaves the road at 7.3 s). A box
   0.20 m deep is not taken for the walker.
-- A slow walker cut off by the field's edge or hidden by a box is fitted at about half its speed (the
-  middle of what is still seen). Below about 0.12 m/s it then counts as standing and the hold can end
-  with it on the road: behind a 0.20 m box in the own lane, at 0.07 to 0.10 m/s, 7.7 to 11.5 s too early,
-  before it has crossed the own lane; at the field's edge only for a thin one (0.02 m deep), up to 2.7 s
-  too early (0.07 m/s). This is the one gap here that errs towards starting a pass. Not built (lead,
-  2026-12-29): the rule would have to know which end of an object is cut off, and something wholly hidden
-  behind the box is forgotten after `horizon_s` in any case, so the general answer (something went behind
-  the box and has not come out) needs a design of its own. The scenarios' walker (a 0.10 m box at
-  0.15 m/s) is held until it is off the road, at 0.07 to 0.15 m/s, 0.6 and 0.9 m ahead: its side is seen
-  last and moves at its true speed. At 0.12 and 0.15 m/s no hold ended early; some ended late (up to
-  1.9 s; 5.1 s behind an off-centre box). Tests `SlowWalkerWithASideIsHeldUntilItHasLeftTheRoad` and,
-  not passing, `DISABLED_SlowWalkerWithoutASideIsHeldUntilItHasLeftTheRoad`.
-- An object that comes in beyond the path's end gets its stop line 0.05 m before the end, not at its
-  place (seen up to about 0.5 m beyond): the rover stops short of its goal until the line is gone, also
-  for one the footprint at the goal would not reach (test
-  `DISABLED_WalkerBeyondThePathsEndDoesNotStopTheRoverShortOfIt`; present before D7, errs towards
-  stopping).
+- A slow walker cut off by the field's edge or hidden by a box. While one of its ends is cut off, that
+  end stays at the cut and the middle of what is still seen moves at half its speed. Until 2027-01-02
+  the middle gave the speed: below about 0.12 m/s the walker then counted as standing and the hold
+  could end with it on the road (behind a 0.20 m box in the own lane, at 0.07 to 0.10 m/s, 7.7 to
+  11.5 s too early, before it had crossed the own lane; at the field's edge a thin one, 0.02 m deep, up
+  to 2.7 s too early at 0.07 m/s). Built 2027-01-02 (review of pull request 45, follow-up 2): for a
+  followed object the watch notes which end the scan cut off, by D3's scan-edge rule, and with one end
+  cut off within `window_s` the other end alone gives the speed (with both or none the middle, as
+  before); time out of sight for longer than `window_s` no longer counts as standing. Test
+  `SlowWalkerWithoutASideIsHeldUntilItHasLeftTheRoad` passes as it was written: no hold ends early,
+  some end late, up to `horizon_s` (where the road's edge cuts the leading end off: hits beyond the road
+  are dropped, and that cut is not noted). The scenarios' walker (a 0.10 m box at 0.15 m/s) was held
+  until it is off the road before that already: its side is seen last and moves at its true speed
+  (`SlowWalkerWithASideIsHeldUntilItHasLeftTheRoad`). What stays, towards starting a pass: something
+  wholly hidden is carried on at its last speed and forgotten `horizon_s` after its last scan, so a
+  walker that stops or turns while hidden is not held for (the limit above), and "something went behind
+  the box and has not come out" still needs a design of its own. Measured on the watch alone, in 4000
+  random scenes (walker size and speed, stops, a box, noise, rover speed; unit level, no simulator): the
+  time in which a pass should have been held and was not fell from 1149 s to 378 s of 16102 s; against
+  the code before, it got shorter in 490 scenes and longer in 8, by up to 2.05 s (evidence
+  `artifacts/ai/open-tasks-0101/j/`, not in git).
+- The first thing known of a followed object is a point, the place of the track it came from; its width
+  comes with the next scan. Until 2027-01-02 that point was in the speed's fit, and the step from it to
+  the middle of the width read as a motion away: an object 0.30 m wide at 0.15 m/s, or 0.20 m wide at
+  0.10 m/s, was dropped and picked up again in its first 1.3 to 2.2 s, with gaps in the hold. Built
+  2027-01-02 (follow-up 1): the point gives the place, not the speed (test
+  `WalkerFromTheRightHoldsAPassUntilItHasLeftTheRoad` with walkers 0.20 and 0.30 m wide).
+- An object that comes in beyond the path's end (seen up to about 0.5 m beyond). Until 2027-01-02 its
+  stop line lay 0.05 m before the end, not at its place, and the rover stopped short of its goal until
+  the line was gone, also for one the footprint at the goal would not reach (present before D7, it
+  erred towards stopping). Built 2027-01-02 (follow-up 3): the station and the point of something
+  beyond the end of the cycle's reference are taken on its last segment, carried on straight (test
+  `WalkerBeyondThePathsEndDoesNotStopTheRoverShortOfIt`). The same holds where the path goes on beyond
+  the reference: what lies there is placed on that straight line until the reference reaches it.
 
 ### As built (2026-12-12, deviations found in the simulator and the review)
 
