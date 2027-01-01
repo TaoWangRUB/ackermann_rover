@@ -28,7 +28,7 @@ find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 
-# Planner, tracker and vehicle model: no ROS dependencies (unit tested on their own).
+# Planner and tracker: no ROS dependencies (unit tested on their own).
 add_library(${PROJECT_NAME}_core STATIC
   src/reference_line.cpp
   src/frenet.cpp
@@ -41,8 +41,7 @@ add_library(${PROJECT_NAME}_core STATIC
   src/frenet_pursuit.cpp
   src/control_period.cpp
   src/seen_space.cpp
-  src/run_out_watch.cpp
-  src/vehicle_model.cpp)
+  src/run_out_watch.cpp)
 set_target_properties(${PROJECT_NAME}_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(${PROJECT_NAME}_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -72,6 +71,10 @@ install(FILES frenet_pursuit_controller.xml DESTINATION share/${PROJECT_NAME})
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
 
+  # The vehicle model the closed-loop tests drive (not part of the installed library).
+  add_library(test_vehicle_model STATIC test/vehicle_model.cpp)
+  target_link_libraries(test_vehicle_model ${PROJECT_NAME}_core)
+
   # Library tests (no ROS graph).
   foreach(t test_reference_line test_frenet_planner test_pure_pursuit test_closed_loop
       test_control_period test_lane_corridor test_run_out_watch)
@@ -81,6 +84,9 @@ if(BUILD_TESTING)
       target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
     endif()
   endforeach()
+  if(TARGET test_closed_loop)
+    target_link_libraries(test_closed_loop test_vehicle_model)
+  endif()
 
   # Race sampling (SIMULATOR ONLY) on the race line of course_map's race_original.
   ament_add_gtest(test_race test/test_race.cpp TIMEOUT 300)
@@ -110,6 +116,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_lane_borrow test/test_lane_borrow.cpp TIMEOUT 1500)
   if(TARGET test_lane_borrow)
     target_include_directories(test_lane_borrow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
+    target_link_libraries(test_lane_borrow test_vehicle_model)
     if(EXISTS ${NAV2_CONFIG_DIR}/nav2_params_sim_speed.yaml)
       target_link_libraries(test_lane_borrow ${PROJECT_NAME})
       target_compile_definitions(test_lane_borrow PRIVATE NAV2_CONFIG_DIR="${NAV2_CONFIG_DIR}")
@@ -122,7 +129,7 @@ if(BUILD_TESTING)
   if(EXISTS ${NAV2_CONFIG_DIR}/nav2_params_sim_speed.yaml)
     ament_add_gtest(test_sim_speed test/test_sim_speed.cpp TIMEOUT 600)
     if(TARGET test_sim_speed)
-      target_link_libraries(test_sim_speed ${PROJECT_NAME})
+      target_link_libraries(test_sim_speed ${PROJECT_NAME} test_vehicle_model)
       target_include_directories(test_sim_speed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
       target_compile_definitions(test_sim_speed PRIVATE NAV2_CONFIG_DIR="${NAV2_CONFIG_DIR}")
       ament_target_dependencies(test_sim_speed rclcpp rclcpp_lifecycle nav2_costmap_2d tf2_ros)
@@ -130,7 +137,7 @@ if(BUILD_TESTING)
     # The run-out watch in the closed loop: the crossing scenarios with the command chain.
     ament_add_gtest(test_run_out test/test_run_out.cpp TIMEOUT 600)
     if(TARGET test_run_out)
-      target_link_libraries(test_run_out ${PROJECT_NAME})
+      target_link_libraries(test_run_out ${PROJECT_NAME} test_vehicle_model)
       target_include_directories(test_run_out PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
       target_compile_definitions(test_run_out PRIVATE NAV2_CONFIG_DIR="${NAV2_CONFIG_DIR}")
       ament_target_dependencies(test_run_out rclcpp rclcpp_lifecycle nav2_costmap_2d tf2_ros)
@@ -138,7 +145,7 @@ if(BUILD_TESTING)
     # The two steering laws compared on the simulator's drive and command chain.
     ament_add_gtest(test_steering_law test/test_steering_law.cpp TIMEOUT 600)
     if(TARGET test_steering_law)
-      target_link_libraries(test_steering_law ${PROJECT_NAME})
+      target_link_libraries(test_steering_law ${PROJECT_NAME} test_vehicle_model)
       target_include_directories(test_steering_law PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
       target_compile_definitions(test_steering_law PRIVATE NAV2_CONFIG_DIR="${NAV2_CONFIG_DIR}")
       ament_target_dependencies(test_steering_law rclcpp rclcpp_lifecycle nav2_costmap_2d tf2_ros)

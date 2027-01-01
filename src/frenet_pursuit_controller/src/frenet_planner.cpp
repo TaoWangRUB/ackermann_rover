@@ -26,12 +26,18 @@ struct Candidate
   bool ends_outside{false};     // in a lane corridor: the end offset is outside the own lane
 };
 
-/// The candidate from the start state to end offset d1 over S (horizon T, reaching s_T), with
-/// its cost; its limits are checked by checkLimits.
+/// The candidate from the start state to end offset d1 with horizon T, in which the profile
+/// reaches s_T, with its cost; its limits are checked by checkLimits. Its lateral length is the
+/// distance driven in T (with lateral_length_speed_mps at most T at that speed), at least
+/// min_lateral_length_m.
 Candidate initCandidate(
-  const FrenetState & start, const PlannerParams & params, double T, double s_T, double S,
-  double d1)
+  const FrenetState & start, const PlannerParams & params, double T, double s_T, double d1)
 {
+  double lateral = s_T - start.s;
+  if (params.lateral_length_speed_mps > 0.0) {
+    lateral = std::min(lateral, T * params.lateral_length_speed_mps);
+  }
+  const double S = std::max(lateral, params.min_lateral_length_m);
   Candidate c;
   Trajectory & t = c.traj;
   t.valid = true;
@@ -69,15 +75,6 @@ void checkLimits(
     }
   }
   t.feasible = c.violation <= 1.0;
-}
-
-Candidate makeCandidate(
-  const ReferenceLine & ref, const FrenetState & start, const SpeedProfile & profile,
-  const PlannerParams & params, double T, double s_T, double S, double d1, double step)
-{
-  Candidate c = initCandidate(start, params, T, s_T, S, d1);
-  checkLimits(c, ref, start, profile, params, step);
-  return c;
 }
 
 /// The candidate as plan() hands it out: base_link's positions from its start up to s_to (at least
@@ -179,23 +176,8 @@ double FrenetPlanner::firstCollision(
   const ReferenceLine & ref, const Trajectory & traj, double s_from, double s_to,
   const CollisionFn & collides, int * checks, double grid_s0) const
 {
-  if (!collides || s_to < s_from) {
-    return std::numeric_limits<double>::infinity();
-  }
-  const double step = std::max(0.01, params_.check_step_m);
-  const double first = firstCheckStation(s_from, grid_s0);
-  const int n = std::max(0, static_cast<int>(std::ceil((s_to - first) / step)));
-  for (int i = 0; i <= n; ++i) {
-    const double s = std::min(s_to, first + i * step);
-    const CartesianState c = traj.cartesian(ref, s);
-    if (checks) {
-      ++(*checks);
-    }
-    if (collides(c.x, c.y, c.theta)) {
-      return s;
-    }
-  }
-  return std::numeric_limits<double>::infinity();
+  return firstBlocked(
+    ref, traj, s_from, s_to, collides, nullptr, 0.0, nullptr, checks, grid_s0);
 }
 
 double FrenetPlanner::firstBlocked(
@@ -206,10 +188,8 @@ double FrenetPlanner::firstBlocked(
   if (on_road) {
     *on_road = false;
   }
-  if (corridor == nullptr || !corridor->active()) {
-    return firstCollision(ref, traj, s_from, s_to, collides, checks, grid_s0);
-  }
-  if (s_to < s_from) {
+  const bool road = corridor != nullptr && corridor->active();
+  if ((!collides && !road) || s_to < s_from) {
     return std::numeric_limits<double>::infinity();
   }
   const double step = std::max(0.01, params_.check_step_m);
@@ -226,7 +206,7 @@ double FrenetPlanner::firstBlocked(
         return s;
       }
     }
-    if (corridor->excess(ref, s, traj.d(s), traj.dd(s), true) > max_excess) {
+    if (road && corridor->excess(ref, s, traj.d(s), traj.dd(s), true) > max_excess) {
       if (on_road) {
         *on_road = true;
       }
@@ -359,7 +339,7 @@ bool FrenetPlanner::slowOutsideOwnLane(
 bool FrenetPlanner::planInCorridor(
   const ReferenceLine & ref, const FrenetState & start, double v_target, double s_path_end,
   const CollisionFn & collides, const CollisionFn & in_band, const LaneCorridor & corridor,
-  bool allow_borrow, PlanStats * stats, Trajectory * out,
+  bool allow_borrow, PlanStats & st, Trajectory * out,
   std::vector<PlannedCandidate> * candidates) const
 {
   SpeedProfile profile;
@@ -389,20 +369,13 @@ bool FrenetPlanner::planInCorridor(
       // lane without a borrow (pushed off, or still turning in) returns as without borrowing.
       const bool leaves = !own_end[i] || (!start_in_own_lane && allow_borrow);
       const double s_T = (leaves ? capped : profile).sAtTime(T);
-      double lateral = s_T - start.s;
-      if (params_.lateral_length_speed_mps > 0.0) {
-        lateral = std::min(lateral, T * params_.lateral_length_speed_mps);
-      }
-      const double S = std::max(lateral, params_.min_lateral_length_m);
-      cands.push_back(initCandidate(start, params_, T, s_T, S, offsets[i].second));
+      cands.push_back(initCandidate(start, params_, T, s_T, offsets[i].second));
       cands.back().k = offsets[i].first;
       cands.back().leaves_own_lane = leaves;
       cands.back().ends_outside = !own_end[i];
     }
   }
-  if (stats) {
-    stats->candidates = static_cast<int>(cands.size());
-  }
+  st.candidates = static_cast<int>(cands.size());
   // Only as far as needed: the smallest |end offset| first, at equal |end offset| the one
   // away from the oncoming lane, then the cheapest.
   const int towards_oncoming = corridor.params().oncoming_left ? 1 : -1;
@@ -428,14 +401,6 @@ bool FrenetPlanner::planInCorridor(
   const double move_out_kappa = params_.max_curvature > 0.0 ?
     corridor.params().move_out_curvature_share * params_.max_curvature :
     std::numeric_limits<double>::infinity();
-  int evaluated = 0;
-  int feasible = 0;
-  int checks = 0;
-  int rejected = 0;
-  int band_checks = 0;
-  int move_out_rejections = 0;
-  int way_back_refusals = 0;
-  int move_out_band_refusals = 0;
   bool found = false;
   std::vector<std::size_t> in_band_only;
   // For display only: the outcome of each candidate; stays empty when none are collected.
@@ -453,13 +418,13 @@ bool FrenetPlanner::planInCorridor(
   const auto valid = [&](std::size_t i) {
       Candidate & c = cands[i];
       if (start_in_own_lane && c.ends_outside && c.traj.max_abs_kappa > move_out_kappa + 1e-9) {
-        ++move_out_rejections;
+        ++st.move_out_rejections;
         note(i, CandidateOutcome::kLimits);
         return false;
       }
       Trajectory & t = c.traj;
       t.profile = c.leaves_own_lane ? capped : profile;
-      if (!collisionFree(ref, t, start.s, check_to, collides, &checks)) {
+      if (!collisionFree(ref, t, start.s, check_to, collides, &st.collision_checks)) {
         note(i, CandidateOutcome::kCollision);
         return false;
       }
@@ -478,16 +443,16 @@ bool FrenetPlanner::planInCorridor(
           slowOutsideOwnLane(ref, t, start.s, check_to, corridor, v_borrow));
       }
       if (!inside) {
-        ++rejected;
+        ++st.corridor_rejections;
         note(i, CandidateOutcome::kCorridor);
         return false;
       }
-      if (in_band && !collisionFree(ref, t, start.s, check_to, in_band, &band_checks)) {
+      if (in_band && !collisionFree(ref, t, start.s, check_to, in_band, &st.band_checks)) {
         // During a borrow the way back into the own lane must keep the band free: a way back
         // inside the clearance is refused, not counted below, so the held trajectory stays the
         // plan (or the rover stops on it) until a way back with the clearance fits.
         if (allow_borrow && !start_in_own_lane && !c.ends_outside) {
-          ++way_back_refusals;
+          ++st.way_back_band_refusals;
           note(i, CandidateOutcome::kRefusedInBand);
           return false;
         }
@@ -495,7 +460,7 @@ bool FrenetPlanner::planInCorridor(
         // clearance (a box seen late is stopped for in the lane), and while the body is still in
         // the lane a re-plan does not swap the held move out for one inside the clearance.
         if (start_in_own_lane && c.ends_outside) {
-          ++move_out_band_refusals;
+          ++st.move_out_band_refusals;
           note(i, CandidateOutcome::kRefusedInBand);
           return false;
         }
@@ -507,6 +472,18 @@ bool FrenetPlanner::planInCorridor(
       *out = t;
       return true;
     };
+  // Within the limits, and then the checks above.
+  const auto try_candidate = [&](std::size_t i) {
+      Candidate & c = cands[i];
+      checkLimits(c, ref, start, c.leaves_own_lane ? capped : profile, params_, step);
+      ++st.evaluated;
+      if (!c.traj.feasible) {
+        note(i, CandidateOutcome::kLimits);
+        return false;
+      }
+      ++st.feasible;
+      return valid(i);
+    };
   // Walked one end offset at a time (the candidates of one end offset are adjacent).
   for (std::size_t g0 = 0; g0 < cands.size() && !found; ) {
     std::size_t g1 = g0;
@@ -515,16 +492,8 @@ bool FrenetPlanner::planInCorridor(
     }
     bool any_feasible = false;
     for (std::size_t i = g0; i < g1 && !found; ++i) {
-      Candidate & c = cands[i];
-      checkLimits(c, ref, start, c.leaves_own_lane ? capped : profile, params_, step);
-      ++evaluated;
-      if (!c.traj.feasible) {
-        note(i, CandidateOutcome::kLimits);
-        continue;
-      }
-      any_feasible = true;
-      ++feasible;
-      found = valid(i);
+      found = try_candidate(i);
+      any_feasible = any_feasible || cands[i].traj.feasible;
     }
     // Version 1's rule where the rover stays in its lane: when none of this end offset's
     // candidates is within the limits, the least violating one counts (at a curve's speed limit
@@ -554,86 +523,54 @@ bool FrenetPlanner::planInCorridor(
   const bool grid_end_outside = std::any_of(in_band_only.begin(), in_band_only.end(),
       [&cands](std::size_t i) {return cands[i].ends_outside;});
   const std::size_t n_grid = cands.size();
-  int fine_candidates = 0;
-  bool fine_fired = false;
-  bool fine_taken = false;
   if (!found && allow_borrow && !grid_end_outside) {
     const std::vector<double> fine = corridor.endOffsetsFine(ref, start.s);
-    fine_fired = !fine.empty();
-    for (double T = params_.horizon_min_s; fine_fired && T <= params_.horizon_max_s + 1e-9;
+    st.fine_fallbacks = fine.empty() ? 0 : 1;
+    for (double T = params_.horizon_min_s; !fine.empty() && T <= params_.horizon_max_s + 1e-9;
       T += hstep)
     {
       // A move out (or a stay outside during a borrow): at the borrow speed.
       const double s_T = capped.sAtTime(T);
-      double lateral = s_T - start.s;
-      if (params_.lateral_length_speed_mps > 0.0) {
-        lateral = std::min(lateral, T * params_.lateral_length_speed_mps);
-      }
-      const double S = std::max(lateral, params_.min_lateral_length_m);
       for (const double d1 : fine) {
-        cands.push_back(initCandidate(start, params_, T, s_T, S, d1));
+        cands.push_back(initCandidate(start, params_, T, s_T, d1));
         cands.back().fine = true;
         cands.back().leaves_own_lane = true;
         cands.back().ends_outside = true;
       }
     }
-    fine_candidates = static_cast<int>(cands.size() - n_grid);
+    st.fine_candidates = static_cast<int>(cands.size() - n_grid);
     std::stable_sort(cands.begin() + static_cast<std::ptrdiff_t>(n_grid), cands.end(),
       [](const Candidate & a, const Candidate & b) {return a.traj.cost < b.traj.cost;});
     if (candidates != nullptr) {
       outcomes.resize(cands.size(), CandidateOutcome::kNotWalked);
     }
     for (std::size_t i = n_grid; i < cands.size() && !found; ++i) {
-      Candidate & c = cands[i];
-      checkLimits(c, ref, start, capped, params_, step);
-      ++evaluated;
-      if (!c.traj.feasible) {
-        note(i, CandidateOutcome::kLimits);
-        continue;
-      }
-      ++feasible;
-      found = valid(i);
-      fine_taken = found;
+      found = try_candidate(i);
     }
+    st.fine_taken = found ? 1 : 0;
   }
   // No valid candidate keeps the band free: the one with the fewest poses in the band, the
   // first in the order of choice among equals.
-  int band_poses = 0;
-  const bool counted = !found && !in_band_only.empty();
-  if (counted) {
+  st.band_counted = !found && !in_band_only.empty();
+  if (st.band_counted) {
     std::size_t best = in_band_only.front();
-    band_poses = std::numeric_limits<int>::max();
+    st.band_poses = std::numeric_limits<int>::max();
     for (const std::size_t i : in_band_only) {
-      const int n = collidingPoses(ref, cands[i].traj, start.s, check_to, in_band, &band_checks);
-      if (n < band_poses) {
-        band_poses = n;
+      const int n = collidingPoses(ref, cands[i].traj, start.s, check_to, in_band, &st.band_checks);
+      if (n < st.band_poses) {
+        st.band_poses = n;
         best = i;
       }
     }
     note(best, CandidateOutcome::kTaken);
     *out = cands[best].traj;
     found = true;
-    fine_taken = cands[best].fine;
+    st.fine_taken = cands[best].fine ? 1 : 0;
   }
   if (candidates != nullptr) {
     for (std::size_t i = 0; i < cands.size(); ++i) {
       candidates->push_back(describe(ref, cands[i].traj, check_to, step, outcomes[i]));
     }
-  }
-  if (stats) {
-    stats->evaluated = evaluated;
-    stats->feasible = feasible;
-    stats->collision_checks = checks;
-    stats->corridor_rejections = rejected;
-    stats->band_checks = band_checks;
-    stats->band_counted = counted;
-    stats->band_poses = band_poses;
-    stats->move_out_rejections = move_out_rejections;
-    stats->way_back_band_refusals = way_back_refusals;
-    stats->move_out_band_refusals = move_out_band_refusals;
-    stats->fine_fallbacks = fine_fired ? 1 : 0;
-    stats->fine_candidates = fine_candidates;
-    stats->fine_taken = fine_taken ? 1 : 0;
   }
   return found;
 }
@@ -650,7 +587,7 @@ Trajectory FrenetPlanner::plan(
     Trajectory t;
     PlanStats in_corridor;
     if (planInCorridor(ref, start, v_target, s_path_end, collides, in_band, *corridor,
-      allow_borrow, &in_corridor, &t, candidates))
+      allow_borrow, in_corridor, &t, candidates))
     {
       if (stats) {
         *stats = in_corridor;
@@ -695,13 +632,9 @@ Trajectory FrenetPlanner::planOwnOffsets(
   std::vector<Candidate> cands;
   for (double T = params_.horizon_min_s; T <= params_.horizon_max_s + 1e-9; T += hstep) {
     const double s_T = profile.sAtTime(T);
-    double lateral = s_T - start.s;
-    if (params_.lateral_length_speed_mps > 0.0) {
-      lateral = std::min(lateral, T * params_.lateral_length_speed_mps);
-    }
-    const double S = std::max(lateral, params_.min_lateral_length_m);
     for (const double d1 : params_.lateral_end_offsets_m) {
-      cands.push_back(makeCandidate(ref, start, profile, params_, T, s_T, S, d1, step));
+      cands.push_back(initCandidate(start, params_, T, s_T, d1));
+      checkLimits(cands.back(), ref, start, profile, params_, step);
     }
   }
   if (stats) {
@@ -766,9 +699,8 @@ Trajectory FrenetPlanner::planOwnOffsets(
     Trajectory & t = cands[i].traj;
     t.profile = profile;
     bool on_road = false;
-    const double sc = road != nullptr ?
-      firstBlocked(ref, t, start.s, check_to, collides, road, max_excess, &on_road, &checks) :
-      firstCollision(ref, t, start.s, check_to, collides, &checks);
+    const double sc =
+      firstBlocked(ref, t, start.s, check_to, collides, road, max_excess, &on_road, &checks);
     if (std::isinf(sc)) {
       if (stats) {
         stats->collision_checks = checks;

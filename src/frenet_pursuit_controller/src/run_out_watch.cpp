@@ -4,6 +4,8 @@
 #include <cmath>
 #include <limits>
 
+#include "frenet_pursuit_controller/lane_corridor.hpp"
+
 namespace frenet_pursuit_controller
 {
 
@@ -33,19 +35,6 @@ bool segmentsMeet(const Point2 & p1, const Point2 & p2, const Point2 & q1, const
   return on(q1, q2, p1, d1) || on(q1, q2, p2, d2) || on(p1, p2, q1, d3) || on(p1, p2, q2, d4);
 }
 
-bool insidePolygon(const std::vector<Point2> & poly, const Point2 & q)
-{
-  bool in = false;
-  for (std::size_t i = 0, j = poly.size() - 1; i < poly.size(); j = i++) {
-    if ((poly[i].y > q.y) != (poly[j].y > q.y) &&
-      q.x < (poly[j].x - poly[i].x) * (q.y - poly[i].y) / (poly[j].y - poly[i].y) + poly[i].x)
-    {
-      in = !in;
-    }
-  }
-  return in;
-}
-
 /// The two polygons overlap or touch (edges meet, or one holds a vertex of the other).
 bool polygonsMeet(const std::vector<Point2> & a, const std::vector<Point2> & b)
 {
@@ -58,7 +47,7 @@ bool polygonsMeet(const std::vector<Point2> & a, const std::vector<Point2> & b)
       }
     }
   }
-  return insidePolygon(a, b.front()) || insidePolygon(b, a.front());
+  return pointInPolygon(a, b.front().x, b.front().y) || pointInPolygon(b, a.front().x, a.front().y);
 }
 
 }  // namespace
@@ -703,7 +692,7 @@ bool RunOutWatch::touches(const std::vector<Point2> & polygon) const
     }
   }
   for (const auto & l : lines_) {
-    if (insidePolygon(polygon, l.a)) {
+    if (pointInPolygon(polygon, l.a.x, l.a.y)) {
       return true;
     }
     for (std::size_t i = 0; i < polygon.size(); ++i) {

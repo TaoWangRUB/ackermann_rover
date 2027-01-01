@@ -561,7 +561,7 @@ void borrowRun(const std::string & what, const Crossing & sc, double latency, do
 
 // The walker from the right with nothing else on the road. The scans 0.2 s late, as in
 // CrossingWalkerIsStoppedFor (with that delay the model brakes as the simulator did); with the
-// scans at once: BorrowingOnGoesRoundTheWalkerOnceTheLineIsGone.
+// scans at once: BorrowingOnWalkerFromTheRightIsWaitedForWithScansAtOnce.
 TEST_F(RunOutClosedLoop, BorrowingOnWalkerFromTheRightIsWaitedFor)
 {
   for (const double ahead : {3.71, 2.7}) {
@@ -626,7 +626,7 @@ TEST_F(RunOutClosedLoop, BorrowingOnWalkerFromTheOncomingSideIsWaitedFor)
 // git). Since then the watch follows a crossing object until it has left the road, and no pass
 // starts meanwhile (RunOutWatch::crossingAhead): without the box the rover waits and drives on in
 // its lane, with it the pass comes after the walker. The collision monitor is not modelled.
-TEST_F(RunOutClosedLoop, BorrowingOnGoesRoundTheWalkerOnceTheLineIsGone)
+TEST_F(RunOutClosedLoop, BorrowingOnWalkerFromTheRightIsWaitedForWithScansAtOnce)
 {
   for (const double box : {0.0, 0.8}) {
     for (const double ahead : {4.0, 3.71}) {

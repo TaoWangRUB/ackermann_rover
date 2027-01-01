@@ -88,22 +88,27 @@ std::string FrenetPursuit::setPath(const std::vector<Point2> & points, bool borr
   borrow_on_path_ = borrow_on_path;
   corridor_.build(ref_, params_.borrow, borrow_on_path_);
   matchRace();
-  blocked_ = false;  // its station was on the old path; the known block is taken over below
+  clearPathState();
+  // D19 (A): the first cycle on this path takes over what is known about the blockage, if it lies
+  // on it (step() has the time to judge its age).
+  apply_known_ = known_.valid;
+  new_path_ = true;
+  return "";
+}
+
+void FrenetPursuit::clearPathState()
+{
+  blocked_ = false;
   sight_impossible_ = false;
   view_pending_ = false;
   waiting_ = false;
   capped_ = false;
   hold_since_s_ = std::numeric_limits<double>::quiet_NaN();
-  // D19 (A): the first cycle on this path takes over what is known about the blockage, if it lies
-  // on it (step() has the time to judge its age).
-  apply_known_ = known_.valid;
   held_ = Trajectory{};
-  new_path_ = true;
   located_ = false;
   stopped_at_end_ = false;
   obstacle_hold_ = false;
   cycles_since_plan_ = 0;
-  return "";
 }
 
 void FrenetPursuit::setRaceLine(std::shared_ptr<const RaceLine> line)
@@ -224,22 +229,12 @@ void FrenetPursuit::reset()
   corridor_.clear();
   borrow_on_path_ = true;
   borrowing_ = false;
-  blocked_ = false;
-  sight_impossible_ = false;
-  view_pending_ = false;
-  waiting_ = false;
-  capped_ = false;
-  hold_since_s_ = std::numeric_limits<double>::quiet_NaN();
+  clearPathState();
   apply_known_ = false;   // known_ is kept (D19): its place is in the path frame
   clock_s_ = 0.0;
-  held_ = Trajectory{};
   dropCandidates();
   new_path_ = false;
   speed_limit_changed_ = false;
-  located_ = false;
-  stopped_at_end_ = false;
-  obstacle_hold_ = false;
-  cycles_since_plan_ = 0;
   last_v_cmd_ = std::numeric_limits<double>::quiet_NaN();
 }
 
@@ -251,6 +246,18 @@ double FrenetPursuit::targetSpeed() const
   }
   // The drive cannot go slower than v_min; a lower limit is driven at v_min.
   return std::max(vt, params_.planner.speed.v_min);
+}
+
+double FrenetPursuit::passSpeed() const
+{
+  return std::min(targetSpeed(), params_.borrow.max_speed_mps);
+}
+
+void FrenetPursuit::stopAt(Trajectory & t, double s_from, double v, double s_stop) const
+{
+  const SpeedProfileParams sp = params_.planner.speed.forObstacle();
+  t.profile.build(ref_, s_from, v, targetSpeed(), s_stop, sp);
+  t.profile.capFromStart(passSpeed(), sp.decel_max);
 }
 
 double FrenetPursuit::refinedContact(
@@ -454,6 +461,13 @@ StepResult FrenetPursuit::step(
     }
   }
 
+  // The slope of the body's offset as measured.
+  const auto dd_measured = [&]() {
+      return (1.0 - rp.kappa * proj.d) * std::tan(normalizeAngle(pose.yaw - rp.theta));
+    };
+  const auto plan_ends_in_own_lane = [&]() {
+      return corridor_.contains(ref_, proj.s, held_.d_end, 0.0, false);
+    };
   const auto tracking = [&](StepResult & out) {
       const double d_traj = held_.d(proj.s);
       const double th_traj = rp.theta + frenetHeadingOffset(rp, d_traj, held_.dd(proj.s));
@@ -596,11 +610,8 @@ StepResult FrenetPursuit::step(
       if (!std::isinf(sb)) {
         r.pass_blocked_s = sb;
         r.pass_blocked_on_road = on_road;
-        if (params_.borrow.give_up_blocked_move_out) {
-          const double dd_measured =
-            (1.0 - rp.kappa * proj.d) * std::tan(normalizeAngle(pose.yaw - rp.theta));
-          give_up = corridor_.contains(ref_, proj.s, proj.d, dd_measured, false);
-        }
+        give_up = params_.borrow.give_up_blocked_move_out &&
+          corridor_.contains(ref_, proj.s, proj.d, dd_measured(), false);
       }
       if (give_up) {
         // The body has not left the own lane yet: the pass is given up (D16). The plan is the
@@ -618,11 +629,7 @@ StepResult FrenetPursuit::step(
           // lane, and the own lane's plan on from there bends out further first (D20,
           // 2026-12-13: a car seen closing while the rover stood there; driving on to the wait
           // point put a corner 0.193 m left of the lane centre, on the centre line).
-          const auto sp = params_.planner.speed.forObstacle();
-          planned.profile.build(ref_, proj.s, start.v, targetSpeed(),
-            std::max(proj.s, held_.profile.sStop()), sp);
-          planned.profile.capFromStart(std::min(targetSpeed(), params_.borrow.max_speed_mps),
-            sp.decel_max);
+          stopAt(planned, proj.s, start.v, std::max(proj.s, held_.profile.sStop()));
         }
       } else if (std::isinf(sb)) {
         planned = held_;
@@ -640,10 +647,7 @@ StepResult FrenetPursuit::step(
         // commit point blocked the held move out; with the flag cleared the next stop went on
         // towards the car, the body corner 0.20 m left of the lane centre).
         planned.view_stop = held_.view_stop && view_pending_;
-        planned.profile.build(ref_, proj.s, start.v, targetSpeed(), s_stop,
-            params_.planner.speed.forObstacle());
-        planned.profile.capFromStart(std::min(targetSpeed(), params_.borrow.max_speed_mps),
-            params_.planner.speed.forObstacle().decel_max);
+        stopAt(planned, proj.s, start.v, s_stop);
         planned.obstacle_stop = true;
         planned.s_collision = sb;
         planned.road_stop = on_road;
@@ -690,8 +694,7 @@ StepResult FrenetPursuit::step(
           if (in_view && !stats.own_offsets_only && params_.borrow.oncoming_speed_mps > 0.0 &&
             !corridor_.contains(ref_, start.s, held_.d_end, 0.0, false))
           {
-            setSight(stats.first_contact_s,
-              std::min(targetSpeed(), params_.borrow.max_speed_mps), collides);
+            setSight(stats.first_contact_s, passSpeed(), collides);
             if (!std::isnan(sight_to_) && sight_to_ > ref_.length()) {
               sight_impossible_ = true;
             }
@@ -722,7 +725,7 @@ StepResult FrenetPursuit::step(
             // From the pass speed: D11 brings the rover down to it while the block is confirmed,
             // so a pass that needs it is possible (a faster start would refuse every move out).
             FrenetState from = start;
-            from.v = std::min(start.v, std::min(targetSpeed(), params_.borrow.max_speed_mps));
+            from.v = std::min(start.v, passSpeed());
             PlanStats probe;
             planner_.plan(ref_, from, targetSpeed(), ref_.length(), collides, &probe, corridor,
               true, in_band);
@@ -757,21 +760,16 @@ StepResult FrenetPursuit::step(
               wait = true;
               if (pass_possible) {
                 capped_ = true;
-                r.approach_capped = true;
               } else {
                 r.wait_taken = !waiting_;
                 waiting_ = true;
                 capped_ = false;
-                r.wait_point = true;
               }
               // At the wait point; where the rover can no longer stop at it (just past it when the
               // wait is taken, or it moved back as the obstacle's picture grew): as early as it
               // can, never beyond the stop of version 1.
               const double s_stop = std::min(held_.profile.sStop(), std::max(s_wait, s_earliest));
-              held_.profile.build(ref_, start.s, start.v, targetSpeed(),
-                std::max(start.s, std::min(ref_.length(), s_stop)), sp);
-              held_.profile.capFromStart(std::min(targetSpeed(), params_.borrow.max_speed_mps),
-                sp.decel_max);
+              stopAt(held_, start.s, start.v, std::max(start.s, std::min(ref_.length(), s_stop)));
               held_.wait_stop = true;
               held_.wait_cap = pass_possible;
               r.s_wait = s_stop;
@@ -826,7 +824,7 @@ StepResult FrenetPursuit::step(
       r.corridor_min = bounds.first;
       r.corridor_max = bounds.second;
       // A plan that ends outside the own lane starts a borrow.
-      if (!borrowing_ && !corridor_.contains(ref_, proj.s, held_.d_end, 0.0, false)) {
+      if (!borrowing_ && !plan_ends_in_own_lane()) {
         borrowing_ = true;
         blocked_ = false;
         capped_ = false;
@@ -841,8 +839,7 @@ StepResult FrenetPursuit::step(
         // D20: and on, for sight of oncoming traffic, to where the body is back in its lane plus
         // what such traffic covers meanwhile.
         if (in_view) {
-          setSight(r.plan_stats.first_contact_s,
-            std::min(targetSpeed(), params_.borrow.max_speed_mps), collides);
+          setSight(r.plan_stats.first_contact_s, passSpeed(), collides);
         } else {
           sight_to_ = sight_back_ = std::numeric_limits<double>::quiet_NaN();
         }
@@ -852,9 +849,7 @@ StepResult FrenetPursuit::step(
       }
       // D17: every move out planned while the view is pending is checked; seen, the pass goes on
       // as planned, else the same trajectory stops at the commit point.
-      if (view_pending_ && borrowing_ && !stats.own_offsets_only &&
-        !corridor_.contains(ref_, proj.s, held_.d_end, 0.0, false))
-      {
+      if (view_pending_ && borrowing_ && !stats.own_offsets_only && !plan_ends_in_own_lane()) {
         if (stretchInView(in_view, in_view_recent)) {
           view_pending_ = false;
           r.view_cleared = !r.borrow_started;
@@ -862,10 +857,7 @@ StepResult FrenetPursuit::step(
           const double s_edge = planner_.ownLaneEnd(ref_, held_, held_.s0, view_to_s_, corridor_);
           const double s_commit = std::max(start.s,
               std::min(ref_.length(), s_edge - params_.borrow.view_stop_margin_m));
-          held_.profile.build(ref_, start.s, start.v, targetSpeed(), s_commit,
-            params_.planner.speed.forObstacle());
-          held_.profile.capFromStart(std::min(targetSpeed(), params_.borrow.max_speed_mps),
-            params_.planner.speed.forObstacle().decel_max);
+          stopAt(held_, start.s, start.v, s_commit);
           held_.view_stop = true;
         }
       }
@@ -886,15 +878,11 @@ StepResult FrenetPursuit::step(
   if (borrowing_) {
     if (!corridor_.active()) {
       borrowing_ = false;
-    } else {
-      const double dd_measured =
-        (1.0 - rp.kappa * proj.d) * std::tan(normalizeAngle(pose.yaw - rp.theta));
-      if (corridor_.contains(ref_, proj.s, held_.d_end, 0.0, false) &&
-        corridor_.contains(ref_, proj.s, proj.d, dd_measured, false))
-      {
-        borrowing_ = false;
-        r.back_in_lane = true;
-      }
+    } else if (plan_ends_in_own_lane() &&
+      corridor_.contains(ref_, proj.s, proj.d, dd_measured(), false))
+    {
+      borrowing_ = false;
+      r.back_in_lane = true;
     }
   }
   if (!borrowing_) {
@@ -955,23 +943,16 @@ StepResult FrenetPursuit::step(
   {
     obstacle_hold_ = false;
   }
-  if (stopped_at_end_) {
-    v_cmd = 0.0;
-  } else if (obstacle_hold_) {
-    v_cmd = 0.0;
-    r.stopping_for_obstacle = held_.obstacle_stop;
-    r.stopped_for_view = held_.view_stop;
-  } else if (r.remaining <= half_cycle) {
-    v_cmd = 0.0;
+  if (!stopped_at_end_ && !obstacle_hold_ && r.remaining <= half_cycle) {
     if (held_stop_point) {
-      r.stopping_for_obstacle = held_.obstacle_stop;
-      r.stopped_for_view = held_.view_stop;
       obstacle_hold_ = true;
       obstacle_hold_s_ = s_stop;
     } else {
       stopped_at_end_ = true;
     }
-  } else {
+  }
+  r.stopped_for_view = obstacle_hold_ && held_.view_stop;
+  if (!stopped_at_end_ && !obstacle_hold_) {
     // The command is held until the next cycle: with speed_hold_periods it is the profile's
     // lowest speed over the stretch driven meanwhile (short of the stop, which the half-cycle
     // rule above decides), so a lower limit ahead holds already at the end of the hold.
@@ -988,7 +969,7 @@ StepResult FrenetPursuit::step(
     // Race: a plan that lies below the last command does not drop it by the whole difference in
     // one cycle; it falls at most race.cmd_decel per second of the time passed since that command
     // (the node clock; the Nav2 velocity smoother's limit is paced on wall time, so it is looser
-    // in a slowed simulator). The stop branches above command zero at once, and a cycle that
+    // in a slowed simulator). A stop (above) commands zero at once, and a cycle that
     // computed no command (no path, off path, needs reversing) forgets the last one.
     if (params_.race.enabled && params_.race.cmd_decel > 0.0 && !std::isnan(last_v_cmd_)) {
       v_cmd = std::max(
@@ -1046,7 +1027,7 @@ StepResult FrenetPursuit::step(
     r.angular = r.yaw_rate;
   }
   r.stopped_at_end = stopped_at_end_;
-  r.stopping_for_obstacle = r.stopping_for_obstacle || held_.obstacle_stop;
+  r.stopping_for_obstacle = held_.obstacle_stop;
   r.status = StepStatus::kOk;
   r.cycle_time_us = microsSince(t0);
   return r;

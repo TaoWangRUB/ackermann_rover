@@ -3,8 +3,8 @@
 // delay and a first-order lag. The command is (v, yaw rate) as Nav2 sends it;
 // the steering angle is atan(wheel_base * yaw_rate / v), as an Ackermann
 // steering controller computes it.
-#ifndef FRENET_PURSUIT_CONTROLLER__VEHICLE_MODEL_HPP_
-#define FRENET_PURSUIT_CONTROLLER__VEHICLE_MODEL_HPP_
+#ifndef FRENET_PURSUIT_CONTROLLER__TEST__VEHICLE_MODEL_HPP_
+#define FRENET_PURSUIT_CONTROLLER__TEST__VEHICLE_MODEL_HPP_
 
 #include <deque>
 
@@ -87,4 +87,4 @@ private:
 
 }  // namespace frenet_pursuit_controller
 
-#endif  // FRENET_PURSUIT_CONTROLLER__VEHICLE_MODEL_HPP_
+#endif  // FRENET_PURSUIT_CONTROLLER__TEST__VEHICLE_MODEL_HPP_

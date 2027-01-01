@@ -15,12 +15,6 @@ void SeenSpace::configure(double resolution, int window_cells)
     Slot{kEmpty, kEmpty, -std::numeric_limits<double>::infinity()});
 }
 
-void SeenSpace::clear()
-{
-  std::fill(slots_.begin(), slots_.end(),
-    Slot{kEmpty, kEmpty, -std::numeric_limits<double>::infinity()});
-}
-
 std::int32_t SeenSpace::cellOf(double v) const
 {
   return static_cast<std::int32_t>(std::floor(v / res_));

@@ -355,7 +355,6 @@ public:
   /// The control period as measured on the clock the vehicle moves in (control_period.hpp: with
   /// the controller server's loop on wall time it differs from 1 / frequency in a simulation).
   void setControlPeriod(double period_s);
-  double speedLimit() const {return speed_limit_;}
 
   /// One control cycle: pose in the path frame, measured speed and yaw rate. t_s: the time of
   /// this cycle in seconds (for the borrow confirmation); NaN: counted in control periods.
@@ -409,7 +408,15 @@ public:
     double s_from, double step, double min_length, std::size_t max_points) const;
 
 private:
+  /// What belongs to the path alone: the held trajectory, the blockage found on it, the stop state
+  /// and the rover's place. Not borrowing_: a pass goes on over a new path.
+  void clearPathState();
   double targetSpeed() const;
+  /// The speed of a pass: the target speed, at most borrow.max_speed_mps.
+  double passSpeed() const;
+  /// Gives t the profile that stops at s_stop from speed v at s_from, braking as for an obstacle,
+  /// and comes down to the pass speed on the way.
+  void stopAt(Trajectory & t, double s_from, double v, double s_stop) const;
   /// D18: the station, to 2 mm, at which the held own lane stop plan first touches the blockage
   /// (between its first colliding check pose s_hit and the pose one check step before).
   double refinedContact(double s_from, double s_hit, const CollisionFn & collides) const;
