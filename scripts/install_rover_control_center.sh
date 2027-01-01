@@ -240,11 +240,12 @@ is_ipv4() {
 }
 is_ipv6() { [[ "$1" == *:* && "$1" =~ ^[0-9A-Fa-f:]+$ ]]; }
 # ADDRESS means every interface, however it is written: nothing but zeros, or that as
-# IPv4 in IPv6 (::ffff:0:0), with or without brackets and a zone.
+# IPv4 in IPv6 (::ffff:0:0), with or without brackets and a zone. In the second form only
+# zeros may follow ffff, in any spelling (0:0:0:0:0:ffff:: is that address too).
 is_every_address() {
     local a="${1%%%*}"
     a="${a#[}"; a="${a%]}"
-    [[ "${a}" =~ ^[0:.]+$ || "${a}" =~ ^[0:]*:[Ff]{4}:(0+:0+|0+(\.0+){3})$ ]]
+    [[ "${a}" =~ ^[0:.]+$ || "${a}" =~ ^[0:]*:[Ff]{4}:[0:.]*$ ]]
 }
 # The interface that holds ADDRESS on this machine, if any.
 iface_of() { ip -o addr show 2>/dev/null | awk -v a="$1" '{ split($4, p, "/"); if (p[1] == a) { print $2; exit } }'; }

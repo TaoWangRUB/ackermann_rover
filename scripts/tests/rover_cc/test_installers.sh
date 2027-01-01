@@ -174,7 +174,8 @@ refuses "page on 0.0.0.0" "every address" cc --dry-run --page-hosts=0.0.0.0
 # The same address in other spellings (task 8.5): zeros, brackets, a zone, IPv4 written as IPv6.
 for every in 000.0.0.0 0.00.000.0 :: ::0 0::0 0:0:0:0:0:0:0:0 0000:0000:0000:0000:0000:0000:0000:0000 \
              '[::]' '[::0]' '[0:0:0:0:0:0:0:0]' '::%wlan0' '[::0%wlan0]' '[::]%wlan0' \
-             ::ffff:0:0 ::FFFF:0000:0000 0:0:0:0:0:ffff:0:0 ::ffff:0.0.0.0 ::0.0.0.0; do
+             ::ffff:0:0 ::FFFF:0000:0000 0:0:0:0:0:ffff:0:0 ::ffff:0.0.0.0 ::0.0.0.0 \
+             0:0:0:0:0:ffff:: 0:0:0:0:0:FFFF::0 0:0:0:0:0:ffff:0::; do
     refuses "page on ${every}" "every address" cc --dry-run --page-hosts="127.0.0.1,${every}"
 done
 expect "other addresses with zeros in them are not that one" \
