@@ -310,3 +310,40 @@ controller_server:
                                                     # ego view reads /optimal_trajectory)
       lookahead_topic: "FollowLane/lookahead_point" # visualization_msgs/Marker (default is
                                                     # <plugin id>/lookahead_point)
+      candidate_markers: false      # for RViz: why a plan chose its end offset. On: after every
+                                    # re-plan, while someone subscribes, one
+                                    # visualization_msgs/MarkerArray on <plugin id>/candidates
+                                    # (/FollowLane/candidates), in the trajectory's frame: one line
+                                    # per candidate over the checked length, its namespace saying
+                                    # what became of it: taken, taken_stop (nothing is free: the
+                                    # rover stops on this one before the obstacle or the road's
+                                    # edge), overruled (the planner's choice, but the controller
+                                    # drives another trajectory),
+                                    # free_inside_clearance, refused_inside_clearance, collision,
+                                    # corridor, limits, not_walked (RViz's MarkerArray display
+                                    # switches each on and off). Off: no topic, nothing collected.
+                                    # Race plans are not in it (race_samples_file has them).
+                                    # A debugging aid for the simulator and the bench: its cost is
+                                    # not measured on a rover computer or over a wireless link.
+                                    # What the picture does not show:
+                                    # - A taken line may have poses inside the clearance, when no
+                                    #   valid candidate is clear of it.
+                                    # - A plan that stops at a wait or commit point is drawn over
+                                    #   the whole checked length.
+                                    # - When nothing in the corridor is valid, the lane-centre plan's
+                                    #   lines follow: two lines can lie on each other with different
+                                    #   outcomes.
+                                    # - corridor can mean a place beyond the drawn end, by up to the
+                                    #   length of the move.
+                                    # The last plan stays on screen until the next one, also after a
+                                    # goal and after switching off: untick the display in RViz to
+                                    # clear it.
+                                    # For one simulator session, without editing a file: start it,
+                                    # then in the container, with the session's environment (its
+                                    # domain; without these variables the command reaches the
+                                    # real rover's domain):
+                                    #   ROS_DOMAIN_ID=78 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST \
+                                    #   ROS_STATIC_PEERS= \
+                                    #   ros2 param set /controller_server \
+                                    #     FollowLane.candidate_markers true
+                                    # It is gone with the session.

@@ -25,6 +25,16 @@ bt_navigator:
       - compute_path_error_code
       - follow_path_error_code
 
+    # Lane sessions (navigator NavigateToPoseWithErrorMsg; Nav2's own ignores both): a goal that
+    # fails with a controller code (100 to 107) gets the text the controller server logged for it
+    # (/rosout) as error_msg. A bridge for Nav2 1.3.x, whose controller server puts the text into
+    # its log only; Nav2 1.4 and later put the same text into the result: delete it at that move.
+    # nav2_bringup.launch.py sets it true in a simulator session; not tested on the rover.
+    controller_error_from_rosout: false
+    # At most this long (s, up to 1.0) for the line, which came 21 to 30 ms before the goal's end
+    # in the recorded sessions. No line: error_msg stays empty.
+    controller_error_wait_s: 0.2
+
 controller_server:
   ros__parameters:
     odom_topic: /odom

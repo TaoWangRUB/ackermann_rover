@@ -27,10 +27,17 @@
 //    lane: blocked -> error 94 naming the bay. Leaving a bay (design D8): parked in A2 with a
 //    lane goal or a goal in P1, the way out (ParkPath, checked the same way) runs first, then the
 //    lanes; a goal in the bay the rover stands in is judged at once (no motion; 95 outside the
-//    limits); a blocked way out -> 94.
+//    limits); a blocked way out -> 94. Where the rover parked askew the way out needs the
+//    oncoming lane: OncomingLaneFree asks the global costmap (a server of the test's own) first:
+//    free -> driven; an obstacle there, cells never seen, no answer -> 94 with the reason. A path
+//    into or out of A2 without room beside a rover in the next bay on the controller's (local)
+//    costmap, or no answer from it, or one that does not reach over the path -> 94 before anything
+//    drives; what only the global costmap holds beside the path does not count there; a parallel bay
+//    asks neither.
 #include <gtest/gtest.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -49,6 +56,7 @@
 #include "nav_msgs/msg/path.hpp"
 // Nav2's string -> std::chrono::milliseconds for IsPathValid's server_timeout (as bt_navigator).
 #include "nav2_behavior_tree/bt_utils.hpp"
+#include "nav2_msgs/srv/get_costmap.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "std_msgs/msg/string.hpp"
 #include "tf2_ros/buffer.h"
@@ -362,10 +370,22 @@ protected:
     for (auto m = xml.find(no_map); m != std::string::npos; m = xml.find(no_map)) {
       xml.replace(m, no_map.size(), "lane_map=\"" HALL_LANE_MAP "\"");
     }
+    // The parking tree's costmaps: names of the test's own (ParkingTree serves them).
+    for (const std::string which : {"global", "local"}) {
+      const std::string costmap = "costmap_service=\"/" + which + "_costmap/get_costmap\"";
+      for (auto c = xml.find(costmap); c != std::string::npos; c = xml.find(costmap)) {
+        xml.replace(c, costmap.size(), "costmap_service=\"" + costmapService(which) + "\"");
+      }
+    }
     bb_->set<geometry_msgs::msg::PoseStamped>("goal", goalInMap(1.2, 0.0));
     // As NavigateToPoseWithErrorMsg puts its route_frame parameter on the blackboard.
     bb_->set<std::string>("route_frame", "course");
     tree_ = std::make_unique<BT::Tree>(factory_.createTreeFromText(xml, bb_));
+  }
+
+  std::string costmapService(const std::string & which) const
+  {
+    return "/test_" + which + "_costmap_" + id_;
   }
 
   int recoveries() const {return clear_.starts + wait_.starts + backup_.starts;}
@@ -823,8 +843,95 @@ INSTANTIATE_TEST_SUITE_P(
 class ParkingTree : public LaneTree
 {
 protected:
+  void SetUp() override
+  {
+    LaneTree::SetUp();
+    costmap_.header.frame_id = "map";
+    costmap_.metadata.resolution = 0.05;
+    costmap_.metadata.size_x = 240;
+    costmap_.metadata.size_y = 240;
+    costmap_.metadata.origin.position.x = -6.0;
+    costmap_.metadata.origin.position.y = -2.0;
+    costmap_.data.assign(240 * 240, 0);
+    local_ = costmap_;
+    local_.header.frame_id = "odom";
+    // map -> odom: moved and turned, so that the local costmap's own frame matters.
+    geometry_msgs::msg::TransformStamped t;
+    t.header.frame_id = "map";
+    t.child_frame_id = "odom";
+    t.transform.translation.x = kOdomX;
+    t.transform.translation.y = kOdomY;
+    t.transform.rotation.z = std::sin(kOdomYaw / 2);
+    t.transform.rotation.w = std::cos(kOdomYaw / 2);
+    tf_->setTransform(t, "test", true);
+  }
+
+  static constexpr double kOdomX = 0.31, kOdomY = -0.17, kOdomYaw = 0.12;
+
+  void TearDown() override
+  {
+    if (server_thread_.joinable()) {
+      server_executor_.cancel();
+      server_thread_.join();
+    }
+    server_.reset();
+    local_server_.reset();
+    server_node_.reset();
+    LaneTree::TearDown();
+  }
+
+  enum Where {kGlobal = 1, kLocal = 2, kBoth = 3};
+
+  /// The cost at a point of the course frame, on the global and / or the local costmap.
+  void setCost(double x, double y, unsigned char cost, Where where = kBoth)
+  {
+    const auto p = goalInMap(x, y).pose.position;
+    const double c = std::cos(kOdomYaw), s = std::sin(kOdomYaw);
+    const double dx = p.x - kOdomX, dy = p.y - kOdomY;
+    auto set = [cost](nav2_msgs::msg::Costmap & m, double mx, double my) {
+        const auto i = static_cast<std::size_t>((mx + 6.0) / 0.05);
+        const auto j = static_cast<std::size_t>((my + 2.0) / 0.05);
+        m.data.at(j * 240 + i) = cost;
+      };
+    if (where & kGlobal) {
+      set(costmap_, p.x, p.y);
+    }
+    if (where & kLocal) {
+      set(local_, c * dx + s * dy, -s * dx + c * dy);
+    }
+  }
+
+  void serve()
+  {
+    if (server_) {
+      return;
+    }
+    server_node_ = std::make_shared<rclcpp::Node>("costmap_server_" + id_);
+    auto answer = [this](nav2_msgs::msg::Costmap & map, std::atomic<int> & asked) {
+        return [this, &map, &asked](const std::shared_ptr<nav2_msgs::srv::GetCostmap::Request>,
+                 std::shared_ptr<nav2_msgs::srv::GetCostmap::Response> response) {
+                 ++asked;
+                 if (asked_ + asked_local_ >= late_from_) {
+                   std::this_thread::sleep_for(1300ms);   // longer than the tree waits
+                 }
+                 response->map = map;
+               };
+      };
+    server_ = server_node_->create_service<nav2_msgs::srv::GetCostmap>(
+      costmapService("global"), answer(costmap_, asked_));
+    local_server_ = server_node_->create_service<nav2_msgs::srv::GetCostmap>(
+      costmapService("local"), answer(local_, asked_local_));
+    server_executor_.add_node(server_node_);
+    server_thread_ = std::thread([this]() {server_executor_.spin();});
+  }
+
+  /// The parking tree for a goal at (gx, gy); the costmaps answer (without obstacles unless
+  /// setCost was called) when costmap_answers_.
   void createParkingTree(double gx, double gy)
   {
+    if (costmap_answers_) {
+      serve();
+    }
     createLaneTree("navigate_to_pose_on_lanes_parking_reversible.xml");
     geometry_msgs::msg::PoseStamped g;
     g.header.frame_id = "course";
@@ -835,6 +942,27 @@ protected:
     publish(kConfirmed);
     std::this_thread::sleep_for(300ms);
   }
+
+  /// Obstacles on the cells of a box in the course frame.
+  void setBox(double x0, double x1, double y0, double y1, Where where = kBoth)
+  {
+    for (double x = x0; x <= x1 + 1e-9; x += 0.01) {
+      for (double y = y0; y <= y1 + 1e-9; y += 0.01) {
+        setCost(x, y, 254, where);
+      }
+    }
+  }
+
+  bool costmap_answers_{true};
+  int late_from_{1000};   // the server answers its n-th request (and later ones) too late
+  nav2_msgs::msg::Costmap costmap_;   // the global one
+  nav2_msgs::msg::Costmap local_;     // the controller's
+  std::atomic<int> asked_{0};
+  std::atomic<int> asked_local_{0};
+  rclcpp::Node::SharedPtr server_node_;
+  rclcpp::Service<nav2_msgs::srv::GetCostmap>::SharedPtr server_, local_server_;
+  rclcpp::executors::SingleThreadedExecutor server_executor_;
+  std::thread server_thread_;
 };
 
 TEST_F(ParkingTree, BayGoalRoutesToTheHandoverThenParksAndIsJudged)
@@ -987,6 +1115,189 @@ TEST_F(ParkingTree, OccupiedBayIsRefusedBeforeTheRoverLeavesTheLane)
   EXPECT_NE(msg.find("obstacle on the global costmap"), std::string::npos) << msg;
 }
 
+TEST_F(ParkingTree, NoRoomBesideAnOccupiedBayIsRefusedOnTheLane)
+{
+  // A rover parked in A3: the path into A2 would be stopped by the controller's collision check in
+  // the bay's mouth (park_beside_parked, 2026-12-28). Refused with 94 before it is driven, or shown
+  // to IsPathValid.
+  follow_succeeds_ = true;
+  wait_result_ = NodeStatus::SUCCESS;
+  setRobot(-0.82, 2.20, M_PI);
+  setBox(-2.31, -2.08, 2.50, 2.83, kLocal);   // not on the global costmap: that one is not asked
+  createParkingTree(-1.75, 2.50);
+  ASSERT_EQ(tickUntil(NodeStatus::FAILURE), NodeStatus::FAILURE);
+  ASSERT_EQ(follow_log_.size(), 1u);   // the lane part only
+  EXPECT_EQ(follow_log_[0].controller, "FollowPath");
+  EXPECT_TRUE(validated_.empty());
+  EXPECT_EQ(asked_local_, 1);
+  EXPECT_EQ(asked_, 0);
+  EXPECT_EQ(resultCode(), 94);
+  const std::string msg =
+    ackermann_nav2_bringup::errorMsgFromBlackboard(*bb_, kErrorCodeNames, resultCode());
+  EXPECT_EQ(msg.rfind("no manoeuvre into bay A2: no path into bay A2 ", 0), 0u) << msg;
+  EXPECT_NE(msg.find("leaves room beside the obstacles on the costmap"), std::string::npos) << msg;
+  EXPECT_NE(msg.find(" paths inside the own lane and the bay (the one with the largest lane "
+    "clearance, chosen without looking at obstacles, has "), std::string::npos) << msg;
+}
+
+TEST_F(ParkingTree, TheGlobalCostmapIsNotTheOneTheControllerChecks)
+{
+  // The same obstacle on the global costmap only: ParkPath's collision check does not see it there, so
+  // the room rule does not either. (What the global costmap holds on the path is IsPathValid's.)
+  follow_succeeds_ = true;
+  wait_result_ = NodeStatus::SUCCESS;
+  setRobot(-0.82, 2.20, M_PI);
+  setBox(-2.31, -2.08, 2.50, 2.83, kGlobal);
+  createParkingTree(-1.75, 2.50);
+  ASSERT_EQ(tickUntil(NodeStatus::FAILURE), NodeStatus::FAILURE);
+  EXPECT_EQ(follow_log_.size(), 3u);   // lanes, reverse arc, into the bay; the rover did not move:
+  EXPECT_EQ(resultCode(), 95);         // not parked
+  EXPECT_EQ(asked_local_, 1);
+  EXPECT_EQ(asked_, 0);
+  EXPECT_EQ(validated_.size(), 1u);
+}
+
+TEST_F(ParkingTree, CostmapThatEndsBeforeTheBayIsRefusedOnTheLane)
+{
+  // The local costmap is a window around the rover: beyond its edge nothing is known.
+  follow_succeeds_ = true;
+  wait_result_ = NodeStatus::SUCCESS;
+  setRobot(-0.82, 2.20, M_PI);
+  const auto p = goalInMap(-0.82, 2.20).pose.position;   // 1.6 m around the hand-over pose, in map
+  local_ = costmap_;
+  local_.metadata.size_x = local_.metadata.size_y = 32;
+  local_.metadata.origin.position.x = p.x - 0.8;
+  local_.metadata.origin.position.y = p.y - 0.8;
+  local_.data.assign(32 * 32, 0);
+  createParkingTree(-1.75, 2.50);
+  ASSERT_EQ(tickUntil(NodeStatus::FAILURE), NodeStatus::FAILURE);
+  EXPECT_EQ(follow_log_.size(), 1u);   // the lane part only
+  EXPECT_EQ(resultCode(), 94);
+  const std::string msg =
+    ackermann_nav2_bringup::errorMsgFromBlackboard(*bb_, kErrorCodeNames, resultCode());
+  EXPECT_EQ(msg.rfind("no manoeuvre into bay A2: the controller's costmap does not reach over the "
+    "whole path", 0), 0u) << msg;
+}
+
+TEST_F(ParkingTree, NoCostmapIsRefusedOnTheLane)
+{
+  follow_succeeds_ = true;
+  wait_result_ = NodeStatus::SUCCESS;
+  costmap_answers_ = false;
+  setRobot(-0.82, 2.20, M_PI);
+  createParkingTree(-1.75, 2.50);
+  ASSERT_EQ(tickUntil(NodeStatus::FAILURE), NodeStatus::FAILURE);
+  EXPECT_EQ(follow_log_.size(), 1u);   // the lane part only
+  EXPECT_EQ(resultCode(), 94);
+  const std::string msg =
+    ackermann_nav2_bringup::errorMsgFromBlackboard(*bb_, kErrorCodeNames, resultCode());
+  EXPECT_EQ(msg.rfind("no manoeuvre into bay A2: the controller's costmap (/test_local_costmap_", 0),
+    0u) << msg;
+  EXPECT_NE(msg.find("gave no answer within 1000 ms"), std::string::npos) << msg;
+}
+
+/// The controller's costmap cannot be used, for the way into A2 ("in") and out of it ("out"): error
+/// 94 with a reason that says why, before the rover leaves the lane or the bay.
+class NoUsableCostmap : public ParkingTree
+{
+protected:
+  /// The goal's error message without "no manoeuvre into bay A2: " or "no path out of bay A2: ".
+  void refusal(std::string & why)
+  {
+    const bool out = GetParam() == "out";
+    follow_succeeds_ = true;
+    wait_result_ = NodeStatus::SUCCESS;
+    if (out) {
+      setRobot(-1.82, 2.5895, M_PI / 2);   // parked in A2
+      createParkingTree(1.2, 0.0);
+    } else {
+      setRobot(-0.82, 2.20, M_PI);         // at A2's hand-over pose
+      createParkingTree(-1.75, 2.50);
+    }
+    ASSERT_EQ(tickUntil(NodeStatus::FAILURE), NodeStatus::FAILURE);
+    EXPECT_EQ(route_.starts, out ? 0 : 1);
+    EXPECT_EQ(follow_log_.size(), out ? 0u : 1u);   // nothing driven, or the lane part only
+    EXPECT_TRUE(validated_.empty());
+    EXPECT_EQ(asked_local_, 1);                     // the service was there and was asked
+    EXPECT_EQ(asked_, 0);
+    EXPECT_EQ(resultCode(), 94);
+    const std::string msg =
+      ackermann_nav2_bringup::errorMsgFromBlackboard(*bb_, kErrorCodeNames, resultCode());
+    const std::string start = out ? "no path out of bay A2: " : "no manoeuvre into bay A2: ";
+    ASSERT_EQ(msg.rfind(start, 0), 0u) << msg;
+    why = msg.substr(start.size());
+  }
+};
+
+TEST_P(NoUsableCostmap, EmptyGridIsRefused)
+{
+  local_.metadata.size_x = local_.metadata.size_y = 0;
+  local_.data.clear();
+  std::string why;
+  refusal(why);
+  EXPECT_EQ(why, "the controller's costmap has no usable cells (0 x 0, 0 values)");
+}
+
+TEST_P(NoUsableCostmap, GridWhoseSizeDoesNotMatchItsDataIsRefused)
+{
+  local_.data.resize(240 * 239);   // one row short
+  std::string why;
+  refusal(why);
+  EXPECT_EQ(why, "the controller's costmap has no usable cells (240 x 240, 57360 values)");
+}
+
+TEST_P(NoUsableCostmap, WithoutATransformToItsFrameIsRefused)
+{
+  local_.header.frame_id = "nowhere";
+  std::string why;
+  refusal(why);
+  EXPECT_EQ(why.rfind("the obstacles on the controller's costmap cannot be placed (no transform "
+    "course -> nowhere: ", 0), 0u) << why;
+}
+
+TEST_P(NoUsableCostmap, AnswerAfterTheTimeoutIsRefused)
+{
+  late_from_ = 1;   // the answer comes after 1.3 s, the tree waits 1.0 s
+  std::string why;
+  refusal(why);
+  EXPECT_EQ(why.rfind("the controller's costmap (/test_local_costmap_", 0), 0u) << why;
+  EXPECT_NE(why.find("gave no answer within 1000 ms"), std::string::npos) << why;
+}
+
+INSTANTIATE_TEST_SUITE_P(BothWays, NoUsableCostmap, ::testing::Values("in", "out"));
+
+TEST_F(ParkingTree, ParallelBayDoesNotAskTheCostmap)
+{
+  // Its path does not depend on the check (planBayPath): as before, whatever the costmap says.
+  follow_succeeds_ = true;
+  wait_result_ = NodeStatus::SUCCESS;
+  costmap_answers_ = false;
+  setRobot(-1.0895, 2.20, M_PI);
+  createParkingTree(-0.1895, 2.56);
+  ASSERT_EQ(tickUntil(NodeStatus::FAILURE), NodeStatus::FAILURE);
+  EXPECT_EQ(follow_log_.size(), 3u);   // lanes, reverse part, forward pull; the rover did not move:
+  EXPECT_EQ(resultCode(), 95);         // not parked
+}
+
+TEST_F(ParkingTree, NoRoomForTheWayOutIsRefused)
+{
+  // Parked in A2 beside a rover in A3: no way out with room for the tracking of backing out.
+  follow_succeeds_ = true;
+  wait_result_ = NodeStatus::SUCCESS;
+  setRobot(-1.82, 2.5895, M_PI / 2);
+  setBox(-2.31, -2.06, 2.50, 2.83, kLocal);
+  createParkingTree(1.2, 0.0);
+  ASSERT_EQ(tickUntil(NodeStatus::FAILURE), NodeStatus::FAILURE);
+  EXPECT_EQ(follow_.starts, 0);
+  EXPECT_EQ(route_.starts, 0);
+  EXPECT_TRUE(validated_.empty());
+  EXPECT_EQ(resultCode(), 94);
+  const std::string msg =
+    ackermann_nav2_bringup::errorMsgFromBlackboard(*bb_, kErrorCodeNames, resultCode());
+  EXPECT_EQ(msg.rfind("no path out of bay A2 to the exit pose (-0.820, 2.200, ", 0), 0u) << msg;
+  EXPECT_NE(msg.find("0.030 m beside the path and 6.0 deg off it"), std::string::npos) << msg;
+}
+
 TEST_F(ParkingTree, ClearBayIsCheckedAndParked)
 {
   // The same check passes: the park drive goes ahead with the path that was checked.
@@ -1132,12 +1443,13 @@ TEST_F(ParkingTree, BlockedWayOutIsRefused)
 
 TEST_F(ParkingTree, NoWayOutIsRefused)
 {
-  // Parked 0.02 m deep and 15 deg askew in A2: no way out keeps the outline 0.01 m inside the
-  // lane and the bay (test_bay_parking ExitNoseInNoWayOut). Error 94 with the reason, nothing
+  // Parked 0.04 m to the left and 22 deg askew to the right in A2 (inside the parked limits): no
+  // way out keeps the outline 0.01 m inside the lane and the bay, nor inside the whole road and the
+  // bay (artifacts/ai/open-tasks-sim/wp2/exit_grid_output.txt). Error 94 with the reason, nothing
   // driven, nothing checked.
   follow_succeeds_ = true;
   wait_result_ = NodeStatus::SUCCESS;
-  setRobot(-1.82, 2.5895 + 0.02, M_PI / 2 + 15.0 * M_PI / 180.0);
+  setRobot(-1.82 - 0.041, 2.5895, M_PI / 2 - 22.0 * M_PI / 180.0);
   createParkingTree(1.2, 0.0);
   ASSERT_EQ(tickUntil(NodeStatus::FAILURE), NodeStatus::FAILURE);
   EXPECT_EQ(follow_.starts, 0);
@@ -1149,6 +1461,101 @@ TEST_F(ParkingTree, NoWayOutIsRefused)
   EXPECT_EQ(msg.rfind("no path out of bay A2 to the exit pose (-0.820, 2.200, ", 0), 0u) << msg;
   EXPECT_NE(msg.find("keeps the rover's outline inside the lane and the bay"), std::string::npos)
     << msg;
+  EXPECT_NE(msg.find("over the whole road (with the oncoming lane) the best clearance is "),
+    std::string::npos) << msg;
+}
+
+/// The parking tree with the rover where it parked on 2026-12-26 (park_nose_in: 17.0 deg askew in
+/// A2; the way out needs the oncoming lane) and a global costmap that answers.
+class OverTheOncomingLane : public ParkingTree
+{
+protected:
+  void SetUp() override
+  {
+    ParkingTree::SetUp();
+    follow_succeeds_ = true;
+    wait_result_ = NodeStatus::SUCCESS;
+    setRobot(-1.82 + 0.0065, 2.5895 - 0.0094, M_PI / 2 + 17.0076 * M_PI / 180.0);
+  }
+
+  void expectRefused(const std::string & why)
+  {
+    createParkingTree(1.2, 0.0);
+    ASSERT_EQ(tickUntil(NodeStatus::FAILURE), NodeStatus::FAILURE);
+    EXPECT_EQ(follow_.starts, 0);   // nothing moved
+    EXPECT_EQ(route_.starts, 0);
+    EXPECT_EQ(resultCode(), 94);
+    const std::string msg =
+      ackermann_nav2_bringup::errorMsgFromBlackboard(*bb_, kErrorCodeNames, resultCode());
+    EXPECT_EQ(msg.rfind("no path out of bay A2: it needs the oncoming lane, and " + why, 0), 0u) << msg;
+  }
+};
+
+TEST_F(OverTheOncomingLane, FreeIsDriven)
+{
+  // Obstacles and unseen cells that are not on the oncoming lane beside the manoeuvre do not
+  // matter here: beyond the road's edge, and on the oncoming lane 1 m past it.
+  setCost(-1.40, 1.50, 254);
+  setCost(-3.20, 1.80, 254);
+  setCost(0.60, 1.80, 255);
+  serve();
+  on_follow_start_ = [this](const Followed & f) {
+      if (f.controller == "ParkPath") {
+        const auto & e = f.path.poses.back().pose;
+        setRobot(e.position.x, e.position.y, 2.0 * std::atan2(e.orientation.z, e.orientation.w));
+      }
+    };
+  createParkingTree(1.2, 0.0);
+  ASSERT_EQ(tickUntil(NodeStatus::SUCCESS), NodeStatus::SUCCESS)
+    << ackermann_nav2_bringup::errorMsgFromBlackboard(*bb_, kErrorCodeNames, resultCode());
+  EXPECT_EQ(asked_local_, 1);          // BayExit's look at the obstacles, on the controller's costmap
+  EXPECT_EQ(asked_, 1);                // OncomingLaneFree's, on the global one
+  ASSERT_EQ(follow_log_.size(), 3u);   // backing out, the arc onto the lane, the lanes
+  EXPECT_EQ(follow_log_[0].controller, "ParkPath");
+  EXPECT_EQ(follow_log_[1].controller, "ParkPath");
+  EXPECT_EQ(follow_log_[2].controller, "FollowPath");
+  EXPECT_NEAR(xy(follow_log_[1].path.poses.back()).first, -0.82, 1e-9);
+  EXPECT_NEAR(xy(follow_log_[1].path.poses.back()).second, 2.20, 1e-9);
+  EXPECT_EQ(validated_.size(), 1u);   // and the path itself was checked, as every way out
+  EXPECT_EQ(resultCode(), 0);
+}
+
+TEST_F(OverTheOncomingLane, OccupiedIsRefused)
+{
+  // At the far edge of the oncoming lane: the way out itself has its room beside it.
+  setCost(-1.40, 1.64, 254);
+  serve();
+  expectRefused("it is occupied: 1 of its ");
+}
+
+TEST_F(OverTheOncomingLane, OccupiedInTheWayIsRefused)
+{
+  // In the middle of the oncoming lane, where the way out would pass: no way out has the room, so
+  // BayExit refuses before OncomingLaneFree is asked.
+  setCost(-1.40, 1.80, 254);
+  createParkingTree(1.2, 0.0);
+  ASSERT_EQ(tickUntil(NodeStatus::FAILURE), NodeStatus::FAILURE);
+  EXPECT_EQ(follow_.starts, 0);
+  EXPECT_EQ(route_.starts, 0);
+  EXPECT_EQ(resultCode(), 94);
+  const std::string msg =
+    ackermann_nav2_bringup::errorMsgFromBlackboard(*bb_, kErrorCodeNames, resultCode());
+  EXPECT_NE(msg.find("; over the whole road: "), std::string::npos) << msg;
+  EXPECT_NE(msg.find("leaves room beside the obstacles on the costmap"), std::string::npos) << msg;
+  EXPECT_NE(msg.find(" paths inside the whole road and the bay "), std::string::npos) << msg;
+}
+
+TEST_F(OverTheOncomingLane, NeverSeenIsRefused)
+{
+  setCost(-1.40, 1.80, 255);
+  serve();
+  expectRefused("it is not known to be free: 1 of its ");
+}
+
+TEST_F(OverTheOncomingLane, NoCostmapIsRefused)
+{
+  late_from_ = 2;   // BayExit gets its costmap, OncomingLaneFree no more
+  expectRefused("the global costmap (/test_global_costmap_");
 }
 
 class ParkingTreeWithoutPose : public ParkingTree

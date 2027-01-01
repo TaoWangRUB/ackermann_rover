@@ -23,8 +23,10 @@ find_package(nav2_behavior_tree REQUIRED)
 find_package(nav2_bt_navigator REQUIRED)
 find_package(nav2_core REQUIRED)
 find_package(nav2_costmap_2d REQUIRED)
+find_package(nav2_regulated_pure_pursuit_controller REQUIRED)
 find_package(nav2_util REQUIRED)
 find_package(pluginlib REQUIRED)
+find_package(rcl_interfaces REQUIRED)
 find_package(rclcpp_components REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(nlohmann_json REQUIRED)
@@ -35,15 +37,23 @@ find_package(nlohmann_json REQUIRED)
 add_library(${PROJECT_NAME}_lane_goal STATIC
   src/course_position_status.cpp
   src/end_path_at_goal.cpp
-  src/bay_parking.cpp)
+  src/bay_parking.cpp
+  src/park_path_check.cpp)
 set_target_properties(${PROJECT_NAME}_lane_goal PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# The path search runs while the tree waits. Built without a build type (plain colcon build) the way
+# out over the whole road takes 3.4 s, longer than a course status may be old (3.0 s); with -O2 0.6 s.
+if(NOT CMAKE_BUILD_TYPE)
+  set_source_files_properties(src/bay_parking.cpp src/park_path_check.cpp
+    PROPERTIES COMPILE_OPTIONS -O2)
+endif()
 target_include_directories(${PROJECT_NAME}_lane_goal PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 target_link_libraries(${PROJECT_NAME}_lane_goal nlohmann_json::nlohmann_json)
 
 # Behaviour tree nodes of the lane trees (bt_navigator plugin_lib_names: ackermann_lane_goal_bt_nodes):
-# CoursePositionConfirmed, HoldGoalInFrame, EndPathAtGoal; BayGoal, BayParkingPath, ParkedInBay.
+# CoursePositionConfirmed, HoldGoalInFrame, EndPathAtGoal; BayGoal, BayParkingPath, ParkedInBay,
+# BayExit, OncomingLaneFree, BayPathBlocked.
 add_library(ackermann_lane_goal_bt_nodes SHARED
   src/plugins/bay_parking_nodes.cpp
   src/plugins/course_position_confirmed_condition.cpp
@@ -53,17 +63,18 @@ add_library(ackermann_lane_goal_bt_nodes SHARED
 target_link_libraries(ackermann_lane_goal_bt_nodes ${PROJECT_NAME}_lane_goal)
 target_compile_definitions(ackermann_lane_goal_bt_nodes PRIVATE BT_PLUGIN_EXPORT)
 ament_target_dependencies(ackermann_lane_goal_bt_nodes
-  rclcpp std_msgs geometry_msgs nav_msgs tf2 tf2_ros tf2_geometry_msgs behaviortree_cpp
+  rclcpp std_msgs geometry_msgs nav_msgs nav2_msgs tf2 tf2_ros tf2_geometry_msgs behaviortree_cpp
   nav2_behavior_tree)
 
 # NavigateToPose navigator with the error message in the result (lane sessions).
-add_library(ackermann_navigate_to_pose_navigator SHARED src/navigate_to_pose_with_error_msg.cpp)
+add_library(ackermann_navigate_to_pose_navigator SHARED src/navigate_to_pose_with_error_msg.cpp
+  src/controller_error_text.cpp)
 target_include_directories(ackermann_navigate_to_pose_navigator PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 ament_target_dependencies(ackermann_navigate_to_pose_navigator
   rclcpp rclcpp_lifecycle behaviortree_cpp nav2_behavior_tree nav2_bt_navigator nav2_core
-  nav2_util nav2_msgs pluginlib)
+  nav2_util nav2_msgs pluginlib rcl_interfaces)
 pluginlib_export_plugin_description_file(nav2_core navigator_plugins.xml)
 
 # The bay parking goal checker (stop_distance_goal_checker.hpp): reached within the tolerance plus
@@ -75,6 +86,16 @@ target_include_directories(ackermann_stop_distance_goal_checker PUBLIC
 ament_target_dependencies(ackermann_stop_distance_goal_checker
   rclcpp rclcpp_lifecycle geometry_msgs nav2_core nav2_costmap_2d nav2_util pluginlib)
 pluginlib_export_plugin_description_file(nav2_core goal_checker_plugins.xml)
+
+# The bay parking controller (park_path_controller.hpp): Regulated Pure Pursuit whose yaw rate,
+# driving forward, belongs to the measured speed (controller_server controller_plugins: ParkPath).
+add_library(ackermann_park_path_controller SHARED src/park_path_controller.cpp)
+target_include_directories(ackermann_park_path_controller PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+ament_target_dependencies(ackermann_park_path_controller
+  rclcpp geometry_msgs nav2_core nav2_regulated_pure_pursuit_controller pluginlib)
+pluginlib_export_plugin_description_file(nav2_core controller_plugins.xml)
 
 # The collision monitor's steering adapter (monitor_steering_adapter.hpp): the monitor sees the
 # true yaw rate and limits the speed only. A component (composed Nav2) and an executable.
@@ -105,7 +126,7 @@ rclcpp_components_register_node(ackermann_blind_zone_hold
 
 install(TARGETS ${PROJECT_NAME}_lane_goal ackermann_lane_goal_bt_nodes
   ackermann_navigate_to_pose_navigator ackermann_stop_distance_goal_checker
-  ackermann_monitor_steering_adapter
+  ackermann_park_path_controller ackermann_monitor_steering_adapter
   ${PROJECT_NAME}_blind_zone_hold_rule ackermann_blind_zone_hold
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -124,16 +145,19 @@ if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
 
   # Status parsing and decision, the path ending at the goal: no ROS graph.
-  foreach(t test_course_position_status test_end_path_at_goal test_bay_parking)
+  foreach(t test_course_position_status test_end_path_at_goal test_bay_parking
+      test_park_path_check)
     ament_add_gtest(${t} test/${t}.cpp)
     if(TARGET ${t})
       target_link_libraries(${t} ${PROJECT_NAME}_lane_goal)
     endif()
   endforeach()
-  if(TARGET test_bay_parking)
-    target_compile_definitions(test_bay_parking PRIVATE
-      HALL_LANE_MAP="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/lane_map_hall.json")
-  endif()
+  foreach(t test_bay_parking test_park_path_check)
+    if(TARGET ${t})
+      target_compile_definitions(${t} PRIVATE
+        HALL_LANE_MAP="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/lane_map_hall.json")
+    endif()
+  endforeach()
 
   # The two nodes loaded from the plugin library, in small trees and in the package's lane trees
   # (Nav2's control nodes and conditions, stand-ins for its action nodes), with fake status
@@ -151,6 +175,25 @@ if(BUILD_TESTING)
       LANE_GOAL_BT_NODES_LIB="$<TARGET_FILE:ackermann_lane_goal_bt_nodes>"
       TREE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/behavior_trees"
       HALL_LANE_MAP="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/lane_map_hall.json")
+  endif()
+
+  # The controller server's reason in the goal's result (controller_error_from_rosout): the choice
+  # of the line (no ROS graph); and the navigator with Nav2's own FollowPath node, a stand-in
+  # controller server that logs and aborts, and /rosout between them, on a ROS domain of its own
+  # (71, this machine only).
+  ament_add_gtest(test_controller_error_text test/test_controller_error_text.cpp)
+  if(TARGET test_controller_error_text)
+    target_link_libraries(test_controller_error_text ackermann_navigate_to_pose_navigator)
+  endif()
+  ament_add_gtest(test_controller_error_navigator test/test_controller_error_navigator.cpp
+    TIMEOUT 120
+    ENV ROS_DOMAIN_ID=71 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS=
+    APPEND_LIBRARY_DIRS "${CMAKE_CURRENT_BINARY_DIR}")   # the lane trees' own nodes
+  if(TARGET test_controller_error_navigator)
+    add_dependencies(test_controller_error_navigator ackermann_lane_goal_bt_nodes)
+    target_link_libraries(test_controller_error_navigator ackermann_navigate_to_pose_navigator)
+    ament_target_dependencies(test_controller_error_navigator
+      rclcpp rclcpp_lifecycle geometry_msgs nav2_bt_navigator nav2_core nav2_msgs nav2_util tf2_ros)
   endif()
 
   # The bay parking goal checker: the rule with poses and speeds set by hand and its parameters
@@ -173,6 +216,23 @@ if(BUILD_TESTING)
   if(TARGET test_stop_distance_goal_checker_plugin)
     ament_target_dependencies(test_stop_distance_goal_checker_plugin
       rclcpp rclcpp_lifecycle geometry_msgs nav2_core nav2_costmap_2d pluginlib)
+  endif()
+
+  # The bay parking controller: the rule, and its command against Regulated Pure Pursuit's own on
+  # the same pose, path and costmap, forward and in reverse; both loaded by name through
+  # pluginlib. And ParkPathCheck against Regulated Pure Pursuit's collision check. A ROS domain of
+  # its own (76, this machine only).
+  ament_add_gtest(test_park_path_controller test/test_park_path_controller.cpp
+    TIMEOUT 60
+    APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
+    ENV ROS_DOMAIN_ID=76 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS=)
+  if(TARGET test_park_path_controller)
+    target_include_directories(test_park_path_controller PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(test_park_path_controller ${PROJECT_NAME}_lane_goal)   # ParkPathCheck
+    ament_target_dependencies(test_park_path_controller
+      rclcpp rclcpp_lifecycle geometry_msgs nav_msgs nav2_core nav2_costmap_2d
+      nav2_regulated_pure_pursuit_controller pluginlib tf2_ros)
   endif()
 
   # The adapter's two mappings (no ROS graph), and the node between a stand-in monitor that
@@ -247,6 +307,12 @@ if(BUILD_TESTING)
   # The controller server's own log level (controller_log_level): empty = as before; set = only
   # the controller server gets the extra --log-level.
   ament_add_pytest_test(test_controller_log_level_launch test/test_controller_log_level_launch.py
+    APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
+    TIMEOUT 120
+  )
+
+  # controller_error_from_rosout: on in simulator sessions on lanes only.
+  ament_add_pytest_test(test_controller_error_launch test/test_controller_error_launch.py
     APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
     TIMEOUT 120
   )

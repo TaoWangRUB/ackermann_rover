@@ -156,8 +156,8 @@ Start the simulator from the host, with the dev container running. One session r
 
 `sim_doctor.sh` reads only. It checks the session's processes, who started it, the PX4
 drive mode, Gazebo's real-time factor (at least 0.40: below it verdicts are not usable),
-fresh data on the Control Center, the logs, and whether the build and the session are
-older than the source.
+fresh data on the Control Center, that Nav2's lifecycle manager brought up all its nodes,
+the logs, and whether the build and the session are older than the source.
 
 It runs seven stages, each only when the one before carries data. Five start a part of the stack:
 - MicroXRCE-DDS agent
@@ -180,7 +180,7 @@ Ready when the script ends without `FAILED`. Its logs, the stage times
 (`stages.txt`) and each passed check (`checks.log`, `OK ...` lines) are in
 `${XDG_RUNTIME_DIR:-/tmp}/sim_session_<domain>/`. The script waits until:
 - RTAB-Map publishes (`/info`)
-- Nav2 is active (`bt_navigator` active; planner, controller, behavior server and the other Nav2 nodes in the ROS graph)
+- Nav2 is active (its lifecycle manager logged `Managed nodes are active`; `bt_navigator` active; planner, controller, behavior server and the other Nav2 nodes in the ROS graph)
 - PX4's vehicle status reaches ROS, the drive mode is announced (`/px4_modes/announce`) and odometry reaches PX4 (`/fmu/in/vehicle_visual_odometry`)
 - every node a drive needs is in the ROS graph
 

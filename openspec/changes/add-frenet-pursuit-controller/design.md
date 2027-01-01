@@ -628,6 +628,8 @@ MPPI's behaviour and numbers in the range of the lead's baseline (table above); 
   rover where it would pass; a rectangle footprint would fit the rover
   better. No false stop occurred in the phase B drives (no obstacles on the
   lanes), so it was left as it is.
+  Since 2026-12-11 the costmaps' footprint is the body's rectangle with a
+  padding (`add-lane-borrow-pass` D6), and these checks use it (task 7.2).
 - The footprint must stay inside the local costmap for
   `collision_check_length_m` plus the footprint radius ahead: Nav2's
   footprint check returns lethal (254) for a footprint partly outside the

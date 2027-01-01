@@ -290,3 +290,35 @@ def test_markers_on_a_course_without_markers_are_refused(setup, tmp_path):
     with pytest.raises(RuntimeError) as e:
         setup(ROVER, course=path, course_markers='true')
     assert 'course_markers:=true' in str(e.value) and path in str(e.value)
+
+
+# -- course_marker_plates: a simulated hall without the plates ---------------------------------------
+
+def world_plates(s):
+    path, = [t for t in s.conf['gazebo_args'].split() if t.endswith('.sdf')]
+    with open(path, encoding='utf-8') as f:
+        return f.read().count('name="course_marker_')
+
+
+def test_plates_stand_in_the_world_unless_left_out(setup):
+    with open(HALL, encoding='utf-8') as f:
+        count = len(yaml.safe_load(f)['markers']['list'])
+    for arguments in ({}, {'course_markers': 'false'}, {'course_markers': 'true'}):
+        s = setup(SIM, **arguments)
+        assert world_plates(s) == count, arguments
+        assert 'marker plates' not in s.log
+    s = setup(SIM, course_marker_plates='false')
+    assert world_plates(s) == 0
+    assert_markers_off(s)
+    assert s.given()['start_place'] == 'start' and 'no marker plates' in s.log
+
+
+def test_no_plates_with_markers_in_use_is_refused(setup):
+    with pytest.raises(RuntimeError) as e:
+        setup(SIM, course_markers='true', course_marker_plates='false')
+    assert 'course_marker_plates' in str(e.value) and 'course_markers' in str(e.value)
+
+
+def test_the_rover_has_no_plates_to_leave_out(setup):
+    a, b = setup(ROVER), setup(ROVER, course_marker_plates='false')
+    assert a.file() == b.file() and a.given() == b.given()

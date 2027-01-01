@@ -83,7 +83,8 @@
 // over the stretch a move out from the wait point is checked on (from the wait point over
 // collision_check_length_m), the own lane's stop moves back to the wait point, borrow.wait_gap_m
 // before the first contact (instead of obstacle_stop_margin_m), if the rover can still stop there
-// at decel_max; else the stop of version 1. Once taken, the rover waits there until a pass starts
+// at decel_max, or as early as it can when that is at most borrow.wait_behind_m past the wait
+// point; else the stop of version 1. Once taken, the rover waits there until a pass starts
 // (from standstill) or the own lane is free: a wait point that moves back (the obstacle's picture
 // grows) is not followed (it stops where it can, and never backs up), one that moves on by at
 // least borrow.wait_follow_m is. Where borrowing is not allowed, and without lane borrowing,
@@ -263,6 +264,9 @@ struct StepResult
   /// D20: this cycle's confirming plan found a pass, but its sight would have to reach beyond the
   /// path's end (sight_to_s, now or earlier at this block): no pass now (D18 waits in the lane).
   bool sight_not_seen{false};
+  /// This cycle's plan would have been made with the oncoming lane allowed (the block is confirmed),
+  /// but an object crosses the road ahead (step()'s crossing_ahead): no pass now.
+  bool pass_held_for_crossing{false};
   /// This cycle a borrow was given up: blocked before the body left the own lane (D16).
   bool pass_given_up{false};
   /// During a borrow, on a re-plan without a valid candidate whose held pass trajectory is
@@ -360,11 +364,14 @@ public:
   /// been seen (D17; used with lane borrowing for the move out of a pass; empty: no view rule).
   /// in_view_recent: the same, seen within borrow.oncoming_view_recent_s (D20, the sight for
   /// oncoming traffic beyond D17's stretch; empty: in_view is used).
+  /// crossing_ahead: an object that crosses the road is in the oncoming lane or moving towards it
+  /// (run_out_watch.hpp): no pass starts in this cycle (with lane borrowing; the rover waits as
+  /// for any block no pass can get round now, D18). A pass that has started is not affected.
   StepResult step(
     const Pose2 & pose, double v, double yaw_rate, const CollisionFn & collides,
     double t_s = std::numeric_limits<double>::quiet_NaN(),
     const CollisionFn & in_band = CollisionFn(), const ViewFn & in_view = ViewFn(),
-    const ViewFn & in_view_recent = ViewFn());
+    const ViewFn & in_view_recent = ViewFn(), bool crossing_ahead = false);
 
   /// Forget path, trajectory and stop state. The known block (D19) is kept: its place is in the
   /// path frame, not on the path.
@@ -380,6 +387,21 @@ public:
   const LaneCorridor & corridor() const {return corridor_;}
   bool borrowing() const {return borrowing_;}
   bool viewPending() const {return view_pending_;}
+
+  /// For display: from the next step() on every re-plan keeps its candidates (off by default:
+  /// nothing is collected). Switched off, what was collected is dropped. The commands are the same
+  /// either way.
+  void collectCandidates(bool on)
+  {
+    if (collect_candidates_ && !on) {
+      dropCandidates();
+    }
+    collect_candidates_ = on;
+  }
+  /// The candidates of the last re-plan made while collecting: those of the plan whose stats
+  /// StepResult::plan_stats holds (the confirming plan where one was made, never the wait's probe).
+  /// Empty when not collecting, after reset(), and after a race plan (its samples file has them).
+  const std::vector<PlannedCandidate> & candidates() const {return candidates_;}
 
   /// The held trajectory as poses from s_from on, every step metres, up to
   /// the horizon (at least min_length) and at most max_points.
@@ -487,6 +509,10 @@ private:
   bool apply_known_{false};
   double clock_s_{0.0};   // cycle time when the caller gives none
   Trajectory held_;
+  /// Empties candidates_ and frees its memory (clear() would keep it).
+  void dropCandidates() {std::vector<PlannedCandidate>().swap(candidates_);}
+  bool collect_candidates_{false};
+  std::vector<PlannedCandidate> candidates_;
   bool new_path_{false};
   bool speed_limit_changed_{false};
   bool located_{false};

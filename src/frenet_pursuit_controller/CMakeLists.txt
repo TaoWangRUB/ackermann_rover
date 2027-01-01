@@ -52,7 +52,7 @@ target_include_directories(${PROJECT_NAME}_core PUBLIC
 # that counts the controller's wait as progress, design D19): one library, so the two share the
 # lane wait board in the controller server's process.
 add_library(${PROJECT_NAME} SHARED src/frenet_pursuit_controller.cpp
-  src/lane_wait_progress_checker.cpp)
+  src/lane_wait_progress_checker.cpp src/candidate_markers.cpp)
 target_link_libraries(${PROJECT_NAME} ${PROJECT_NAME}_core)
 ament_target_dependencies(${PROJECT_NAME}
   rclcpp rclcpp_lifecycle pluginlib nav2_core nav2_controller nav_2d_utils nav2_costmap_2d
@@ -145,6 +145,14 @@ if(BUILD_TESTING)
     endif()
   endif()
 
+  # A plan's candidates: handed out without changing the plan, and as markers (no ROS graph).
+  ament_add_gtest(test_candidate_markers test/test_candidate_markers.cpp TIMEOUT 120)
+  if(TARGET test_candidate_markers)
+    target_link_libraries(test_candidate_markers ${PROJECT_NAME})
+    target_include_directories(test_candidate_markers PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
+    ament_target_dependencies(test_candidate_markers visualization_msgs)
+  endif()
+
   # The plugin loaded through pluginlib, with a costmap and a TF buffer filled by hand.
   # pluginlib finds the plugin through the ament index of the install prefix.
   ament_add_gtest(test_plugin test/test_plugin.cpp TIMEOUT 120
@@ -156,7 +164,8 @@ if(BUILD_TESTING)
       FPC_CONFIG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/follow_lane.yaml"
       NAV2_PARAMS_FILE="${NAV2_CONFIG_DIR}/nav2_params.yaml")
     ament_target_dependencies(test_plugin
-      rclcpp rclcpp_lifecycle pluginlib nav2_core nav2_costmap_2d nav_msgs tf2_ros)
+      rclcpp rclcpp_lifecycle pluginlib nav2_core nav2_costmap_2d nav_msgs tf2_ros
+      visualization_msgs)
   endif()
 endif()
 

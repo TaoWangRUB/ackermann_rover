@@ -41,6 +41,11 @@ if(BUILD_TESTING)
     APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
     TIMEOUT 300
   )
+  # RTAB-Map's arguments for a session's own database and for localization in a kept one.
+  ament_add_pytest_test(test_rtabmap_kept_db test/test_rtabmap_kept_db.py
+    APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
+    TIMEOUT 120
+  )
   # The optional lidar's frame in the robot description (lidar:=none|rplidar). Runs xacro.
   ament_add_pytest_test(test_lidar_description test/test_lidar_description.py
     APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}

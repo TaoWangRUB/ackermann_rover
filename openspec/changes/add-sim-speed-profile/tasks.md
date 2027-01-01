@@ -46,18 +46,58 @@ Worktree `.worktrees/step7`, branch `wip/step7-sim-speed` (uncommitted, for revi
 - [x] 2.2 Control period on both clocks during a lane drive; the plugin's estimate against it
   (S14: 100 ms wall = 48-50 ms sim at a real-time factor of 0.5; the plugin's estimate 48/51/100 ms).
 - [x] 2.3 Plant latency (speed and steering) at 1 and 2 m/s; the model's plant updated.
-- [ ] 2.4 Lane camera frame rate and acceptance at 2 m/s; course position confirmed throughout.
-- [ ] 2.5 Collision monitor state on the lanes and before an obstacle at 2 m/s.
+- [x] 2.4 Lane camera frame rate and acceptance at 2 m/s; course position confirmed throughout.
+  2026-12-28, trees 4d62646 and 2482d89 (records only between them), PX4's speed and rate mode,
+  simulator profile, a recording beside one lap and one box stop at 2 m/s (real-time factor
+  0.39 and 0.42): the colour camera delivers 30.3 frames per second of simulation time (12.0
+  per second of wall time); the lane localizer takes every seventh, 4.3 per second of
+  simulation time, and accepted 96 of 97 during the lap and 67 of 68 during the box stop. The
+  one rejected frame of each run asked for a correction of 0.152 m against the 0.150 m gate;
+  after it the search ran as an acquisition with a valid fit (41 of 127 status messages of the
+  lap). The course position was confirmed in every sample of every run at 2 m/s (387 of 387 in
+  this lap; 313, 315, 389, 346 in the runs of 2.7 and the two crossing scenarios). Standing: 15
+  of 15 accepted. Where on the lap the rejected frame fell was not looked at. Evidence:
+  `artifacts/ai/open-tasks-sim/s3/` (`eval_lap.txt`, `eval_box.txt`, the bag; not in git).
+- [x] 2.5 Collision monitor state on the lanes and before an obstacle at 2 m/s.
+  2026-12-28, the same recording (`/collision_monitor_state`; the monitor reports changes of
+  its action only): on the lanes its action was DO_NOTHING but for two approach episodes of
+  0.10 and 0.18 s of wall time (about 0.04 and 0.07 s of simulation time, polygon
+  FootprintApproach) in the lap at up to 1.98 m/s, lane deviation at most 0.020 m. Before the
+  obstacle: an approach of 2.30 s of wall time (0.95 s of simulation time) and a second of
+  0.99 s (0.41 s) later in the same run; the rover stood 0.212 m before the box. No STOP and no
+  SLOWDOWN in either run. Where on the lap the two short episodes fell was not looked at.
 - [x] 2.6 Tracking values from the model with the measured plant; robustness checked. If the
   measured steering response lies outside the window of S4, a change of the pursuit law first.
-- [ ] 2.7 Laps and junction goals at 2 m/s: deviation, stops, top speeds, tilt, RTAB-Map, both
+- [x] 2.7 Laps and junction goals at 2 m/s: deviation, stops, top speeds, tilt, RTAB-Map, both
   cameras, Nav2 active.
+  2026-12-28, tree 4d62646, PX4's speed and rate mode, simulator profile, one run each, copies
+  of the package's `lane_keep_lap` and `drive_and_stop` with the speed profile changed and no
+  limit changed: lap PASS, lane deviation max 0.020 m (95 %: 0.018 m), top speed 1.99 m/s, both
+  stops within 0.025 m and 3.3 deg, tilt 0.0 deg, real-time factor 0.49; junction goal (stop
+  line, 3 s wait, on to the bays) PASS, max 0.024 m (0.018 m), top 1.98 m/s, stops within 0.011 m,
+  moved 0.001 m while waiting, 0.51. Position confirmed in every sample; the stack's position
+  within 0.025 m of Gazebo's at base_link. The doctor after the runs: RTAB-Map, PX4, the agent
+  and the launches running, no error line, no FAIL (WARN: a build in a worktree beside the runs,
+  the 65 W charger); both cameras deliver (`camera_info` of the D435i and of both T265 lenses in
+  the bag). Evidence: `artifacts/ai/open-tasks-sim/s2/` runs C and D (not in git).
 - [ ] 2.8 Obstacle stop from 2 m/s: clearance 0.05 to 0.15 m, the blind part of the stop.
+  2026-12-28, one run, same tree, mode and profile (a copy of `stop_for_box` at the simulator
+  profile, limits unchanged): PASS, the rover reached 1.88 m/s and stood 0.223 m before the box
+  (0.0005 m forward after the stop), real-time factor 0.50. That is outside this task's 0.05 to
+  0.15 m: the stop as built keeps more room (the scenario's own limit is 0.27 m, measured plus
+  one cell). The blind part of the stop was not measured. Open; the band of this task is older
+  than the stop as built (`s2/` run E).
 - [x] 2.9 `--rover-speed` session unchanged against the earlier runs.
 - [x] 2.10 Velocity smoother limit with the speed file fixed (S13): the launch file's dictionary
   carries the profile's `max_velocity`; launch test.
-- [ ] 2.11 Collision monitor and the steering command (S13): the user decides the way out before
+- [x] 2.11 Collision monitor and the steering command (S13): the user decides the way out before
   laps at 2.0 m/s (2.5 measured on the lanes, not before an obstacle; 2.4, 2.7, 2.8 open).
+  2026-12-28: settled by two later changes, nothing left to decide. With RoverManual the
+  steering adapter keeps the steering command while the monitor scales the speed
+  (`fix-collision-monitor-steering`, `monitor_speed_only`); in PX4's speed and rate mode, the
+  mode of every 2 m/s run since 2026-12-11, the command carries a true yaw rate, so the monitor
+  keeps the curvature and projects correctly without the adapter (`add-sim-speed-rate-drive`
+  design D3; `resolve_monitor_speed_only` in `nav2_bringup.launch.py`). Laps at 2.0 m/s: 2.7.
 - [x] 2.12 Control loop timing at 2 m/s (S14): planner time, intervals per stage, laps quiet and
   under load, the rover's and the proposed rates in sim time, reaction to a box that appears 1.4
   and 2.0 m ahead (18 runs, no hit). Rates unchanged (lead).
@@ -66,3 +106,12 @@ Worktree `.worktrees/step7`, branch `wip/step7-sim-speed` (uncommitted, for revi
   taken from the measurements; a pose prediction from the steering commands in flight does not
   widen the delay window and is not kept; the lane controller computing every 0.1 s of model time
   is not better either. The model lacks what causes it; open.
+  2026-12-29, not taken further on this laptop, and why: the effect is 1 to 2 cm between laps
+  whose controller period in simulated time differs, and every rate of the chain is paced on
+  wall time, so a test needs laps at a real-time factor that holds. On 2026-12-28 and 12-29 the
+  factor moved between 0.21 and 0.60 from one run to the next (65 W charger, swap full): the
+  variable under test changes by itself. One fact found since that touches it
+  (add-crossing-object-stop 4.8, closed-loop model): the velocity smoother's yaw-acceleration
+  limit (3.2 rad/s^2) acts on wall time, so a slow session is allowed faster steering changes per
+  simulated second. That makes a slow session track better, not worse, so it does not explain
+  S14's laps. Open until laps at a held factor are possible.

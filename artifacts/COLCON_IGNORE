@@ -1,0 +1,1 @@
+Evidence folders of agent runs: colcon does not look for packages here (a copy of a package under artifacts/ai/ stopped a build with "Duplicate package names" on 2026-12-28).

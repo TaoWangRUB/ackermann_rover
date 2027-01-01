@@ -284,6 +284,8 @@ ARGUMENTS = [
 LANE_GOAL_BT_PLUGIN_LIB = 'ackermann_lane_goal_bt_nodes'
 LANE_GOAL_NAVIGATOR = 'ackermann_nav2_bringup::NavigateToPoseWithErrorMsg'
 COURSE_POSITION_ERROR_CODE = 'course_position_error_code'
+# The navigator's switch for the controller server's reason in the result (nav2_params.yaml).
+CONTROLLER_ERROR_SWITCH = 'controller_error_from_rosout'
 # Nav2's own default when the parameter file names none.
 NAV2_DEFAULT_ERROR_CODE_NAMES = ['compute_path_error_code', 'follow_path_error_code']
 # Bay parking (bay_parking:=true): its tree, its controller overlay and its blackboard error code
@@ -291,6 +293,7 @@ NAV2_DEFAULT_ERROR_CODE_NAMES = ['compute_path_error_code', 'follow_path_error_c
 BAY_PARKING_TREE = 'navigate_to_pose_on_lanes_parking_reversible.xml'
 BAY_PARKING_PARAMS = 'nav2_params_bay_parking.yaml'
 BAY_PARKING_ERROR_CODE = 'bay_parking_error_code'
+PARK_PATH_DRIVE_COMMAND = 'park_path/drive_command'   # ParkPathController::kDriveCommandTopic
 
 
 def bay_parking_conditions(route_graph, lane_controller, is_reversible, drive_mode, bt_xml_given):
@@ -872,7 +875,12 @@ def launch_setup(context, *args, **kwargs):
 
     # Bay parking: the controller ParkPath and its goal checker (overlay after FollowLane's, before
     # the speed profile). Without bay_parking nothing is added.
+    controller_remappings = remappings + [('cmd_vel', 'cmd_vel_nav')]
     if bay_parking:
+        # ParkPath reads back the command that leaves the collision monitor for the drive: its yaw
+        # rate has to survive the monitor's ratio (park_path_controller.hpp). Not in the composed
+        # form below: lanes, which bay parking needs, are refused there.
+        controller_remappings.append((PARK_PATH_DRIVE_COMMAND, 'cmd_vel'))
         controller_params.append(ParameterFile(
             RewrittenYaml(
                 source_file=os.path.join(
@@ -917,6 +925,11 @@ def launch_setup(context, *args, **kwargs):
     # frame, path ending at the goal), the navigator that reports why a goal failed, and the
     # route server's frame for the trees.
     lane_navigator_params = lane_bt_navigator_params(params_file, bay_parking) if on_lanes else {}
+    # The controller server's reason in the result of a failed lane goal: simulator sessions only
+    # (start_sim_session.sh marks every process with SIM_SESSION), whatever the speed profile.
+    on_sim_time = use_sim_time.perform(context).strip().lower() in ('true', '1')
+    if on_lanes and on_sim_time and os.environ.get('SIM_SESSION'):
+        lane_navigator_params[CONTROLLER_ERROR_SWITCH] = True
 
     # Drive along the lanes: the route server and the relay that keeps the
     # followed path visible to the Control Center (scripts/route_plan_relay.py).
@@ -960,7 +973,7 @@ def launch_setup(context, *args, **kwargs):
                 respawn_delay=2.0,
                 parameters=controller_params,
                 arguments=['--ros-args', '--log-level', log_level] + controller_log_args,
-                remappings=remappings + [('cmd_vel', 'cmd_vel_nav')],
+                remappings=controller_remappings,
             ),
             Node(
                 package='nav2_planner',

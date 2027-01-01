@@ -48,6 +48,83 @@ As built (2026-12-26; unit tests, and one simulator run per scenario, listed aft
   global costmap; `server_timeout` 1000 ms). If it fails, `BayPathBlocked` ends the goal with 94:
   "no manoeuvre into bay X: the path crosses an obstacle on the global costmap ...". No new layer
   and no run-time parameter. A box the depth scan never marked is not refused here.
+- D11 item 4, an occupied bay beside the goal bay (2026-12-28, corrected 2026-12-29).
+  `IsPathValid` looks at the padded footprint at the path's poses, on the global costmap; ParkPath's
+  collision check also looks up to 0.20 m ahead along its own arc, from where the rover really is,
+  and on the controller's own (local) costmap.
+  So for a perpendicular bay `BayParkingPath` and `BayExit` read the controller's own costmap first
+  (`/local_costmap/get_costmap`, odom frame, 8 x 8 m around the rover) and run that check on the
+  path (`park_path_check.hpp`), with the rover on the path and off it by a tracking allowance: 10 mm
+  and 3 deg into the bay, 30 mm and 6 deg out of it. A path that keeps it stays as it was; else the
+  candidate of the same generator with the most room that keeps it; else error 94. The way out tries
+  the whole road after the own lane, as before. Parallel bays: no such rule (the plan beside a box in
+  P2 is free of the check, and an allowance as measured there would refuse a case that parked 3 of 3).
+  - Where the allowance comes from (simulator runs of 2026-12-28, PX4's speed and rate mode,
+    simulator profile; not measured on the rover). Into the bay: 95 % of 492 control cycles on the
+    last arc of six runs were within 8.0 mm and 2.9 deg (largest 9.3 mm, 4.1 deg), rounded up. A
+    seventh run is left out of that sample: s4/R3, 18.6 mm and 7.5 deg (largest 19.6 mm, 8.0 deg),
+    driven before the yaw rate rule divided by the speed behind the collision monitor (D5 below).
+    Out of the bay: the largest error seen, rounded up, not a share of the cycles. The six recorded
+    ways out of A2 run wide to one side each time, with a peak of 23.7 to 26.4 mm and up to 5.9 deg
+    (`artifacts/ai/open-tasks-sim/wp2e/exit_errors.txt`). Until 2026-12-29 it was 25 mm and 3 deg,
+    which every one of them left at some moment. No simulator run with the new value yet.
+  - What keeping the allowance tests: nine combinations, 0 and +- the limits across and in heading,
+    at the path's own poses, 0.02 m apart (code). It does not say that every state inside the
+    allowance is free: in a desk sample of 150 kept ways into A2 with at most 0.06 m of room, 62 had
+    a state between two poses that stops the rover, at most 0.15 % of a path's states. No recorded
+    run was stopped by one.
+  - The check is a copy of Regulated Pure Pursuit's (Nav2 1.3.11). A unit test holds it against the
+    plugin itself on 1500 random cases. It found on 2026-12-29 that the copy drew the footprint's left
+    edge in the other direction, which can take other cells of the grid: 226 of 60000 random cases
+    were decided differently, to either side. Corrected; none of 60000 since. The simulator runs and
+    desk samples named here are from before the correction.
+  - The room, the least distance from the padded footprint's edge to an obstacle's cell along the
+    path, ranks the candidates that keep the allowance (unit test) and is in the plan's log line. It
+    does not decide: a path can be kept with less room than another that is refused (desk).
+  - The rule does not know how old the local costmap is or whether it is current (code): a grid just
+    cleared reads as free. `IsPathValid` and the controller's own check remain.
+  - The nodes are synchronous (code). One tick can hold the tree for the costmap (up to 1.0 s), three
+    transforms (up to 0.5 s each; a fourth for a way out over the oncoming lane) and the search,
+    which a refused way out runs twice. No cancel and no new goal is looked at meanwhile; the rover
+    stands.
+  - What the wider allowance out of the bay costs (desk, 2026-12-29): beside a box in A1 of which the
+    costmap holds every cell, the way out inside the own lane is no longer kept and the one over the
+    line to the oncoming lane is taken (0.048 m over it); beside the faces the camera sees it stays
+    as before. Beside a box in A3 there is no way out, as with 25 mm and 3 deg.
+  - Why the controller's costmap and not the global one (found 2026-12-29 on a recorded run of
+    `park_beside_parked`, `artifacts/ai/open-tasks-sim/wp2d/`): the same obstacles lie on other
+    cells. The global grid starts where RTAB-Map's map starts (x.x25 m), the local one on multiples
+    of 0.05 m, so the two are half a cell (0.025 m) apart in both axes. The box in A3 (face at
+    x -2.092) has its near cell edge at -2.075 on the global and at -2.050 on the local costmap.
+    The planned path had 0.024 m of room on the global cells and none on the local ones: the
+    controller's check stopped the rover on it with 4.5 mm and 1.6 deg of tracking error, inside the
+    allowance, and every cell that stopped it was lethal on the local costmap 2.6 to 5.8 s (wall
+    time) before the path was planned. The rule as first built, on the global costmap, kept that
+    path in 5 of 5 runs. `IsPathValid` still asks the global costmap afterwards, and
+    `OncomingLaneFree` too (it needs to know which cells were never seen; the local costmap does
+    not keep that).
+  - The window reaches 4 m each way, the manoeuvre needs about 1.7 m from the hand-over pose. If it
+    does not reach over the whole path: 94, "the controller's costmap does not reach over the whole
+    path".
+  - Known limit: Nav2 answers `get_costmap` without locking the grid (`costmap_2d_publisher.cpp`,
+    1.3.11), so an answer during an update could miss cells. Then the path is kept and the
+    controller's check stops the rover as before.
+  - Not built: what the rover does when the controller's check stops it in the bay's mouth (cells
+    that appear on the way, or an error beyond the allowance). It still waits out the controller's
+    patience and ends with 104, askew. No recorded run needs it: all blocking cells were there
+    before planning. A careful driver would back out the way he came; that needs a node that turns
+    the driven part of the path round, a second FollowPath, the goal's result set to 94, and a
+    scenario with an obstacle that appears after planning. The rover would back into the lane
+    without seeing behind it.
+  - In the simulator with the rule on the controller's costmap (2026-12-29, PX4's speed and rate
+    mode, simulator profile, every run on its own session; tasks.md 6.4): no run was stopped by
+    the controller's check (0 "detected collision ahead" in eleven parking runs).
+    `park_bay_occupied` and `park_beside_parked` were refused with 94 on the lane, 3 of 3 each,
+    0.6 to 1.9 s after planning began; `park_nose_in` and `park_and_leave` kept their paths ("room
+    to the obstacles' cells 0.52 m, path as without obstacles"). So between a box in A1 and one in
+    A3 the rover does not park in A2 on this course, and `park_beside_parked`, which asked for a
+    park, failed as written. The user decided on 2026-12-29 that the file asks for the refusal
+    (tasks.md 6.4): it has `park_bay_occupied`'s limits since, and one run with it passed.
 - D8, leaving. At the start of each goal `BayExit` reads base_link:
   - in a bay, with the goal in that same bay: straight to the judge, no motion;
   - in a bay, with the goal elsewhere: the way out to the bay's hand-over pose. That is
@@ -114,6 +191,48 @@ factor is the run's own; `artifacts/ai/close-open-tasks/bay/sim/`):
 - D11 item 8: ackermann_nav2_bringup 283 tests, driving_scenarios 545, course_map 342, 0 failures.
 So the change is not done: items 4 (the perpendicular bay) and 5 fail, item 6 is not run. The open
 choices are in tasks.md 7.1.
+
+As built (2026-12-28; unit tests and desk checks at that date, the simulator runs since are in
+tasks.md 6.4 and 7.1; numbers and scripts in
+`artifacts/ai/open-tasks-sim/wp2/`, not in git, start with `notes.md`):
+- D8, leaving over the oncoming lane. Cause of the refused way out: from all eight measured parked
+  poses in A2 the best path inside the own lane misses by -0.013 to -0.014 m, held between the line
+  to the oncoming lane and the corner of the bay's mouth. With that line alone released, all eight
+  have a way out with 0.022 to 0.042 m to the road's edges and the bay's sides, 0.07 to 0.12 m over
+  the line (`exit_cause_output.txt`); on a grid of 273 poses (along +-0.03 m, across +-0.015 m, yaw
+  -6 to +18 deg) 259 have one (`exit_grid_output.txt`).
+  - `planBayExit` tries the own lane first and takes the whole road only if that fails. The 0.01 m
+    rule to the road's outer edges and the bay's sides, and the way in, are unchanged.
+  - Before the rover moves, `OncomingLaneFree` reads the global costmap once: every cell of the
+    oncoming lane beside the way out must be known and not lethal. Otherwise 94: "no path out of bay
+    A2: it needs the oncoming lane, and it is occupied ..." or "... not known to be free ...".
+    `IsPathValid` then checks the path as before.
+  - What this does not see: a vehicle coming along the oncoming lane (the manoeuvre takes about 8 s,
+    in which one at 2 m/s covers 16 m; the costmap is a memory of what the camera saw), and anything
+    behind the rover while it backs out (D7). After a restart in a bay the lane is unknown: refused.
+    Enough for the simulator; a rover needs a look backwards and along that lane first.
+- D5, ParkPath. Cause of the 13 to 17 deg askew poses: on the arc the rover drives 0.13 to
+  0.20 m/s while Regulated Pure Pursuit (RPP) sends the yaw rate for 0.30 m/s, so it turns tighter
+  than the path (up to 2.7 1/m, planned 2.22) and ends up inside the arc. `ParkPath` is now
+  `ParkPathController`: RPP, with the yaw rate of the measured speed when driving forward; reverse,
+  the speed and the collision check are RPP's own. In the simulator (2026-12-28) `park_nose_in`
+  ended at 2.1 deg against 14.6 to 17.0 deg before. Where the collision monitor slows the rover, its
+  one ratio on speed and yaw rate would widen that arc (slowed to 0.42 beside a parked rover: 1.5
+  1/m where 2.2 was planned, 17 mm wide), so the rule divides by the speed PX4 was last asked for
+  behind the monitor, read back from the drive's command topic. In steady state the yaw rate that
+  arrives is then the path's curvature times the measured speed. That topic is behind the velocity
+  smoother too, so the smoother's ramp reads as a slow-down for two to three control cycles in the
+  base profile (code; in the simulator's profile the ramp is over after one tick). The yaw rate is
+  never above RPP's own (unit test). Ten nose-in parks with the rule ended 0.9 to 3.3 deg askew in
+  the simulator on 2026-12-28 (s4 1.87, 1.67, 1.92, 1.40; s6 0.95; s11 1.09, 0.90, 2.92; s13 3.29,
+  1.89; `artifacts/ai/open-tasks-sim/`).
+  The collision stop in `park_beside_parked` is not a tracking fault. It was taken for one twice
+  (2026-12-28, the two rules above); the stop stayed, at the same place. Its cause is in D11 item 4:
+  the path itself is stopped on the controller's cells, without any tracking error.
+- D2, junction zones. A bay whose hand-over pose lies in a junction's zone, or before the start of
+  its lane, is refused with the reason when a goal asks for it (not by the course generator).
+- Task 1.3 (a): `scripts/parking_probe.sh` records a parking run, or drives the reverse probe, and
+  prints verdicts. Tried against a stand-in rover only.
 
 ## Context
 
@@ -599,6 +718,10 @@ profile, `--bay-parking`, a session `sim_doctor.sh` passes, three runs each unle
 4. New `park_beside_parked` (rover-sized boxes centred in A1 and A3, goal A2) and
    `park_parallel_beside_parked` (one in P2, goal P1) PASS: goal succeeded within the limits
    of 1 and 2, no contact.
+   Changed 2026-12-29 by the user's decision: `park_beside_parked` PASS means the goal aborted
+   with error code 94 before the rover leaves the lane, no contact, as in 3. Between two
+   rover-sized boxes the stack finds no way into A2 that leaves the parking controller's
+   check free (D5); the spec delta's scenario takes a park or this refusal.
 5. New `park_and_leave` (A2, then `start`, then P1, then `start`) PASS: four goals
    succeeded.
 6. `run_scenario.sh --all`: no scenario that passed before the change fails, the six at the

@@ -25,7 +25,9 @@
 #      start_sim_session.sh writes once the session is ready:
 #      - none runs: start one that fits: start_sim_session.sh --course C
 #        --start P --course-start place:P --course-markers off (on when the
-#        scenario asks for markers) [--lane-controller as asked]
+#        scenario asks for markers; a race scenario that leaves the markers
+#        open gets --course-start markers --course-markers on)
+#        [--lane-controller as asked]
 #        [--rover-speed when the scenario's speed profile is rover; the
 #        simulator's profile, the start script's default, for sim and any]
 #        [--lane-borrow when the scenario's lane_borrow is true; the start
@@ -64,6 +66,12 @@
 #      bay cannot be driven out of it yet (add-bay-parking design D8, open:
 #      the next scenario's init drive would be refused with 94, NOT RUN). This
 #      item is there until it can. If the stop fails, no further scenario starts.
+#   5b. With --all, a session start that failed because Nav2's lifecycle manager
+#      aborted its bringup is tried once more in the run (stop, then start with
+#      the same options). The aborted start's logs are copied to
+#      scenarios/aborted_start_<time>/ beside the results first, and the summary
+#      at the end names the repeated start. Any other failed start, or the second
+#      one, leaves this scenario and the rest NOT RUN.
 #   6. After a run a PX4 watch stopped, when the runner could not take PX4's
 #      thread backtrace itself (the kernel refuses ptrace to the container's
 #      user), gdb takes it as the container's root into the result folder
@@ -77,6 +85,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/dc.sh"
+source "${SCRIPT_DIR}/lib/nav2_manager.sh"
 
 NOT_RUN=3
 FRESH=false
@@ -271,17 +280,48 @@ session_misfits() {
     fi
 }
 START_FAILED=false
+NAV2_RETRIED=""   # header item 5b: what the summary says about the repeated start
+# Did the start that began at $1 (ns since the epoch) fail because Nav2's lifecycle manager
+# aborted its bringup? A sim.log last written before that is an earlier session's: a start that
+# is refused early leaves it there.
+nav2_aborted_since() {
+    local f="${STATE_DIR}/sim.log"
+    [[ -f "${f}" ]] && (( $(date -r "${f}" +%s%N) > $1 )) && [[ "$(nav2_manager_word "${f}")" == "aborted" ]]
+}
+# Copy the logs of the aborted start to where a new start does not delete them.
+keep_aborted_start() {
+    local dir f files=()
+    dir="${STATE_DIR}/scenarios/aborted_start_$(date +%Y%m%d_%H%M%S)"
+    for f in "${STATE_DIR}"/*.log "${STATE_DIR}/stages.txt"; do
+        [[ ! -f "${f}" ]] || files+=("${f}")
+    done
+    if mkdir -p "${dir}" && cp -p "${files[@]}" "${dir}/"; then
+        NAV2_RETRIED+="; its logs: ${dir}"
+        log "the aborted start's logs are kept in ${dir}"
+    else
+        NAV2_RETRIED+="; its logs could not be kept"
+        log "WARNING: the aborted start's logs could not be copied to ${dir}"
+    fi
+}
 start_session() {
-    local place="${SCENARIO_START_PLACE}" markers="off" args
+    local place="${SCENARIO_START_PLACE}" markers="off" course_start args began
     if [[ -z "${place}" ]]; then
         log "cannot start a session for ${SCENARIO_NAME}: its init names no place and course" \
             "${SCENARIO_COURSE} has no start place (sim.start)"
         START_FAILED=true
         return 1
     fi
+    course_start="place:${place}"
     [[ "${SCENARIO_COURSE_MARKERS}" != "on" ]] || markers="on"
+    # The race profile corrects the position along the lane with marker pairs; without
+    # them the race laps lost their course position and the goal was aborted
+    # (2026-12-29). A race scenario that leaves the markers open gets them.
+    if [[ "${SCENARIO_SPEED_PROFILE:-any}" == "race" && "${SCENARIO_COURSE_MARKERS}" == "any" ]]; then
+        markers="on"
+        course_start="markers"
+    fi
     args=(--domain "${DOMAIN}" --course "${SCENARIO_COURSE}" --start "${place}"
-          --course-start "place:${place}" --course-markers "${markers}")
+          --course-start "${course_start}" --course-markers "${markers}")
     [[ "${SCENARIO_LANE_CONTROLLER}" == "any" ]] || args+=(--lane-controller "${SCENARIO_LANE_CONTROLLER}")
     # The speed profile: rover = the real rover's speeds; race = the race profile at
     # its top speed, 10 m/s (a lower step needs a session started by hand:
@@ -328,7 +368,15 @@ start_session() {
             return 1 ;;
     esac
     log "starting a session for ${SCENARIO_NAME}: ./scripts/start_sim_session.sh ${args[*]}"
+    began="$(date +%s%N)"
     if ! "${SCRIPT_DIR}/start_sim_session.sh" "${args[@]}"; then
+        # Header item 5b.
+        if ${ALL} && [[ -z "${NAV2_RETRIED}" ]] && nav2_aborted_since "${began}"; then
+            NAV2_RETRIED="Nav2's bringup was aborted ($(nav2_manager_errors "${STATE_DIR}/sim.log"))"
+            log "${NAV2_RETRIED}: starting the session once more"
+            keep_aborted_start
+            if stop_session && "${SCRIPT_DIR}/start_sim_session.sh" "${args[@]}"; then return 0; fi
+        fi
         START_FAILED=true
         return 1
     fi
@@ -616,6 +664,7 @@ if ${ALL}; then
     echo ""
     echo "Scenarios in session ${NAME}:"
     printf '  %s\n' "${SUMMARY[@]}"
+    [[ -z "${NAV2_RETRIED}" ]] || echo "  One session start was repeated: ${NAV2_RETRIED}"
 fi
 if ${STOP_AFTER}; then
     stop_session || true

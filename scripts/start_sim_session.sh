@@ -71,6 +71,17 @@
 #                       third frame (0.099 s, about 10 updates per simulated second); 10
 #                       skipped the third frame and gave every fourth (7.2 per second,
 #                       log/scenario_checks/stop_ramp/extras_B.txt). The option overrides it.
+#   --rtabmap-db NAME   RTAB-Map uses a kept database, /workspace/.rtabmap/kept/NAME.db in
+#                       the container (the main checkout's .rtabmap/kept/ on the host), in
+#                       place of the session's throwaway one. Nothing wipes or moves that
+#                       folder. Mapping (the default) needs a NAME that does not exist yet: a
+#                       kept database is never wiped or mapped over, a new map gets a new name.
+#   --rtabmap-localization
+#                       RTAB-Map localizes in the kept database (robot_bringup
+#                       localization:=true, Mem/IncrementalMemory false) and maps nothing.
+#                       Needs --rtabmap-db with a NAME that exists. RTAB-Map writes its last
+#                       position and its statistics into the file, no new nodes: use a copy
+#                       where the file has to stay byte for byte as it is.
 #   --lane-controller frenet|mppi
 #                       controller of the lane goals (robot_bringup
 #                       lane_controller): frenet (default; FollowLane: Frenet
@@ -116,6 +127,11 @@
 #                       course_markers). Default off; on with --race-speed,
 #                       whose laps correct the position along the lane with
 #                       marker pairs.
+#   --marker-plates on|off
+#                       off: the generated world has no marker plates (robot_bringup
+#                       course_marker_plates:=false), so that RTAB-Map cannot recognise their
+#                       patterns; needs --course-markers off. Default on: the plates stand in
+#                       the world whether the markers are in use or not.
 #   --course-pose-file PATH
 #                       remembered position, a path in the container
 #                       (robot_bringup course_pose_file; default with
@@ -173,12 +189,24 @@
 #   --spawn X,Y,YAW_DEG with --course none: where the rover is put in the
 #                       warehouse (world frame; default 0,0,0). The warehouse
 #                       is 30 x 50 m inside; 5,-23.5,90 faces 47 m of floor.
+#                       With a course only together with --start none: a pose
+#                       in the Gazebo world that is no place of the course (the
+#                       start position then comes from --course-start alone).
 #   --drive-mode speed_rate|manual
 #                       PX4 drive mode (px4_bringup mode_type; see Drive mode
 #                       below). speed_rate (default): PX4's Rover Speed Rate,
 #                       the stack sends a body speed and a yaw rate and PX4
 #                       closes both loops. manual: RoverManual, the rover's
 #                       boot mode, open loop (throttle and a steering angle).
+#   --monitor-speed-only auto|true|false
+#                       the collision monitor's steering adapter (robot_bringup and
+#                       ackermann_nav2_bringup monitor_speed_only). auto (default):
+#                       as on the rover, the adapter with --drive-mode manual, none
+#                       with speed_rate. false with manual is for a comparison only:
+#                       no adapter, so the monitor scales the steering command
+#                       together with the speed (the chain before openspec change
+#                       fix-collision-monitor-steering). true needs manual. In
+#                       session.env as MONITOR_SPEED_ONLY, only when not auto.
 #   --domain N          ROS domain of the session (default 78).
 #   --timeout S         longest wait per stage in seconds (default 300).
 #
@@ -197,7 +225,10 @@
 #   5. px4_bringup: the drive mode (--drive-mode) + VO bridge. Ready when the
 #      mode is announced, odometry reaches PX4 and the Control Center shows
 #      PX4 connected.
-#   6. Nav2 active (bt_navigator), RTAB-Map publishing.
+#   6. RTAB-Map publishing, Nav2 active: its lifecycle manager reports all its
+#      nodes up ("Managed nodes are active" in sim.log) and bt_navigator is
+#      active. An aborted bringup fails the start at once with the manager's own
+#      error lines (the manager does not try again, nor does this script).
 #   7. The nodes a drive needs are in the ROS graph. A node whose process
 #      runs but which is not in the graph is named with its pid; the start
 #      then fails (restart the session; nothing restarts by itself).
@@ -253,7 +284,7 @@
 # process carries SIM_SESSION=sim_session_<domain> in its environment;
 # stop_sim_session.sh stops exactly those. The RTAB-Map database is a
 # throwaway file in the container (/tmp/sim_session_<domain>/rtabmap.db,
-# new each start); .rtabmap/rover.db is not used.
+# new each start) unless --rtabmap-db names a kept one; .rtabmap/rover.db is not used.
 #
 # The panes run in the tmux session sim_session_<domain> (tmux attach -t
 # sim_session_78; PX4's pxh> shell is in window px4). Logs and stage times:
@@ -263,6 +294,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/dc.sh"
+source "${SCRIPT_DIR}/lib/nav2_manager.sh"
 
 COURSE="hall"
 START_PLACE=""
@@ -270,6 +302,15 @@ LANE_MARKINGS="true"
 SURVEY_ERROR=""
 ODOM_DRIFT=""
 RTABMAP_DETECTION_RATE=""
+# RTAB-Map's database: empty = the session's throwaway file; a name = the kept database
+# ${RTABMAP_KEPT_DIR}/<name>.db (--rtabmap-db), mapped into once or localized in
+# (--rtabmap-localization). Both written to session.env.
+RTABMAP_DB_NAME=""
+RTABMAP_LOCALIZATION="false"
+RTABMAP_KEPT_DIR="/workspace/.rtabmap/kept"
+RTABMAP_LAUNCH_ARGS="localization:=false delete_db_on_start:=false"
+# Marker plates in the generated world (--marker-plates): "on" (default) or "off".
+MARKER_PLATES="on"
 LANE_CONTROLLER="frenet"
 # Speed profile (see Speed in the header): "sim" = the simulator's (default), "rover" = the
 # real rover's (--rover-speed), "race" = the simulator's race profile (--race-speed V). Written
@@ -288,6 +329,9 @@ CONTROLLER_LOG_LEVEL=""
 # PX4 drive mode (--drive-mode, see Drive mode in the header): "speed_rate" (default) or "manual".
 # Written to session.env so that every scenario result names it.
 DRIVE_MODE="speed_rate"
+# The collision monitor's steering adapter (--monitor-speed-only): "auto" (default, nothing is
+# passed: nav2_bringup's own rule), "true" or "false". Written to session.env unless auto.
+MONITOR_SPEED_ONLY="auto"
 # rover_monitor's publisher configuration (--publisher-config), a path in the dev container.
 PUBLISHER_CONFIG="/workspace/src/rover_monitor/config/publisher.localhost.yaml"
 MARKERS_FIRST_ONLY="false"
@@ -326,6 +370,12 @@ while [[ $# -gt 0 ]]; do
         --sim-odom-drift=*) ODOM_DRIFT="${1#--sim-odom-drift=}"; shift ;;
         --rtabmap-detection-rate)   need_value "$@"; RTABMAP_DETECTION_RATE="$2"; shift 2 ;;
         --rtabmap-detection-rate=*) RTABMAP_DETECTION_RATE="${1#--rtabmap-detection-rate=}"; shift ;;
+        --rtabmap-db)   need_value "$@"; RTABMAP_DB_NAME="$2"; shift 2 ;;
+        --rtabmap-db=*) RTABMAP_DB_NAME="${1#--rtabmap-db=}"
+                        [[ -n "${RTABMAP_DB_NAME}" ]] || need_value --rtabmap-db; shift ;;
+        --rtabmap-localization) RTABMAP_LOCALIZATION="true"; shift ;;
+        --marker-plates)   need_value "$@"; MARKER_PLATES="$2"; shift 2 ;;
+        --marker-plates=*) MARKER_PLATES="${1#--marker-plates=}"; shift ;;
         --lane-controller)   need_value "$@"; LANE_CONTROLLER="$2"; shift 2 ;;
         --lane-controller=*) LANE_CONTROLLER="${1#--lane-controller=}"; shift ;;
         --course-start)   need_value "$@"; COURSE_START="$2"; shift 2 ;;
@@ -356,6 +406,8 @@ while [[ $# -gt 0 ]]; do
         --publisher-config=*) PUBLISHER_CONFIG="${1#--publisher-config=}"; shift ;;
         --drive-mode)   need_value "$@"; DRIVE_MODE="$2"; shift 2 ;;
         --drive-mode=*) DRIVE_MODE="${1#--drive-mode=}"; shift ;;
+        --monitor-speed-only)   need_value "$@"; MONITOR_SPEED_ONLY="$2"; shift 2 ;;
+        --monitor-speed-only=*) MONITOR_SPEED_ONLY="${1#--monitor-speed-only=}"; shift ;;
         --domain)    need_value "$@"; DOMAIN="$2"; shift 2 ;;
         --domain=*)  DOMAIN="${1#--domain=}"; shift ;;
         --timeout)   need_value "$@"; STAGE_TIMEOUT="$2"; shift 2 ;;
@@ -377,6 +429,12 @@ done
     || { echo "ERROR: --sim-odom-drift must be SCALE,YAW_DEG_PER_M, e.g. 1.02,0.3" >&2; exit 2; }
 [[ -z "${RTABMAP_DETECTION_RATE}" || "${RTABMAP_DETECTION_RATE}" =~ ^[0-9]*\.?[0-9]+$ ]] \
     || { echo "ERROR: --rtabmap-detection-rate must be a number in Hz, e.g. 15" >&2; exit 2; }
+# A name, not a path: a kept database lies in its own folder, which no default wipes or moves
+# (.rtabmap/rover.db is wiped by start_ros2_nodes.sh and moved by rover_units/slam_map.sh).
+[[ -z "${RTABMAP_DB_NAME}" || "${RTABMAP_DB_NAME}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] \
+    || { echo "ERROR: --rtabmap-db is a name (letters, digits, _ and -) of a database in ${RTABMAP_KEPT_DIR}/, not '${RTABMAP_DB_NAME}'" >&2; exit 2; }
+[[ "${RTABMAP_LOCALIZATION}" != "true" || -n "${RTABMAP_DB_NAME}" ]] \
+    || { echo "ERROR: --rtabmap-localization needs --rtabmap-db NAME: the session's own database is new and empty, there is nothing to localize in" >&2; exit 2; }
 [[ "${LANE_CONTROLLER}" == "mppi" || "${LANE_CONTROLLER}" == "frenet" ]] \
     || { echo "ERROR: --lane-controller must be mppi or frenet" >&2; exit 2; }
 NUM='-?[0-9]*\.?[0-9]+'
@@ -396,8 +454,21 @@ if [[ "${COURSE_MARKERS}" == "off" ]]; then
     [[ -z "${SURVEY_ERROR}" ]] \
         || { echo "ERROR: --marker-survey-error needs --course-markers on" >&2; exit 2; }
 fi
+[[ "${MARKER_PLATES}" == "on" || "${MARKER_PLATES}" == "off" ]] \
+    || { echo "ERROR: --marker-plates must be on or off" >&2; exit 2; }
+if [[ "${MARKER_PLATES}" == "off" ]]; then
+    [[ "${COURSE_MARKERS}" == "off" ]] \
+        || { echo "ERROR: --marker-plates off takes the markers out of the world; not with --course-markers on (also implied by --race-speed)" >&2; exit 2; }
+    [[ "${COURSE}" != "none" && -n "${COURSE}" ]] \
+        || { echo "ERROR: --marker-plates off needs a course; not with --course none" >&2; exit 2; }
+fi
 [[ "${DRIVE_MODE}" == "speed_rate" || "${DRIVE_MODE}" == "manual" ]] \
     || { echo "ERROR: --drive-mode must be speed_rate or manual" >&2; exit 2; }
+[[ "${MONITOR_SPEED_ONLY}" =~ ^(auto|true|false)$ ]] \
+    || { echo "ERROR: --monitor-speed-only must be auto, true or false; not '${MONITOR_SPEED_ONLY}'" >&2; exit 2; }
+# As nav2_bringup.launch.py (resolve_monitor_speed_only) refuses it, but before anything starts.
+[[ "${MONITOR_SPEED_ONLY}" != "true" || "${DRIVE_MODE}" == "manual" ]] \
+    || { echo "ERROR: --monitor-speed-only true needs --drive-mode manual; not ${DRIVE_MODE}: angular.z is a yaw rate there, and the steering adapter would keep it while the monitor lowers the speed" >&2; exit 2; }
 if [[ "${LANE_BORROW}" == "true" ]]; then
     [[ "${COURSE}" != "none" && -n "${COURSE}" ]] \
         || { echo "ERROR: --lane-borrow needs a course with lanes; not with --course none" >&2; exit 2; }
@@ -446,8 +517,8 @@ fi
 if [[ -n "${SPAWN}" ]]; then
     [[ "${SPAWN}" =~ ^${NUM},${NUM},${NUM}$ ]] \
         || { echo "ERROR: --spawn must be X,Y,YAW_DEG, e.g. 5,-23.5,90" >&2; exit 2; }
-    [[ "${COURSE}" == "none" ]] \
-        || { echo "ERROR: --spawn is for --course none (a course has its own start places: --start)" >&2; exit 2; }
+    [[ "${COURSE}" == "none" || "${START_PLACE}" == "none" ]] \
+        || { echo "ERROR: --spawn is for --course none or --start none (a course has its own start places: --start)" >&2; exit 2; }
 fi
 
 NAME="sim_session_${DOMAIN}"
@@ -736,6 +807,10 @@ if [[ "${COURSE}" != "none" && -n "${COURSE}" ]]; then
         COURSE_ARGS+=" course_markers:=false"
     fi
     COURSE_LABEL+=", markers ${COURSE_MARKERS}"
+    if [[ "${MARKER_PLATES}" == "off" ]]; then
+        COURSE_ARGS+=" course_marker_plates:=false"
+        COURSE_LABEL+=", no marker plates"
+    fi
     if [[ -n "${COURSE_POSE_FILE}" ]]; then
         COURSE_ARGS+=" course_pose_file:=${COURSE_POSE_FILE}"
         COURSE_LABEL+=", pose file ${COURSE_POSE_FILE}"
@@ -907,9 +982,40 @@ if [[ -n "${CONTROLLER_LOG_LEVEL}" ]]; then
     in_ct "grep -q \"'controller_log_level'\" /workspace/install/ackermann_nav2_bringup/share/ackermann_nav2_bringup/launch/nav2_bringup.launch.py && grep -q \"'controller_log_level'\" /workspace/install/robot_bringup/share/robot_bringup/launch/robot_bringup.launch.py" \
         || { echo "ERROR: the installed robot_bringup or ackermann_nav2_bringup has no controller_log_level launch argument (build them)" >&2; exit 2; }
 fi
+if [[ "${MONITOR_SPEED_ONLY}" != "auto" ]]; then
+    in_ct "grep -q \"'monitor_speed_only'\" /workspace/install/ackermann_nav2_bringup/share/ackermann_nav2_bringup/launch/nav2_bringup.launch.py && grep -q \"'monitor_speed_only'\" /workspace/install/robot_bringup/share/robot_bringup/launch/robot_bringup.launch.py" \
+        || { echo "ERROR: the installed robot_bringup or ackermann_nav2_bringup has no monitor_speed_only launch argument (build them)" >&2; exit 2; }
+fi
 # The publisher configuration is read in the container, at /workspace (the main checkout).
 in_ct "test -f '${PUBLISHER_CONFIG}'" \
     || { echo "ERROR: ${PUBLISHER_CONFIG} does not exist in the dev container (it reads the main checkout at /workspace, not a worktree)" >&2; exit 2; }
+# RTAB-Map's database (--rtabmap-db). Mapping into a kept one that exists would add to it or need
+# a wipe: refused, before anything starts. RTABMAP_DB and RTABMAP_LAUNCH_ARGS go into the launch.
+RTABMAP_DB="${CT_DIR}/rtabmap.db"
+RTABMAP_DB_LABEL="container:${CT_DIR}/rtabmap.db (new each start)"
+RTABMAP_DB_SIDE_FILE="true"   # false: a database to localize in without its NAME.json
+if [[ -n "${RTABMAP_DB_NAME}" ]]; then
+    RTABMAP_DB="${RTABMAP_KEPT_DIR}/${RTABMAP_DB_NAME}.db"
+    if [[ "${RTABMAP_LOCALIZATION}" == "true" ]]; then
+        in_ct "test -s '${RTABMAP_DB}'" \
+            || { echo "ERROR: --rtabmap-localization: there is no kept database ${RTABMAP_DB}" >&2; exit 2; }
+        RTABMAP_LAUNCH_ARGS="localization:=true delete_db_on_start:=false"
+        RTABMAP_DB_LABEL="kept, localization in it: container:${RTABMAP_DB}"
+        # Named in the banner, not refused: a database kept by hand has none either.
+        in_ct "test -e '${RTABMAP_DB%.db}.json'" || RTABMAP_DB_SIDE_FILE="false"
+    else
+        in_ct "test ! -e '${RTABMAP_DB}'" \
+            || { echo "ERROR: --rtabmap-db ${RTABMAP_DB_NAME}: ${RTABMAP_DB} exists already. A kept database is never wiped or mapped over: take another name for a new map, or give --rtabmap-localization to localize in it" >&2; exit 2; }
+        in_ct "mkdir -p '${RTABMAP_KEPT_DIR}'" \
+            || { echo "ERROR: cannot make ${RTABMAP_KEPT_DIR} in the container" >&2; exit 2; }
+        RTABMAP_DB_LABEL="kept, a new map: container:${RTABMAP_DB}"
+    fi
+fi
+# A build that predates the argument would refuse it in a launch pane.
+if [[ "${MARKER_PLATES}" == "off" ]]; then
+    in_ct "grep -q \"'course_marker_plates'\" /workspace/install/robot_bringup/share/robot_bringup/launch/robot_bringup.launch.py" \
+        || { echo "ERROR: the installed robot_bringup has no course_marker_plates launch argument (build robot_bringup and course_map)" >&2; exit 2; }
+fi
 : > "${STATE_DIR}/stages.txt"
 
 echo "Simulator session ${NAME}"
@@ -920,6 +1026,7 @@ echo "  Telemetry:     ${PUBLISHER_CONFIG##*/}$([[ -n "${CC_ROVER}" ]] && echo "
 echo "  gz partition:  ${NAME} (GZ_IP=127.0.0.1)"
 echo "  Drive mode:    ${DRIVE_LABEL}"
 echo "  Drive:         reversible ESC, mode selects itself while disarmed"
+[[ "${MONITOR_SPEED_ONLY}" == "auto" ]] || echo "  TEST SETTING:  collision monitor's steering adapter: monitor_speed_only ${MONITOR_SPEED_ONLY} (--monitor-speed-only)"
 echo "  Speed:         ${SPEED_LABEL}"
 if [[ -n "${COURSE_ARGS}" ]]; then
     echo "  Sim odometry:  starts at zero where the rover is placed; PX4 gets it through the VO bridge only"
@@ -949,14 +1056,16 @@ elif [[ "${LANE_CONTROLLER}" == "frenet" ]]; then
 else
     echo "  Lane goals:    MPPI (FollowPath), as free space"
 fi
-echo "  RTAB-Map DB:   container:${CT_DIR}/rtabmap.db (new each start)"
+echo "  RTAB-Map DB:   ${RTABMAP_DB_LABEL}"
+[[ "${RTABMAP_LOCALIZATION}" != "true" ]] || echo "                 RTAB-Map writes its last position and its statistics into this file: use a copy where it has to stay as it is"
+[[ "${RTABMAP_DB_SIDE_FILE}" == "true" ]] || echo "                 no ${RTABMAP_DB_NAME}.json beside it: nothing says that its mapping drive was accepted (scripts/global_start/run.py writes that file); it may be the leftover of a failed mapping, a copy or a file kept by hand"
 echo "  tmux session:  ${NAME}    logs: ${STATE_DIR}"
 echo ""
 
-# Throwaway RTAB-Map database and the parameter file that points to it.
+# RTAB-Map's database (throwaway unless --rtabmap-db) and the parameter file that points to it.
 RTABMAP_RATE_LINE=""
 [[ -z "${RTABMAP_DETECTION_RATE}" ]] || RTABMAP_RATE_LINE="    Rtabmap/DetectionRate: \"${RTABMAP_DETECTION_RATE}\""
-in_ct "rm -rf '${CT_DIR}' && mkdir -p '${CT_DIR}' && printf '%s\n' '/**:' '  ros__parameters:' '    database_path: \"${CT_DIR}/rtabmap.db\"' '${RTABMAP_RATE_LINE}' > '${CT_DIR}/rtabmap_db.yaml'" \
+in_ct "rm -rf '${CT_DIR}' && mkdir -p '${CT_DIR}' && printf '%s\n' '/**:' '  ros__parameters:' '    database_path: \"${RTABMAP_DB}\"' '${RTABMAP_RATE_LINE}' > '${CT_DIR}/rtabmap_db.yaml'" \
     || fail "could not prepare ${CT_DIR} in the container"
 # Race profile: the installed file with the step's top speed (FollowLane max_speed_mps and the
 # velocity smoother's forward limit); every other value as installed.
@@ -1023,7 +1132,7 @@ stage_done "1 MicroXRCE agent"
 log "Stage 2: simulation (robot_bringup)"
 SIM_CMD="ros2 launch robot_bringup robot_bringup.launch.py"
 SIM_CMD+=" use_gazebo:=true use_sim_time:=true enable_px4_sitl:=true"
-SIM_CMD+=" depth_camera:=d435i rtabmap:=true localization:=false delete_db_on_start:=false"
+SIM_CMD+=" depth_camera:=d435i rtabmap:=true ${RTABMAP_LAUNCH_ARGS}"
 SIM_CMD+=" extra_rtabmap_params_file:=${CT_DIR}/rtabmap_db.yaml"
 SIM_CMD+=" rtabmap_vis_estimation_type:=1 rtabmap_vis_max_depth:=4.0 rtabmap_vis_min_inliers:=10 rtabmap_kp_detector_strategy:=6"
 SIM_CMD+=" nav2:=true nav2_controller:=mppi reversible_drive:=true rviz:=false"
@@ -1037,6 +1146,7 @@ SIM_CMD+=" lane_controller:=${LANE_CONTROLLER} drive_mode:=${DRIVE_MODE}"
 [[ "${ONCOMING_TRAFFIC}" != "false" ]] || SIM_CMD+=" oncoming_traffic:=false"
 [[ "${BAY_PARKING}" != "true" ]] || SIM_CMD+=" bay_parking:=true"
 [[ -z "${CONTROLLER_LOG_LEVEL}" ]] || SIM_CMD+=" controller_log_level:=${CONTROLLER_LOG_LEVEL}"
+[[ "${MONITOR_SPEED_ONLY:-auto}" == "auto" ]] || SIM_CMD+=" monitor_speed_only:=${MONITOR_SPEED_ONLY}"
 [[ "${SPEED_PROFILE}" != "sim" && "${SPEED_PROFILE}" != "race" ]] || SIM_CMD+=" nav2_speed_params:=${NAV2_SPEED_FILE}"
 [[ -z "${LANE_FIT_RATE_HZ}" ]] || SIM_CMD+=" lane_fit_rate_hz:=${LANE_FIT_RATE_HZ}"
 [[ -z "${MARKER_FIT_RADIUS_M}" ]] || SIM_CMD+=" marker_fit_radius_m:=${MARKER_FIT_RADIUS_M}"
@@ -1109,9 +1219,26 @@ stage_done "5 px4_bringup"
 
 # ── 6. Nav2 and RTAB-Map ───────────────────────────────────────────────
 log "Stage 6: Nav2 active, RTAB-Map publishing"
+stage_deadline=$((SECONDS + STAGE_TIMEOUT))
 # RTAB-Map's info topic is /info in this launch (not /rtabmap/info).
 ros_wait "${STAGE_TIMEOUT}" \
-    'topic:^/(rtabmap/)?info$' "RTAB-Map (/info)" "RTAB-Map publishes nothing (log ${STATE_DIR}/sim.log)" \
+    'topic:^/(rtabmap/)?info$' "RTAB-Map (/info)" "RTAB-Map publishes nothing (log ${STATE_DIR}/sim.log)"
+# The lifecycle manager's own word (scripts/lib/nav2_manager.sh). bt_navigator alone is not
+# enough: on 2026-12-29 it was active and this stage passed at 11:50:19, the manager gave up at
+# it at 11:50:21, and the route server after it never came up.
+log "waiting for Nav2's lifecycle manager to report its nodes active ..."
+until [[ "$(nav2_manager_word "${STATE_DIR}/sim.log")" == "active" ]]; do
+    [[ "$(nav2_manager_word "${STATE_DIR}/sim.log")" != "aborted" ]] \
+        || fail "Nav2's lifecycle manager aborted the bringup: $(nav2_manager_errors "${STATE_DIR}/sim.log") (log ${STATE_DIR}/sim.log)"
+    if (( SECONDS >= stage_deadline )); then
+        manager_last="$(nav2_manager_lines "${STATE_DIR}/sim.log" | tail -1)"
+        fail "Nav2's lifecycle manager did not report its nodes active within ${STAGE_TIMEOUT} s. ${manager_last:+Its last line: }${manager_last:-No line of the manager in sim.log} (log ${STATE_DIR}/sim.log)"
+    fi
+    sleep 1
+done
+# What is left of the stage's time, and 10 s at least: the helper has to join the graph first.
+stage_left=$((stage_deadline - SECONDS))
+ros_wait "$((stage_left > 10 ? stage_left : 10))" \
     'lifecycle:/bt_navigator=active' "Nav2's bt_navigator to be active" \
     "Nav2 did not become active (log ${STATE_DIR}/sim.log)"
 stage_done "6 Nav2 active"
@@ -1271,9 +1398,15 @@ SESSION_ENV_TEXT="$(
         "SIM_ODOM_DRIFT=${ODOM_DRIFT}" \
         "START_POSE_ERROR=${START_POSE_ERROR}" \
         "LANE_FRAME_DUMP=${LANE_FRAME_DUMP}" \
+        "MARKER_PLATES=${MARKER_PLATES}" \
+        "RTABMAP_DB=${RTABMAP_DB}" \
+        "RTABMAP_LOCALIZATION=${RTABMAP_LOCALIZATION}" \
         "GUI=${GUI}"; do
         printf '%s=%q\n' "${kv%%=*}" "${kv#*=}"
     done
+    # Only when asked for: a session without the option has the keys it always had
+    # (scripts/global_start/run.py session-check compares them).
+    [[ "${MONITOR_SPEED_ONLY:-auto}" == "auto" ]] || printf 'MONITOR_SPEED_ONLY=%q\n' "${MONITOR_SPEED_ONLY}"
 )"
 printf '%s\n' "${SESSION_ENV_TEXT}" > "${STATE_DIR}/session.env"
 in_ct "printf '%s\n' $(printf '%q' "${SESSION_ENV_TEXT}") > '${CT_DIR}/session.env'" \

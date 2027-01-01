@@ -233,6 +233,7 @@ void FrenetPursuit::reset()
   apply_known_ = false;   // known_ is kept (D19): its place is in the path frame
   clock_s_ = 0.0;
   held_ = Trajectory{};
+  dropCandidates();
   new_path_ = false;
   speed_limit_changed_ = false;
   located_ = false;
@@ -367,7 +368,8 @@ FrenetState FrenetPursuit::measuredState(const Pose2 & pose, double v, double ya
 
 StepResult FrenetPursuit::step(
   const Pose2 & pose, double v, double yaw_rate, const CollisionFn & collides, double t_s,
-  const CollisionFn & in_band, const ViewFn & in_view, const ViewFn & in_view_recent)
+  const CollisionFn & in_band, const ViewFn & in_view, const ViewFn & in_view_recent,
+  bool crossing_ahead)
 {
   const auto t0 = Clock::now();
   StepResult r;
@@ -508,6 +510,11 @@ StepResult FrenetPursuit::step(
       start = measuredState(pose, v, yaw_rate, proj.s);
     }
     PlanStats stats;
+    std::vector<PlannedCandidate> * const candidates =
+      collect_candidates_ ? &candidates_ : nullptr;
+    if (candidates != nullptr) {
+      candidates->clear();
+    }
     const LaneCorridor * corridor = corridor_.active() ? &corridor_ : nullptr;
     // A borrow in progress goes on as long as it is needed; a new one needs the confirmation.
     Trajectory planned;
@@ -562,7 +569,7 @@ StepResult FrenetPursuit::step(
     }
     if (!race_planned) {
       planned = planner_.plan(ref_, start, targetSpeed(), ref_.length(), collides,
-          &stats, corridor, borrowing_, in_band);
+          &stats, corridor, borrowing_, in_band, candidates);
       // The next race plan's switch term compares with the end offset this plan really took.
       race_prev_d_end_ = planned.d_end;
     }
@@ -654,13 +661,17 @@ StepResult FrenetPursuit::step(
           blocked_since_s_ = now;
           blocked_station_ = stats.first_contact_s;
           sight_impossible_ = false;
+        } else if (now - blocked_since_s_ >= b.confirm_s - 1e-6 && crossing_ahead) {
+          // An object crosses the road ahead, in the oncoming lane or towards it: no pass starts
+          // before it; the block stays confirmed, so one may start once it has gone.
+          r.pass_held_for_crossing = true;
         } else if (now - blocked_since_s_ >= b.confirm_s - 1e-6) {
           // Blocked at the same station in every plan for long enough: the oncoming lane may
           // be used from this plan on.
           PlanStats again;
           const Trajectory own_stop = held_;
           held_ = planner_.plan(ref_, start, targetSpeed(), ref_.length(), collides, &again,
-              corridor, true, in_band);
+              corridor, true, in_band, candidates);
           again.collision_checks += stats.collision_checks;
           again.band_checks += stats.band_checks;
           again.fine_fallbacks += stats.fine_fallbacks;
@@ -707,7 +718,7 @@ StepResult FrenetPursuit::step(
           // lane is free: no extra plan then, so a pass that looks possible before the
           // confirmation does not move the rover on towards the blockage.
           bool pass_possible = false;
-          if (!r.borrow_confirmed && !waiting_) {
+          if (!r.borrow_confirmed && !waiting_ && !crossing_ahead) {
             // From the pass speed: D11 brings the rover down to it while the block is confirmed,
             // so a pass that needs it is possible (a faster start would refuse every move out).
             FrenetState from = start;
@@ -737,9 +748,12 @@ StepResult FrenetPursuit::step(
               (2.0 * std::max(1e-3, sp.decel_max)));
             const bool allowed = borrowAllowedOver(s_wait,
                 std::min(ref_.length(), s_wait + params_.planner.collision_check_length_m));
-            // Taken only where the rover can still stop at the wait point (else the stop of
-            // before, version 1's, nothing new); once taken it stays until a pass or a free lane.
-            if (allowed && (waiting_ || capped_ || s_wait >= s_earliest)) {
+            // Taken only where the rover can still stop at the wait point, or at most
+            // wait_behind_m (a costmap cell) past it (else the stop of before, version 1's, nothing
+            // new); once taken it stays until a pass or a free lane.
+            if (allowed &&
+              (waiting_ || capped_ || s_wait >= s_earliest - params_.borrow.wait_behind_m))
+            {
               wait = true;
               if (pass_possible) {
                 capped_ = true;
@@ -750,8 +764,9 @@ StepResult FrenetPursuit::step(
                 capped_ = false;
                 r.wait_point = true;
               }
-              // At the wait point; one that moved back (the obstacle's picture grew) and that the
-              // rover can no longer stop at: as early as it can, never beyond the stop of version 1.
+              // At the wait point; where the rover can no longer stop at it (just past it when the
+              // wait is taken, or it moved back as the obstacle's picture grew): as early as it
+              // can, never beyond the stop of version 1.
               const double s_stop = std::min(held_.profile.sStop(), std::max(s_wait, s_earliest));
               held_.profile.build(ref_, start.s, start.v, targetSpeed(),
                 std::max(start.s, std::min(ref_.length(), s_stop)), sp);
@@ -852,6 +867,15 @@ StepResult FrenetPursuit::step(
           held_.profile.capFromStart(std::min(targetSpeed(), params_.borrow.max_speed_mps),
             params_.planner.speed.forObstacle().decel_max);
           held_.view_stop = true;
+        }
+      }
+    }
+    // The planner's choice is not what is driven: the held pass was kept or stopped on, or the pass
+    // has no sight for oncoming traffic.
+    if (candidates != nullptr && (r.held_kept || r.held_stop || r.sight_not_seen)) {
+      for (PlannedCandidate & c : *candidates) {
+        if (c.outcome == CandidateOutcome::kTaken || c.outcome == CandidateOutcome::kTakenStop) {
+          c.outcome = CandidateOutcome::kOverruled;
         }
       }
     }

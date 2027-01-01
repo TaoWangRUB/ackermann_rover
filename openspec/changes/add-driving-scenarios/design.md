@@ -687,6 +687,32 @@ What the round says:
   needs the walker noticed before it is in the lane (the open item of the lead's list: an
   object that comes toward the lane, a lower speed beside what hides one).
 
+### Crossing walker round (2026-12-12; change `add-crossing-object-stop`)
+
+Round 6 left both crossing scenarios failing (0 of 6 with the braking phase: contact or about
+0 m to the walker). The run-out watch of `add-crossing-object-stop` was built for them and
+checked in the simulator the same day. PX4's speed and rate mode, simulator profile, lane
+borrowing off; many of the runs at a real-time factor of 0.35 to 0.39 (indicative):
+
+| Scenario | Runs | Result |
+|---|---|---|
+| `crossing_box_nearside` | 3 | 3 PASS, 0.18 to 0.23 m to the walker |
+| `crossing_box_behind_parked` | 3 | 3 PASS, 0.18 to 0.21 m; the stop line set 1.75 to 2.11 m ahead |
+| no false stop: three laps, `follow_slow_box`, `box_appears_after_curve`, `pass_box_on_straight`, `pass_box_on_arc`, `both_lanes_blocked_then_clear` | 1 each (3 laps) | all PASS with round 6's numbers, no line set |
+
+Later runs of the same two scenarios:
+
+- 2026-12-13, in a regression round (`log/scenario_checks/oncoming/`): `crossing_box_behind_parked`
+  touched the walker once (-0.024 m, then 0.336 m backward; real-time factor 0.39 to 0.41) and
+  passed in the next run (0.171 m). Not explained (`add-crossing-object-stop` design, Risks;
+  `add-sim-speed-rate-drive` task 5.3b).
+- 2026-12-28, tree 4d62646, one run each: `crossing_box_nearside` PASS (0.216 m to the walker,
+  real-time factor 0.46), `crossing_box_behind_parked` PASS (no contact; nearest 0.147 m, to the
+  van; 0.49).
+
+The details of the watch, its limits and the review's findings are in the design of
+`add-crossing-object-stop` ("As built", Risks) and its tasks 4.5 to 4.8.
+
 ### Known gaps: low objects, a late box on a curve (2026-12-13)
 
 Design `artifacts/ai/known-gaps/design.md` sections 2 and 3 (not in git); the late box on a curve

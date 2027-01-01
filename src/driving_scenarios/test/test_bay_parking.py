@@ -203,10 +203,14 @@ def test_beside_parked_boxes_are_in_the_neighbour_bays():
     assert [a.action.position.place for a in par.story] == ['park_P1']
     x, y, length, width = _box(par, 'box_in_P2')
     assert -1.25 < x < -0.60 and 2.40 < y < 2.72
-    # The limits are those of park_nose_in and park_parallel.
-    for new, old in ((nose, package('park_nose_in')), (par, package('park_parallel'))):
-        assert new.story[0].expect['stop_error'] == old.story[0].expect['stop_error']
-        assert new.story[0].expect['goal'] == 'succeeded'
+    # Between the boxes in A1 and A3 the stack refuses A2; judged as the refusal of park_bay_occupied.
+    assert nose.story[0].expect == {'goal': 'aborted', 'error_code': 94,
+                                    'reason_contains': 'no manoeuvre into bay A2', 'min_clearance_m': 0.05,
+                                    'lane_deviation': {'max_m': 0.20}}
+    assert nose.story[0].expect == package('park_bay_occupied').story[0].expect
+    # The limits beside P2 are those of park_parallel.
+    assert par.story[0].expect['stop_error'] == package('park_parallel').story[0].expect['stop_error']
+    assert par.story[0].expect['goal'] == 'succeeded'
 
 
 def test_park_and_leave_story():

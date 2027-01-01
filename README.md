@@ -426,6 +426,7 @@ NCAP, ISO 23374-1); the files are not those tests.
 | `box_ahead_brakes` | A car ahead at 1.5 m/s brakes at 3.0 m/s² and stands after J2, while the rover closes at 2.0 m/s. | Stops behind it in its lane with 0.05 to 0.25 m clearance; drives on once the car is taken away. |
 | `crossing_box_nearside` | A walker (0.10 x 0.10 x 0.30 m) crosses from the bays' side at 0.15 m/s, entering the rover's path when the rover is 2 m away at 2.0 m/s. | Stops for it in its lane (corners within 0.19 m) with at least 0.05 m clearance; then reaches its goal. |
 | `crossing_box_behind_parked` | As `crossing_box_nearside`, but the walker steps out from behind a van parked in bay P1. | As `crossing_box_nearside`. |
+| `crossing_box_nearside_borrow`, `crossing_box_behind_parked_borrow` (lane borrowing on) | As the two above, 1.50 m further along the top straight, where passing is allowed. | As `crossing_box_nearside`: no pass round the walker (corners within 0.19 m); then reaches its goal in its own lane. |
 | **Parking** | | |
 | `park_nose_in` | A goal in perpendicular bay A2, nose in. | Stands in the bay: within 0.123 m along, 0.082 m across, 22 deg; at most 0.149 m driven backward (one reverse arc first). |
 | `park_parallel` | A goal in parallel bay P1. | Stands in the bay: within 0.17 m along, 0.052 m across, 13 deg (reversing allowed). |

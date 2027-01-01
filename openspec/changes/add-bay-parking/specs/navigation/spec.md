@@ -72,30 +72,80 @@ there before a manoeuvre is planned. This phase SHALL be skipped when the rover 
 - **THEN** the rover SHALL follow the lane route to (-0.82, 2.20), stop within the lane goal
   checker's tolerances, and only then leave the lane centre
 
-### Requirement: The parking manoeuvre is planned once, in free space, inside the bay's zone
-From where the rover stands after the hand-over the stack SHALL plan one path to the bay's
-parked pose with SmacPlannerHybrid on the global costmap: with the Dubins model (no reversing;
-as built, one reverse arc first where no forward-only path keeps 0.01 m, design D3)
-for a perpendicular bay and with the Reeds-Shepp model for a parallel bay, both with the
-minimum turning radius 0.45 m. The plan SHALL NOT be computed again while it is being driven.
-A plan with a pose outside the bay's zone, or no plan, SHALL end the attempt without motion,
-and the goal's result SHALL then carry error code 94 and a message that names the bay and the
-cause.
+### Requirement: The parking manoeuvre is planned once, inside the own lane and the bay
+From where the rover stands after the hand-over the stack SHALL plan one path to the bay's parked
+pose with a geometric generator of straights and arcs of 0.45 m radius: forward into a
+perpendicular bay, with at most one reverse arc before the forward part; in reverse into a
+parallel bay, with a forward straight of at most 0.30 m after it. The rover's outline SHALL stay at
+least 0.01 m inside the region made of the own lane and the bay along the whole path. Before the
+rover leaves the lane the whole path SHALL be checked against the global costmap (Nav2's
+`IsPathValid`). The plan SHALL NOT be computed again while it is being driven. Without such a path,
+or with an obstacle on it, the rover SHALL NOT leave the lane, and the goal's result SHALL carry
+error code 94 and a message that names the bay and the cause.
 
 #### Scenario: Nose in
 - **WHEN** the rover stands at A2's hand-over pose with A2 and its neighbours empty
 - **THEN** the plan SHALL reach A2's parked pose nose in, with at most one reverse part before
-  the forward part, and every pose inside A2's zone
+  the forward part, and the rover's outline SHALL stay inside the own lane and A2
 
 #### Scenario: Reverse parallel
 - **WHEN** the rover stands at P1's hand-over pose with P1 and P2 empty
-- **THEN** the plan SHALL reach P1's parked pose, SHALL contain a reverse segment, and every
-  pose SHALL lie inside P1's zone
+- **THEN** the plan SHALL reach P1's parked pose, SHALL contain a reverse segment, and the rover's
+  outline SHALL stay inside the own lane and P1
 
 #### Scenario: The goal bay is occupied
 - **WHEN** a box stands in A2 and the goal is `park_A2`
 - **THEN** the rover SHALL drive to the hand-over pose, SHALL NOT leave the lane, SHALL NOT
   touch the box, and the goal SHALL be aborted with error code 94
+
+### Requirement: A path into or out of a perpendicular bay has room on the controller's costmap
+For a perpendicular bay the stack SHALL read the controller's own (local) costmap once before the
+rover leaves the lane or the bay, and SHALL take a path only when the collision check of `ParkPath`
+(its padded footprint, look-ahead distance, speed and time) stays free on that costmap from every
+pose of the path, with the rover on the path and moved off it by every combination of 0 and plus or
+minus the allowance across the path and in heading. The allowance SHALL be 0.010 m and 3 deg for the
+way into the bay and 0.030 m and 6 deg for the way out. The path planned without a look at the
+obstacles SHALL be taken where it keeps the allowance; otherwise, of the generator's paths that keep
+it, the one with the most room to the obstacles' cells. The goal SHALL end with error code 94, a
+message that names the bay and the cause, and no motion off the lane or out of the bay when
+- no path keeps the allowance,
+- the costmap gives no answer within 1.0 s, has no usable cells or cannot be placed in the lane
+  map's frame, or
+- the costmap does not reach over the whole path.
+The path into or out of a parallel bay SHALL NOT depend on this rule.
+
+#### Scenario: Free neighbours
+- **WHEN** the goal is `park_A2` and no obstacle is near the way into A2
+- **THEN** the path SHALL be the one planned without a look at the obstacles
+
+#### Scenario: Another path has the room
+- **WHEN** the path planned without a look at the obstacles does not keep the allowance and other
+  paths of the generator do
+- **THEN** the one of those with the most room to the obstacles' cells SHALL be taken
+
+#### Scenario: No room beside an occupied bay
+- **WHEN** a box stands in A3, the goal is `park_A2` and no path into A2 keeps the allowance
+- **THEN** the rover SHALL stay on the lane and the goal SHALL end with error code 94 and a message
+  that names A2 and says that no path leaves room beside the obstacles
+
+#### Scenario: No room for the way out
+- **WHEN** the rover is parked in A2 beside a box in A3, the goal is elsewhere, and no way out keeps
+  0.030 m and 6 deg, neither inside the own lane nor over the whole road
+- **THEN** the rover SHALL stay in A2 and the goal SHALL end with error code 94
+
+#### Scenario: The controller's costmap cannot be used
+- **WHEN** the local costmap gives no answer within 1.0 s, answers with an empty grid or with one
+  whose size does not match its data, or there is no transform to its frame
+- **THEN** the goal SHALL end with error code 94 and a message that says which, before the rover
+  leaves the lane or the bay
+
+#### Scenario: The controller's costmap ends before the bay
+- **WHEN** the local costmap does not reach over the whole path into A2
+- **THEN** the rover SHALL stay on the lane and the goal SHALL end with error code 94
+
+#### Scenario: Parallel bay
+- **WHEN** the goal is `park_P1` and the local costmap gives no answer
+- **THEN** the path into P1 SHALL be planned as with a costmap that answers
 
 ### Requirement: The manoeuvre is driven slowly with the obstacle checks in the loop
 The manoeuvre SHALL be driven by the controller plugin `ParkPath` (Regulated Pure Pursuit,
@@ -114,6 +164,29 @@ goal.
 - **WHEN** rover-sized boxes stand centred in A1 and A3 and the goal is `park_A2`
 - **THEN** the rover SHALL park in A2 without touching a box, or the goal SHALL fail with
   error code 94 without the rover touching a box
+
+### Requirement: Driving forward into a bay, the yaw rate belongs to the driven speed
+Driving forward, `ParkPath` SHALL send the yaw rate that Regulated Pure Pursuit computed, multiplied
+by the measured forward speed over the speed the drive was asked for, the measured speed taken as at
+least 0 and at most the speed asked for. The speed asked for SHALL be the one in the drive's command
+behind the collision monitor when that command is at most 0.5 s old, above 0 and below the
+controller's own, and otherwise the controller's own. The yaw rate SHALL never be larger than
+Regulated Pure Pursuit's. In reverse the command SHALL be Regulated Pure Pursuit's unchanged, and so
+SHALL be the forward speed and the collision check.
+
+#### Scenario: Slower than asked on the arc
+- **WHEN** `ParkPath` asks for 0.30 m/s on a forward arc, no slower command is behind the collision
+  monitor and the rover drives 0.15 m/s
+- **THEN** the yaw rate sent SHALL be half of Regulated Pure Pursuit's
+
+#### Scenario: Slowed by the collision monitor
+- **WHEN** the collision monitor halves the command to 0.15 m/s and the rover drives 0.12 m/s
+- **THEN** the yaw rate sent SHALL be 0.8 of Regulated Pure Pursuit's, so that half of it reaches the
+  drive: the path's curvature times 0.12 m/s
+
+#### Scenario: Reverse
+- **WHEN** a part of the manoeuvre is driven in reverse
+- **THEN** speed and yaw rate SHALL be those of Regulated Pure Pursuit
 
 ### Requirement: A parking goal succeeds only inside the bay's tolerances
 After the manoeuvre the stack SHALL compare its own pose of base_link in the course frame
@@ -142,15 +215,26 @@ goal's success.
 
 ### Requirement: A rover in a bay leaves it before it drives a goal
 With bay parking on, when a goal is accepted while base_link is inside the polygon of a bay
-and the goal is not in that bay, the stack SHALL first plan a path with the Reeds-Shepp model
-to that bay's exit pose, check it against the bay's zone, drive it with `ParkPath`, and then
-drive the goal. A goal in the bay the rover stands in SHALL be judged at once by the bay's
-tolerances.
+and the goal is not in that bay, the stack SHALL first plan a way out to the bay's hand-over pose,
+drive it with `ParkPath`, and then drive the goal. The way out SHALL be the generator's way in from
+the hand-over pose to where the rover stands, driven backwards, under the same rules: the outline at
+least 0.01 m inside the own lane and the bay, the check against the global costmap and, for a
+perpendicular bay, room on the controller's costmap. Only where no such way out exists SHALL one over
+the whole road (the own and the oncoming lane) and the bay be planned. Without a way out, or without
+a pose of the rover, the goal SHALL end with error code 94 and the reason, without motion. A goal in
+the bay the rover stands in SHALL be judged at once by the bay's tolerances.
 
 #### Scenario: From bay A2 to a lane goal
 - **WHEN** the rover is parked in A2 and the goal is the place `start`
 - **THEN** the rover SHALL back out onto its own lane without crossing the road's centre
   line with base_link, and SHALL then reach `start` along the lanes
+
+#### Scenario: The way out needs the oncoming lane
+- **WHEN** no way out of a bay keeps the rover's outline inside its own lane with the room this needs
+  beside obstacles, and one over the lane and the oncoming lane beside it exists
+- **THEN** the rover SHALL drive it only if every cell of the oncoming lane beside the way out is
+  known and free in the global costmap at the start, and otherwise the goal SHALL end with error
+  code 94 and a text that names the bay and the oncoming lane, without motion
 
 #### Scenario: The same bay again
 - **WHEN** the rover is parked in A2 within the tolerances and the goal is `park_A2`

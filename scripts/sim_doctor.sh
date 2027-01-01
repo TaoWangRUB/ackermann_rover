@@ -31,6 +31,12 @@
 #                     or build under.
 #   drive_mode        DRIVE_MODE of session.env: speed_rate PASS, manual WARN
 #                     (RoverManual results do not validate driving behaviour).
+#                     Named on the same line, only when not at the default of
+#                     start_sim_session.sh: MARKER_PLATES, RTABMAP_DB,
+#                     RTABMAP_LOCALIZATION, MONITOR_SPEED_ONLY. With manual,
+#                     MONITOR_SPEED_ONLY=false is the collision monitor's chain
+#                     from before the steering fix, and the WARN says so (with
+#                     speed_rate, false is what auto gives: PASS).
 #   real_time_factor  Gazebo's pace: the sim time Gazebo's /stats advances over
 #                     about 2 s of wall time (two reads in the container, gz
 #                     partition of the session, GZ_IP=127.0.0.1). PASS at
@@ -39,6 +45,14 @@
 #                     0.6 between neighbouring steps; it is not used.)
 #   control_center    ${CC_URL:-http://localhost:8080}/api/ego answers 200 and
 #                     its seq advances between two reads 1 s apart.
+#   nav2_bringup      the last word of Nav2's lifecycle manager in sim.log: PASS
+#                     for "Managed nodes are active"; FAIL when it aborted the
+#                     bringup (its error lines are given), lost a node
+#                     afterwards and has not brought Nav2 up again, or never
+#                     reported its nodes active; WARN when it lost nodes and
+#                     recovered each time (how often, and the last one with its
+#                     time: a run at that time was interrupted), and without a
+#                     sim.log.
 #   logs              sim.log, px4.log, px4_bringup.log, monitor.log of the
 #                     session: FAIL on "process has died" or a Python
 #                     Traceback; WARN listing up to 5 distinct [ERROR] lines
@@ -109,6 +123,7 @@ done
 [[ "${DOMAIN}" =~ ^[0-9]+$ && "${DOMAIN}" -le 232 ]] || { echo "ERROR: --domain must be 0..232" >&2; exit 2; }
 
 source "${SCRIPT_DIR}/lib/dc.sh"
+source "${SCRIPT_DIR}/lib/nav2_manager.sh"
 # Exec and ps only (no compose up): the host-side Tailscale resolution of dc.sh
 # is not needed. Set after sourcing, because dc.sh loads .env and .env.local,
 # which may say ROS_DDS_MODE=tailscale (then every dcomp call fails while
@@ -290,17 +305,31 @@ check_owner() {
 }
 
 check_drive_mode() {
-    local mode speed course borrow race extra
+    local mode speed course borrow race extra plates db localization speed_only old_chain
     mode="$(env_get DRIVE_MODE "${SESSION_ENV_FILE}")"
     speed="$(env_get SPEED_PROFILE "${SESSION_ENV_FILE}")"
     course="$(env_get COURSE "${SESSION_ENV_FILE}")"
     borrow="$(env_get LANE_BORROW "${SESSION_ENV_FILE}")"
     race="$(env_get RACE_WHEELS "${SESSION_ENV_FILE}")"
     extra="SPEED_PROFILE=${speed:-?} COURSE=${course:-?} LANE_BORROW=${borrow:-?} RACE_WHEELS=${race:-false}"
-    case "${mode}" in
-        speed_rate) report PASS drive_mode "DRIVE_MODE=speed_rate, ${extra} (speed_rate: PX4 Rover Speed Rate)" ;;
-        manual)     report WARN drive_mode "DRIVE_MODE=manual, ${extra} (results in RoverManual do not count as validation of driving behaviour)" ;;
-        *)          report WARN drive_mode "DRIVE_MODE=${mode:-missing}, ${extra} (expected speed_rate)" ;;
+    # Options named only when not at their default (start_sim_session.sh): the line of a session
+    # without them stays as it always was. An older session.env has none of these keys.
+    plates="$(env_get MARKER_PLATES "${SESSION_ENV_FILE}")"
+    db="$(env_get RTABMAP_DB "${SESSION_ENV_FILE}")"
+    localization="$(env_get RTABMAP_LOCALIZATION "${SESSION_ENV_FILE}")"
+    speed_only="$(env_get MONITOR_SPEED_ONLY "${SESSION_ENV_FILE}")"
+    [[ "${plates:-on}" == "on" ]] || extra+=" MARKER_PLATES=${plates}"
+    [[ "${db:-/tmp/${NAME}/rtabmap.db}" == "/tmp/${NAME}/rtabmap.db" ]] || extra+=" RTABMAP_DB=${db}"
+    [[ "${localization:-false}" == "false" ]] || extra+=" RTABMAP_LOCALIZATION=${localization}"
+    [[ "${speed_only:-auto}" == "auto" ]] || extra+=" MONITOR_SPEED_ONLY=${speed_only}"
+    # With manual, auto gives the steering adapter (nav2_bringup.launch.py resolve_monitor_speed_only)
+    # and false takes it away; with speed_rate, auto is false already.
+    old_chain="MONITOR_SPEED_ONLY=false is the collision monitor's chain from before the steering fix"
+    case "${mode}:${speed_only}" in
+        speed_rate:*)     report PASS drive_mode "DRIVE_MODE=speed_rate, ${extra} (speed_rate: PX4 Rover Speed Rate)" ;;
+        manual:false)     report WARN drive_mode "DRIVE_MODE=manual, ${extra} (results in RoverManual do not count as validation of driving behaviour, and ${old_chain})" ;;
+        manual:*)         report WARN drive_mode "DRIVE_MODE=manual, ${extra} (results in RoverManual do not count as validation of driving behaviour)" ;;
+        *)                report WARN drive_mode "DRIVE_MODE=${mode:-missing}, ${extra} (expected speed_rate)" ;;
     esac
 }
 
@@ -369,6 +398,29 @@ check_control_center() {
     else
         report FAIL control_center "${CC_URL}/api/ego seq ${seq1} -> ${seq2} in 1 s: the page gets no new rover data (seq advances; is rover_monitor's telemetry up?)"
     fi
+}
+
+# Nav2's lifecycle manager: did it bring up all its nodes (scripts/lib/nav2_manager.sh)?
+check_nav2_bringup() {
+    local f="${STATE_DIR}/sim.log" limit="Managed nodes are active" losses n last
+    if [[ ! -f "${f}" ]]; then
+        report WARN nav2_bringup "no ${f}: nothing says whether Nav2 came up (${limit})"
+        return
+    fi
+    losses="$(nav2_manager_losses "${f}")"
+    n="$(grep -c . <<< "${losses}" || true)"
+    last="$(tail -1 <<< "${losses}")"
+    case "$(nav2_manager_word "${f}")" in
+        active)
+            if (( n > 0 )); then
+                report WARN nav2_bringup "the lifecycle manager lost a node ${n} times and recovered (the last: ${last}) (${limit}, no loss; a run at such a time was interrupted: compare the times in sim.log)"
+                return
+            fi
+            report PASS nav2_bringup "the lifecycle manager's last word in sim.log: Managed nodes are active (${limit})" ;;
+        aborted) report FAIL nav2_bringup "the lifecycle manager aborted the bringup: $(nav2_manager_errors "${f}") (${limit}; it does not try again: restart the session)" ;;
+        down)    report FAIL nav2_bringup "the lifecycle manager lost a node and has not brought Nav2 up again: ${last} (loss ${n} of this session; ${limit}; it tries by itself: run the doctor again, restart the session if this stays)" ;;
+        *)       report FAIL nav2_bringup "the lifecycle manager has reported neither its nodes active nor an abort in sim.log (${limit})" ;;
+    esac
 }
 
 check_logs() {
@@ -640,10 +692,11 @@ else
         check_drive_mode
         check_rtf
         check_control_center
+        check_nav2_bringup
         check_logs
         check_source_after_start
     else
-        for c in processes owner drive_mode real_time_factor control_center logs source_after_start; do
+        for c in processes owner drive_mode real_time_factor control_center nav2_bringup logs source_after_start; do
             report SKIP "${c}" "not checked: no running session ${NAME}"
         done
     fi

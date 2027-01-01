@@ -1,0 +1,76 @@
+# Mapping drive of add-global-course-start 2.1: both lanes of the loop and the cross road.
+# Not a scenario of the package (run_scenario.sh --all does not take it): a file for
+# scripts/global_start/run.py, which starts the session it needs (no marker plates, a
+# kept RTAB-Map database).
+# Limits: where each comes from is said beside it.
+format: 1
+name: mapping_drive
+description: >
+  From the start once round the loop on the forward lane, up the cross road, once round the loop on
+  the backward lane, down the cross road and on along the backward lane until it has also
+  crossed junction J2, which the turn into the cross road left out.
+course: hall
+session:
+  lane_controller: frenet
+  course_markers: "off"
+  speed_profile: rover   # lane goals at 0.30 m/s, as task 2.1 asks
+init:
+  position: {place: start}
+story:
+  - act: east_half_circle
+    action: {acquire_position: {lane: {road: loop, lane: forward, s: 8.0}}}
+    timeout_s: 110   # safety stop, sim s: 8.1 m at 0.30 m/s (FollowLane min_speed_mps) four times over
+    expect: {goal: succeeded}
+  - act: top_straight
+    action: {acquire_position: {lane: {road: loop, lane: forward, s: 15.0}}}
+    timeout_s: 100   # safety stop, sim s: 7.2 m at 0.30 m/s (FollowLane min_speed_mps) four times over
+    expect: {goal: succeeded}
+  - act: lap_closed
+    action: {acquire_position: {lane: {road: loop, lane: forward, s: 2.0}}}
+    timeout_s: 140   # safety stop, sim s: 10.2 m at 0.30 m/s (FollowLane min_speed_mps) four times over
+    expect: {goal: succeeded}
+  - act: cross_road_north
+    action: {acquire_position: {lane: {road: cross, lane: forward, s: 2.0}}}
+    timeout_s: 50   # safety stop, sim s: 3.4 m at 0.30 m/s (FollowLane min_speed_mps) four times over
+    expect: {goal: succeeded}
+  - act: backward_lane_east
+    action: {acquire_position: {lane: {road: loop, lane: backward, s: 8.0}}}
+    timeout_s: 80   # safety stop, sim s: 6.0 m at 0.30 m/s (FollowLane min_speed_mps) four times over
+    expect: {goal: succeeded}
+  # This stop is at s 1.0, not 2.0 (2026-12-29). A rover that stops at s 2.0 on this lane comes to
+  # rest at x -0.58 heading west and loses "position confirmed" there for about a second: measured
+  # in two drives of two. In the one that was recorded the lane localizer refused frame after frame
+  # (correction above 0.150 m), and five in a row end the backing. Why it does so there is not
+  # shown (hypothesis: the only paint its fit can use along the lane is the start of the arc,
+  # 1.9 m ahead). At s 1.0 the rover rests about 0.9 m before the arc; act backward_lap_closed
+  # stopped there in both drives with the state kept. All of it in tasks.md 2.1 and 2.12.
+  - act: backward_bottom_straight
+    action: {acquire_position: {lane: {road: loop, lane: backward, s: 1.0}}}
+    timeout_s: 90   # safety stop, sim s: 6.7 m at 0.30 m/s (FollowLane min_speed_mps) four times over
+    expect: {goal: succeeded}
+  - act: backward_west_half_circle
+    action: {acquire_position: {lane: {road: loop, lane: backward, s: 20.0}}}
+    timeout_s: 60   # safety stop, sim s: 3.3 m at 0.30 m/s (FollowLane min_speed_mps) more than four times over (kept from the longer act)
+    expect: {goal: succeeded}
+  - act: backward_top_straight
+    action: {acquire_position: {lane: {road: loop, lane: backward, s: 14.0}}}
+    timeout_s: 80   # safety stop, sim s: 5.6 m at 0.30 m/s (FollowLane min_speed_mps) four times over
+    expect: {goal: succeeded}
+  - act: cross_road_south
+    action: {acquire_position: {lane: {road: cross, lane: backward, s: 2.0}}}
+    timeout_s: 40   # safety stop, sim s: 2.3 m at 0.30 m/s (FollowLane min_speed_mps) four times over
+    expect: {goal: succeeded}
+  - act: backward_lap_closed
+    action: {acquire_position: {lane: {road: loop, lane: backward, s: 1.0}}}
+    timeout_s: 60   # safety stop, sim s: 4.0 m at 0.30 m/s (FollowLane min_speed_mps) four times over
+    expect: {goal: succeeded}
+  - act: backward_across_J2
+    action: {acquire_position: {lane: {road: loop, lane: backward, s: 10.5}}}
+    timeout_s: 180   # safety stop, sim s: 13.1 m at 0.30 m/s (FollowLane min_speed_mps) four times over
+    expect: {goal: succeeded}
+expect:
+  lane_deviation:
+    max_m: 0.068           # geometry: body between the lane's lines (lane_keep_lap)
+    p95_m: 0.04            # lead's own rule: half the room (lane_keep_lap)
+  position_state: confirmed   # task 2.1: the position stays confirmed throughout
+  tilt_deg: 5              # lead's own rule: the hall floor is flat (the runner's upright check)

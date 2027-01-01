@@ -1,0 +1,102 @@
+# crossing_box_behind_parked with lane borrowing on, on a course without oncoming traffic: a
+# walker steps out from behind a parked van and crosses the road while the rover comes along at its
+# top speed. The rover must stop for it in its lane and start no pass round it: no pass starts into
+# the lane a crossing object is in or is moving into while that object is still on the road ahead
+# (openspec change add-crossing-object-stop, task 4.7). Once the walker has left the road the lane
+# is free, so the rover drives on in it.
+#
+# Why the boxes are not where crossing_box_behind_parked has them: there (walker at course x
+# -0.595, road s 14.38) the rover's stop place, 0.49 m before the walker's centre (0.05 m walker +
+# 0.287 m footprint front + obstacle_stop_margin_m 0.15), is road s 13.89, still inside J2's
+# no-borrow zone with its margin (to road s 13.98), as is the wait point 0.85 m before the
+# contact: no pass can start there and the file could not show the rule. Here van and walker are
+# moved 1.50 m along the straight: the walker crosses at course x -2.095, road s 15.88. The van
+# stands along the lane beside it at bay P1's depth, across the empty bays A1 to A3.
+# Scale, start place, the 2.0 m design and when the walker is first seen: see
+# crossing_box_behind_parked. The trigger: the walker starts 0.6 s before base_link is 2.0 m
+# before the crossing point (road s 13.88) at 2.0 m/s, so at road s 12.68; that is 6.50 m of its
+# path (6.20 m of path is road s 12.38 on the same straight). The west half circle (road s 16.28)
+# is braked for from 15.98 on, after the crossing.
+# Geometry, not measured: from the top straight the van stands before marker 9 (course
+# (-2.75, 2.75)); the course position rests on the other markers and the odometry there.
+# Designed, not run yet.
+# Limits: where each comes from is said beside it (geometry, a parameter or design value of
+# the stack, or the lead's own rule).
+format: 1
+name: crossing_box_behind_parked_borrow
+description: >
+  A 0.50 x 0.20 x 0.30 m box, a van, is parked beside the lane. A 0.10 x 0.10 x 0.30 m box, a
+  walker, steps out from behind it and crosses the top straight to the infield at 0.15 m/s,
+  timed to enter the rover's path when the rover, coming round the east half circle, is 2 m away
+  at its top speed. Lane borrowing is on: the rover must stop for it in its lane, start no pass
+  through the lane the walker is walking into, and drive on in its lane once the walker has left
+  the road.
+course: hall
+session:
+  lane_controller: frenet
+  course_markers: any
+  speed_profile: sim     # general driving in the simulator: lane goals up to 2.0 m/s
+  lane_borrow: true      # FollowLane.lane_borrow (start_sim_session.sh --lane-borrow)
+  oncoming_traffic: false   # assumption: no oncoming traffic on the course (--no-oncoming-traffic)
+entities:
+  - id: van
+    box: {length_m: 0.50, width_m: 0.20, height_m: 0.30}
+    # Course (-1.775, 2.56), along the lane at bay P1's depth, across the empty bays A1 to A3
+    # (header).
+    position: {course: {x: -1.775, y: 2.56, yaw_deg: 180.0}}
+    yaw_deg: 0.0
+    added: init
+  - id: walker
+    box: {length_m: 0.10, width_m: 0.10, height_m: 0.30}
+    # Course (-2.095, 2.56): 0.02 m west of the van's west end (-2.025 - 0.02 - 0.05), hidden
+    # behind it from the approaching rover.
+    position: {course: {x: -2.095, y: 2.56, yaw_deg: 0.0}}
+    keep_yaw: true         # a walker faces where it goes; a box need not turn
+    added: init
+init:
+  # Course (4.11, -1.50) on the east half circle, heading 47 deg (outer lane, road s 6.64).
+  position: {place: check_one_b}
+story:
+  - act: past_the_walker
+    # Course (-4.70, 0.00), the middle of the west half circle (road s 19.4248), so the rover is
+    # at its top speed at the crossing (a goal at goal_bays would brake there).
+    action: {acquire_position: {lane: {road: loop, lane: forward, s: 19.4248}}}
+    events:
+      # 6.50 m of path (above); the walker crosses to course (-2.095, 1.40), 0.2 m inside the
+      # inner edge line of the backward lane (y 1.60), in 7.7 s.
+      - event: walker_steps_out
+        start_trigger: [[{traveled_distance: 6.50}]]
+        action:
+          move_entity:
+            entity: walker
+            path: [{course: {x: -2.095, y: 1.40, yaw_deg: 0.0}}]
+            speed_mps: 0.15
+    # Safety stop (sim s): the 13.6 m route at the controller's lowest driving speed (FollowLane
+    # min_speed_mps 0.30 m/s) is 45 s, plus the wait for the walker (7.7 s); 180 s as
+    # stop_for_box.
+    timeout_s: 180
+    expect:
+      # Lead's own rule, the floor of stop_for_box: the designed obstacle stop leaves 0.20 m
+      # (obstacle_stop_margin_m 0.15 m before the costmap footprint's contact, the footprint the
+      # body's outline grown by footprint_padding 0.05 m); 0.15 m for what the design does not
+      # model.
+      min_clearance_m: 0.05
+      goal: succeeded
+      stop_error:
+        along_m: 0.10      # stack: lane_goal_checker xy_goal_tolerance 0.10 m
+        across_m: 0.068    # geometry: body between the lane's lines in the 2.0 m curves
+        yaw_deg: 20        # stack: lane_goal_checker yaw_goal_tolerance 0.35 rad
+      backward_m: 0.02     # lead's own rule: a forward drive does not reverse
+      # The rover waits in its lane and drives on in it once the walker has left the road (the
+      # rule above): the outline's corners stay between the lines. A pass round the walker takes
+      # them over the centre line.
+      corner_offset:
+        lane: {road: loop, lane: forward}
+        from_s: 6.64       # the init place check_one_b
+        to_s: 19.4248      # the goal
+        left_max_m: 0.19   # geometry: the centre line's inner face (0.20 - 0.01)
+        right_max_m: 0.19  # geometry: the inner face of the lane's right edge line (0.20 - 0.01)
+expect:
+  backward_m: 0.02         # lead's own rule: a forward drive does not reverse
+  position_state: confirmed   # stack: lane goals need a confirmed position (add-lane-goal-rules)
+  tilt_deg: 5              # lead's own rule: the hall floor is flat (the runner's upright check)

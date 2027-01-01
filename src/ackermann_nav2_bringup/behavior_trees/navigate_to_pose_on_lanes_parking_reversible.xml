@@ -23,6 +23,18 @@
   global costmap with Nav2's IsPathValid (planner_server's is_path_valid: the rover's padded
   footprint on a lethal cell along the path; design D11 item 3). Blocked, or no answer within
   1000 ms (bt_navigator's wait_for_service_timeout): error 94, BayPathBlocked names the bay.
+  IsPathValid leaves no room for a tracking error, and ParkPath's own collision check looks ahead
+  of the path's poses: beside a rover parked in A3 it stopped the rover in the bay's mouth on a path
+  that IsPathValid had passed (park_beside_parked, 2026-12-28). So BayParkingPath, for a
+  perpendicular bay, reads the local costmap first, the one that check looks at (the global one
+  holds the same obstacles on cells half a cell away), and takes a path only when that check
+  (footprint_padding_m, lookahead_m: the values of nav2_params.yaml and
+  nav2_params_bay_parking.yaml) stays free along it with the rover allowance_offset_m beside it and
+  allowance_heading_deg off it: the planned path as before where it does, else the one with the
+  most room, else error 94. BayExit does the same for the way out, with the larger tracking error
+  of backing out: 0.030 m and 6.0 deg, the largest seen in six recorded ways out of A2 rounded up
+  (simulator, 2026-12-28; not measured on the rover). Parallel bays: no such rule, their paths are
+  as before.
   Any other goal is a lane goal exactly as in the lane tree: BayGoal passes the goal through
   (lane_goal) and leaves bay_id empty, so the parking part is skipped (Precondition).
 
@@ -33,6 +45,12 @@
       rule; a perpendicular bay is left backing out); checked with IsPathValid like the way in,
       driven with ParkPath (up to two parts), then the goal as above. No way out, or blocked:
       error 94. (Design D8's 0.50 m exit pose does not keep 0.01 m with the half width 0.108 m.)
+      Where no way out fits inside the own lane and the bay (a rover parked nose in 13 to 17 deg
+      askew, 2026-12-12 to 12-26), BayExit takes the whole road, 0.01 m from the road's edges and
+      the bay's sides; then OncomingLaneFree looks first at the oncoming lane beside the whole
+      manoeuvre on the global costmap: an obstacle there, or cells never seen: error 94. Once,
+      before the rover moves: while it backs out the camera looks into the bay and the costmap
+      learns nothing about that lane. The way in never uses the oncoming lane.
     - On a lane: the goal as above.
   A goal changed while the rover drives out is not looked at until the lane part starts.
   The course position guard holds over all parts. No retry of the parking part. Error codes in
@@ -48,9 +66,12 @@
       <CoursePositionConfirmed status_topic="/course_localizer/status" max_age_s="3.0" error_code_id="{course_position_error_code}" error_msg="{course_position_error_msg}"/>
       <Sequence name="LanesThenBay">
         <HoldGoalInFrame input_goal="{goal}" frame="{route_frame}" output_goal="{start_goal}"/>
-        <BayExit goal="{start_goal}" lane_map="" leave="{leave_bay}" stay="{stay_in_bay}" start_bay_id="{start_bay_id}" bay_id="{bay_id}" path="{exit_path}" path_after_cusp="{exit_path_after_cusp}" has_cusp="{exit_has_cusp}" global_path="{exit_path_global}" exit_perpendicular_m="1.00" exit_parallel_m="0.90" topic_name="lane_plan" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
+        <BayExit goal="{start_goal}" lane_map="" leave="{leave_bay}" stay="{stay_in_bay}" start_bay_id="{start_bay_id}" bay_id="{bay_id}" path="{exit_path}" path_after_cusp="{exit_path_after_cusp}" has_cusp="{exit_has_cusp}" global_path="{exit_path_global}" uses_oncoming_lane="{exit_uses_oncoming_lane}" oncoming_area="{exit_oncoming_area}" exit_perpendicular_m="1.00" exit_parallel_m="0.90" costmap_service="/local_costmap/get_costmap" timeout_ms="1000" footprint_padding_m="0.05" lookahead_m="0.20" allowance_offset_m="0.030" allowance_heading_deg="6.0" topic_name="lane_plan" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
         <Precondition if="leave_bay" else="SUCCESS">
           <Sequence name="OutOfTheBay">
+            <Precondition if="exit_uses_oncoming_lane" else="SUCCESS">
+              <OncomingLaneFree area="{exit_oncoming_area}" bay_id="{start_bay_id}" costmap_service="/global_costmap/get_costmap" timeout_ms="1000" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
+            </Precondition>
             <Fallback>
               <IsPathValid path="{exit_path_global}" server_timeout="1000"/>
               <BayPathBlocked bay_id="{start_bay_id}" leaving="true" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
@@ -107,7 +128,7 @@
             <Precondition if="!stay_in_bay" else="SUCCESS">
             <Sequence name="ParkDrive">
             <Wait wait_duration="1.0"/>
-            <BayParkingPath lane_map="" bay_id="{bay_id}" path="{park_path}" path_after_cusp="{park_path_after_cusp}" has_cusp="{park_has_cusp}" global_path="{park_path_global}" topic_name="lane_plan" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
+            <BayParkingPath lane_map="" bay_id="{bay_id}" path="{park_path}" path_after_cusp="{park_path_after_cusp}" has_cusp="{park_has_cusp}" global_path="{park_path_global}" costmap_service="/local_costmap/get_costmap" timeout_ms="1000" footprint_padding_m="0.05" lookahead_m="0.20" allowance_offset_m="0.010" allowance_heading_deg="3.0" topic_name="lane_plan" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
             <Fallback>
               <IsPathValid path="{park_path_global}" server_timeout="1000"/>
               <BayPathBlocked bay_id="{bay_id}" leaving="false" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>

@@ -833,6 +833,47 @@ labelled as that.
    moved 0.017 m on. `RO_SPEED_TH` has to be above the estimate's error at standstill; not
    tuned.
 
+**The two findings explained (2026-12-28, desk work on the recordings of 2026-12-12 and on the
+day's 33 PX4 logs; PX4's speed and rate mode, no new run; `artifacts/ai/open-tasks-sim/wp9/`,
+not in git). Left as they are on purpose (the lead's choice).**
+
+- Finding 1, cause confirmed in the log (run T1_10, t 525.796 s: forward speed 0.0294 m/s, the
+  throttle of the cycle before -0.0187, yaw-rate setpoint -0.5 rad/s; `steeringSpeed` gives
+  +0.539, the logged value): at or below `RO_SPEED_TH` the rate controller takes the brake's
+  throttle for a start in reverse (`AckermannRateControl.cpp:134-139, 162`,
+  `RoverControl.cpp:264-276`). It happens at every braked stop and shows only while a yaw rate
+  is still commanded. **Correction of the sentence above:** the yaw rate is not 0 with the zero
+  speed command: on `/cmd_vel` 0 m/s came with up to -1.84 rad/s for about 0.3 s, because the
+  velocity smoother ramps the yaw rate down more slowly (measured in the parking recordings).
+- Finding 2, **corrected:** the -0.030 m/s was not the forward speed. The brake takes the length
+  of the forward and lateral speed with the sign of the forward part
+  (`AckermannSpeedControl.cpp:110-111`); the forward estimate was -0.023 to -0.029 m/s and the
+  lateral error lifted the length over `RO_SPEED_TH` (0.03, `scripts/start_px4_sitl.sh`): 16
+  single cycles of +0.015 throttle (run Z1_20_2). The vision speed going in was right (+0.0205
+  against a true +0.0208 m/s), so the error is made in PX4's estimator after the hard stop; why
+  is not known (accelerometer bias learned while braking: hypothesis). The rover was still
+  rolling at 0.020 m/s at the first push and would have coasted about 0.009 m; it came to rest
+  0.022 m on (0.017 m within the 0.9 s first looked at), so the push itself added about 0.013 m.
+- Shared weakness (from the code): the brake asks "standing?" of the vector's length, the rate
+  controller of the forward speed alone, so with a lateral error the wrong steering sample can
+  repeat (19 and 11 cycles in two of the day's runs, with the yaw rate already 0: no effect).
+- What it costs (measured in the day's runs, all stops from about 0.3 m/s): the steering sample
+  at a yaw rate that is not 0 in 7 of 64 stops of the 15 parking recordings, all in the reverse
+  part into the parallel bay; no effect on the wheels (PX4's servo rate limit gives the same
+  output with and without the sample; the wheel joint ran from lock to centre without turning
+  back); all motion after it at most 0.0015 m and 0.23 deg. The push-on in 1 of 122 stops:
+  0.0048 m against about 0.0043 m from coasting alone. No verdict of a scenario or of the
+  parking recorder depends on either.
+- Not known: how often the push-on follows a stop from 2 m/s (none in the day's logs; one of
+  two such stops with the option on in the set of 2026-12-12 had it); the effect of a long
+  wrong sample while a yaw rate is held (not seen; bound from arithmetic under about 3 deg).
+- **Before `RA_STOP_BRAKE` is ever used on the rover** (it is off there, and RoverManual sends
+  throttle and steering itself): the brake on the forward speed alone (a patch in the PX4 fork,
+  not written: `AckermannSpeedControl.cpp` with a unit test; it would have ended the day's one
+  push, with a margin of only 0.0008 m/s in Z1_20_2), the estimate's error measured at
+  standstill and after stops with the T265, `RO_SPEED_TH` above it, and the ESC's brake and
+  reverse behaviour checked.
+
 **Not changed:** the rover's firmware and parameter files; `--rover-speed` (the rover's
 firmware) and `--official` keep 0. **Not measured:** the 1.0 m/s and the turn stop with 0,
 stops while reversing, a turn stop from 2 m/s, the option with `RA_RATE_SPD_SRC` 0, laps at the

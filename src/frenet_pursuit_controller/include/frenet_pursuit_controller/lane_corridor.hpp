@@ -117,6 +117,11 @@ struct LaneBorrowParams
   /// moves back is not (the rover does not back up). The plugin sets it from the costmap's cell
   /// (0.8 cell: a cell of the obstacle's picture, less what the station's refinement scatters).
   double wait_follow_m{0.04};
+  /// D18 item 4: the wait is also taken with the wait point up to this far behind the nearest
+  /// station the profile can stop at; the rover then stops at that station. One costmap cell: the
+  /// wait point is not known better than the obstacle's picture. The plugin sets it from the
+  /// costmap's resolution. 0: only a wait point the rover can still stop at.
+  double wait_behind_m{0.05};
   /// D19 (rule B): while the rover stands held at a wait point (D18) or at the lane edge for the
   /// view (D17), the wait counts as progress (the plugin tells Nav2's progress check so) for up to
   /// this long (seconds of the caller's clock); beyond it the wait ends as a failure that says why

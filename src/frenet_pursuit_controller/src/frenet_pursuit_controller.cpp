@@ -1,4 +1,5 @@
 #include "frenet_pursuit_controller/frenet_pursuit_controller.hpp"
+#include "frenet_pursuit_controller/candidate_markers.hpp"
 #include "frenet_pursuit_controller/lane_wait_progress_checker.hpp"
 
 #include <algorithm>
@@ -374,17 +375,22 @@ void FrenetPursuitController::configure(
 
   loadParameters(node);
   // A wait point (D18) that moves on by a cell of the obstacle's picture is followed: 0.8 cell
-  // (the refined contact station scatters by a few millimetres).
+  // (the refined contact station scatters by a few millimetres). One that lies up to a cell
+  // behind the nearest stop is still taken.
   {
     const double res = costmap_ros_->getCostmap()->getResolution();
     if (res > 0.0) {
       params_.borrow.wait_follow_m = 0.8 * res;
+      params_.borrow.wait_behind_m = res;
     }
   }
   core_.setParams(params_);
   core_.setRaceLine(race_line_);
   core_.reset();
   collision_checker_.setCostmap(costmap_ros_->getCostmap());
+  // Declared before the callback, which logs a switch at run time.
+  const bool candidate_markers =
+    declareAndGet(node, plugin_name_ + ".candidate_markers", false);
   param_cb_ = node->add_on_set_parameters_callback(
     [this](const std::vector<rclcpp::Parameter> & ps) {return onParameters(ps);});
 
@@ -394,6 +400,7 @@ void FrenetPursuitController::configure(
     declareAndGet(node, plugin_name_ + ".lookahead_topic", plugin_name_ + "/lookahead_point");
   trajectory_pub_ = node->create_publisher<nav_msgs::msg::Path>(trajectory_topic, 1);
   lookahead_pub_ = node->create_publisher<visualization_msgs::msg::Marker>(lookahead_topic, 1);
+  setCandidateMarkers(candidate_markers);
 
   const auto & sp = params_.planner.speed;
   char angular[96];
@@ -750,6 +757,7 @@ rcl_interfaces::msg::SetParametersResult FrenetPursuitController::onParameters(
   RunOutParams ro = run_out_.params();
   bool ro_changed = false;
   int run_out_set_on = -1;
+  int candidate_markers_set = -1;
   for (const auto & param : parameters) {
     const std::string & full = param.get_name();
     if (full.rfind(prefix, 0) != 0) {
@@ -778,6 +786,15 @@ rcl_interfaces::msg::SetParametersResult FrenetPursuitController::onParameters(
       changed = true;
       RCLCPP_INFO(logger_, "%s: steering_law set to %s at run time (from the next cycle)",
         plugin_name_.c_str(), law.c_str());
+      continue;
+    }
+    if (name == "candidate_markers") {
+      if (param.get_type() != rclcpp::ParameterType::PARAMETER_BOOL) {
+        result.successful = false;
+        result.reason = full + " must be a bool";
+        return result;
+      }
+      candidate_markers_set = param.as_bool();
       continue;
     }
     if (name.rfind("run_out_", 0) == 0 && name != "run_out_scan_topic") {
@@ -873,6 +890,11 @@ rcl_interfaces::msg::SetParametersResult FrenetPursuitController::onParameters(
     RCLCPP_INFO(logger_, "%s: run_out_watch set to %s at run time", plugin_name_.c_str(),
       run_out_on_ ? "true" : "false");
   }
+  if (candidate_markers_set >= 0 && (candidate_markers_set == 1) != (candidates_pub_ != nullptr)) {
+    setCandidateMarkers(candidate_markers_set == 1);
+    RCLCPP_INFO(logger_, "%s: candidate_markers set to %s at run time", plugin_name_.c_str(),
+      candidate_markers_set == 1 ? "true" : "false");
+  }
   if (changed) {
     params_ = p;
     core_.setParams(params_);
@@ -887,6 +909,8 @@ rcl_interfaces::msg::SetParametersResult FrenetPursuitController::onParameters(
 
 void FrenetPursuitController::cleanup()
 {
+  // No parameter callback runs beside this: the parameter and the lifecycle services are served by
+  // the one thread that spins the node (nav2_controller 1.3.11, src/main.cpp: rclcpp::spin).
   param_cb_.reset();
   clearLaneWaitReport(board_key_);
   trajectory_pub_.reset();
@@ -897,6 +921,7 @@ void FrenetPursuitController::cleanup()
     scan_queue_.clear();
   }
   std::lock_guard<std::mutex> lock(mutex_);
+  candidates_pub_.reset();
   core_.reset();
   core_.forgetKnownBlock();
   known_frame_.clear();
@@ -907,6 +932,10 @@ void FrenetPursuitController::activate()
 {
   trajectory_pub_->on_activate();
   lookahead_pub_->on_activate();
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (candidates_pub_) {
+    candidates_pub_->on_activate();
+  }
 }
 
 void FrenetPursuitController::deactivate()
@@ -920,6 +949,10 @@ void FrenetPursuitController::deactivate()
   clearLaneWaitReport(board_key_);
   trajectory_pub_->on_deactivate();
   lookahead_pub_->on_deactivate();
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (candidates_pub_) {
+    candidates_pub_->on_deactivate();
+  }
 }
 
 void FrenetPursuitController::reset()
@@ -1192,8 +1225,13 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
   // D20: the sight for oncoming traffic beyond D17's stretch counts only what was seen recently.
   const ViewFn in_view_recent_fn = params_.borrow.oncoming_speed_mps > 0.0 ?
     viewCheck(t_call, params_.borrow.oncoming_view_recent_s) : ViewFn();
+  // The candidates are collected only while someone looks at them.
+  const bool collect = candidates_pub_ && candidates_pub_->is_activated() &&
+    candidates_pub_->get_subscription_count() > 0;
+  core_.collectCandidates(collect);
+  // An object that crosses the road ahead holds a pass (only followed with lane borrowing).
   const StepResult r = core_.step(p, velocity.linear.x, velocity.angular.z, collides_fn, t_call,
-      in_band_fn, in_view_fn, in_view_recent_fn);
+      in_band_fn, in_view_fn, in_view_recent_fn, watch && run_out_.crossingAhead());
   costmap_lock.reset();
   if (!r.race_error.empty()) {
     RCLCPP_ERROR(logger_, "%s: race sampling: %s", plugin_name_.c_str(), r.race_error.c_str());
@@ -1278,6 +1316,9 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
 
   const rclcpp::Time now = clock_->now();
   publishTrajectory(r, now);
+  if (collect && r.replan != ReplanReason::kNone) {
+    publishCandidates(now);
+  }
   if (r.replan != ReplanReason::kNone) {
     char corridor[384] = "";
     if (!std::isnan(r.corridor_min)) {
@@ -1359,6 +1400,17 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
       "path (back in the lane at about %.2f m), beyond the path's end at %.2f m",
       plugin_name_.c_str(), params_.borrow.oncoming_speed_mps, r.sight_to_s, r.sight_back_s,
       core_.reference().length());
+  }
+  if (r.pass_held_for_crossing) {
+    for (const auto & x : run_out_.crossers()) {
+      if (x.holds_pass) {
+        RCLCPP_INFO_THROTTLE(logger_, *clock_, 2000, "%s: lane blocked, no pass: an object %.2f m "
+          "ahead of base_link crosses the road, %+.2f to %+.2f m from the lane centre (left "
+          "positive) at %+.2f m/s: waiting until it has left the road", plugin_name_.c_str(),
+          x.ahead_m, x.d_right, x.d_left, x.speed_mps);
+        break;
+      }
+    }
   }
   if (r.wait_taken) {
     RCLCPP_INFO(logger_, "%s: lane blocked, no pass possible now: waiting %.2f m before it (at "
@@ -1470,6 +1522,49 @@ void FrenetPursuitController::publishTrajectory(const StepResult & r, const rclc
     m.color.a = 1.0f;
     m.lifetime = rclcpp::Duration::from_seconds(0.5);
     lookahead_pub_->publish(m);
+  }
+}
+
+void FrenetPursuitController::setCandidateMarkers(bool on)
+{
+  if (!on) {
+    candidates_pub_.reset();
+    core_.collectCandidates(false);
+    return;
+  }
+  const auto node = node_.lock();
+  if (candidates_pub_ || !node) {
+    return;
+  }
+  candidates_pub_ = node->create_publisher<visualization_msgs::msg::MarkerArray>(
+    plugin_name_ + "/candidates", 1);
+  // Switched on at run time: active as the plugin's other publishers are.
+  if (trajectory_pub_ && trajectory_pub_->is_activated()) {
+    candidates_pub_->on_activate();
+  }
+}
+
+// What a plan costs with collecting on (CandidateMarkers.CostOfCollecting on the development laptop,
+// 2026-12-29, 300 runs each, both lanes of a straight blocked: 299 candidates, 12259 points), median
+// / worst: planning 1.0 / 1.8 ms without and 1.5 / 2.2 ms with collecting, building the message
+// 0.05 / 0.16 ms. More on a right-hand curve (measured: 377, 15457 points at a radius of 1.5 m).
+// These numbers cover one planner call and building the message. Not in them:
+// - sending the message (up to about 0.4 MB), which happens in the control cycle, under mutex_;
+// - the cycle that confirms a block, which plans twice with collecting on;
+// - making or dropping the publisher at a run-time switch, also under mutex_.
+// Not measured on a rover computer.
+void FrenetPursuitController::publishCandidates(const rclcpp::Time & stamp)
+{
+  MarkerHeader header;
+  header.frame_id = path_frame_;
+  header.stamp = stamp;
+  std::size_t left_out = 0;
+  candidates_pub_->publish(
+    candidateMarkers(core_.candidates(), header, kMaxCandidatePoints, &left_out));
+  if (left_out > 0) {
+    RCLCPP_WARN_THROTTLE(logger_, *clock_, 10000, "%s: %zu of %zu candidates left out of the "
+      "candidate markers (more than %zu points)", plugin_name_.c_str(), left_out,
+      core_.candidates().size(), kMaxCandidatePoints);
   }
 }
 

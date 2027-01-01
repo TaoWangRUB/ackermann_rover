@@ -202,7 +202,7 @@ During a borrow, when no candidate is valid, the held trajectory rule (b) of "A 
 - **THEN** the pass SHALL not be given up; every run of the late-box sweep (gaps 1.2 m to 2.2 m, the straight and both half circles, both settings, four control periods, three seeds) SHALL either complete its pass without contact or stop in its own lane, and no run SHALL end standing with a body corner beyond the centre line's inner face
 
 ### Requirement: With the own lane blocked and no pass possible, the rover waits where a pass can still start
-With `lane_borrow` true, when a plan finds the own lane blocked by an obstacle (not by the road's edge), no pass is possible now (the plan with the oncoming lane allowed finds no valid candidate: the confirming plan once the block is confirmed, before that an extra plan from the rover's state with its speed capped at `borrow_max_speed_mps`) and borrowing is allowed at every station from the wait point over `collision_check_length_m`, the controller SHALL stop at the wait point, `borrow_wait_gap_m` (default 0.85 m: the room a pass needs from standstill in the closed loop, 0.80 m, plus one costmap cell) before the station at which the costmap footprint first touches the blockage on the own lane's stop plan, instead of `obstacle_stop_margin_m` before it, if it can still stop there at `max_decel_mps2`; otherwise it SHALL stop as before. Once taken, the rover SHALL wait there until a pass starts or the own lane is free; it SHALL never back up for it and SHALL not move closer than the wait point while waiting: a wait point that moves back SHALL not be followed, one that moves on by at least 0.8 of the costmap's cell SHALL be. A pass that becomes possible SHALL start from there (from standstill). Where borrowing is not allowed, with `lane_borrow` false and with `borrow_wait_gap_m` 0, the stop SHALL be as before. One INFO line SHALL say when the rover takes the wait point and one when it goes on. A negative gap SHALL be refused at configure.
+With `lane_borrow` true, when a plan finds the own lane blocked by an obstacle (not by the road's edge), no pass is possible now (the plan with the oncoming lane allowed finds no valid candidate: the confirming plan once the block is confirmed, before that an extra plan from the rover's state with its speed capped at `borrow_max_speed_mps`) and borrowing is allowed at every station from the wait point over `collision_check_length_m`, the controller SHALL stop at the wait point, `borrow_wait_gap_m` (default 0.85 m: the room a pass needs from standstill in the closed loop, 0.80 m, plus one costmap cell) before the station at which the costmap footprint first touches the blockage on the own lane's stop plan, instead of `obstacle_stop_margin_m` before it, if it can still stop there at `max_decel_mps2`, or at most one costmap cell past it (it then stops at the nearest station it can); otherwise it SHALL stop as before. Once taken, the rover SHALL wait there until a pass starts or the own lane is free; it SHALL never back up for it and SHALL not move closer than the wait point while waiting: a wait point that moves back SHALL not be followed, one that moves on by at least 0.8 of the costmap's cell SHALL be. A pass that becomes possible SHALL start from there (from standstill). Where borrowing is not allowed, with `lane_borrow` false and with `borrow_wait_gap_m` 0, the stop SHALL be as before. One INFO line SHALL say when the rover takes the wait point and one when it goes on. A negative gap SHALL be refused at configure.
 
 #### Scenario: Both lanes blocked, the oncoming lane clears
 - **WHEN** boxes block both lanes on a straight or a hall half circle and the oncoming box is taken away after the rover has stood 5 s, the costmap holding the boxes, at the rover's settings or the simulator's profile and control periods 0.025 to 0.1 s
@@ -223,6 +223,10 @@ With `lane_borrow` true, when a plan finds the own lane blocked by an obstacle (
 #### Scenario: No borrowing at the place
 - **WHEN** the blockage is in a no-borrow zone or near the goal
 - **THEN** the rover SHALL stop where it stops without borrowing
+
+#### Scenario: The wait point lies just behind the rover
+- **WHEN** a blockage becomes the first contact while the wait point for it lies at most one costmap cell behind the nearest station the rover can stop at
+- **THEN** the rover SHALL stop at that nearest station and wait there; with the wait point more than one cell behind it SHALL stop as before
 
 ### Requirement: The wait before a blocked lane holds
 With `lane_borrow` true the rover SHALL never drive past a wait point without a confirmed pass or a free own lane. While the own lane is blocked and the block is not confirmed yet, the approach SHALL stop at the wait point (where borrowing is allowed there and the rover can still stop there, as for the wait), also when a pass looks possible; once the block is confirmed a pass SHALL start from where the rover is. What the controller knows about a blockage (its place in the path's frame, since when it is blocked there, whether the rover waits for it, since when it stands there and where it is held) SHALL outlive the path and the controller server's reset after a goal: the first cycle on a new path SHALL take it over when its place lies on the new path (within a quarter of the lane width, heading the same way, ahead of the rover) and a plan found it there at most `borrow_block_memory_s` (default 30 s) ago, and SHALL drop it otherwise; a path in another frame SHALL drop it. While the rover stands held at a wait point or at the lane edge for the view, the wait SHALL count as progress for the lane trees' progress check (Nav2's rule otherwise, `lane_progress_checker`, `frenet_pursuit_controller::LaneWaitProgressChecker`) for at most `borrow_wait_limit_s` (default 120 s); beyond it the controller SHALL end the goal with FOLLOW_PATH error 107 and a message that says in plain words that the lane has been blocked for that long, the rover standing; the lane trees SHALL not retry it. With `borrow_wait_limit_s` 0 a wait SHALL not count as progress and the controller SHALL end nothing. Goals outside the lanes SHALL keep Nav2's own progress checker. Negative values SHALL be refused at configure.
@@ -323,3 +327,24 @@ The plan debug line SHALL include the chosen end offset, the corridor at the rov
 #### Scenario: Pass
 - **WHEN** the rover passes a box through the oncoming lane
 - **THEN** the log SHALL show one line when the borrow starts and one when the rover is back in its lane
+
+## MODIFIED Requirements
+
+### Requirement: Error reason in the NavigateToPose result
+With a route graph the bringup SHALL run NavigateToPose with the navigator plugin `ackermann_nav2_bringup::NavigateToPoseWithErrorMsg`, which behaves as Nav2's and in addition fills the result's `error_msg` from the blackboard entry `<name>_msg` of the error code name whose value is the result's `error_code`. `course_position_error_code` SHALL be one of bt_navigator's `error_code_names` and the guard's codes SHALL be below every Nav2 code (1 to 99 are unused by Nav2 1.3.11), so that the guard's reason is the one reported. With the navigator's parameter `controller_error_from_rosout` true (default false; the bringup SHALL set it only on lanes in a simulator session) and a failed goal whose code is a controller code (100 to 107) without such an entry, the navigator SHALL take as `error_msg` the text that the controller server logged as ERROR for that code during the goal (for 104 with the warning of the same control cycle behind it), waiting at most `controller_error_wait_s` (0.2 s) for it; without a fitting line `error_msg` SHALL stay empty.
+
+#### Scenario: Refused goal
+- **WHEN** the guard refuses a goal because the position is unconfirmed
+- **THEN** the result SHALL carry `error_code` 91 and `error_msg` starting with `course position unconfirmed:`
+
+#### Scenario: Goal frame the navigator cannot transform
+- **WHEN** the position is unknown (no `course -> map`) and the goal is in the `course` frame
+- **THEN** the goal SHALL be refused at reception by Nav2's navigator, before the tree runs and without motion; its result then carries no reason (Nav2 1.3.11 aborts it without a result), the reason is only in bt_navigator's log
+
+#### Scenario: Controller gives up
+- **WHEN** a lane goal in a simulator session fails with code 105
+- **THEN** `error_msg` SHALL be the controller server's text, `Failed to make progress`
+
+#### Scenario: Switch off
+- **WHEN** `controller_error_from_rosout` is false
+- **THEN** the navigator SHALL not subscribe to `/rosout`, and a goal that fails with a controller code SHALL have an empty `error_msg`

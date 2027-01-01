@@ -10,6 +10,7 @@ refuses it without what it needs.
 
 import importlib.util
 import os
+import re
 import shutil
 import xml.etree.ElementTree as ET
 
@@ -76,6 +77,7 @@ def test_off_is_todays_stack(course, variant):
         tree = open(off['bt_navigator'][1]['default_nav_to_pose_bt_xml']).read()
         assert 'BayGoal' not in tree and 'ParkPath' not in tree
         assert 'BayExit' not in tree and 'IsPathValid' not in tree and 'BayPathBlocked' not in tree
+        assert 'OncomingLaneFree' not in tree
         assert 'bay_parking_error_code' not in off['bt_navigator'][1]['error_code_names']
 
 
@@ -113,7 +115,9 @@ def test_on_adds_the_parking_parts_only(course):
         'general_goal_checker', 'lane_goal_checker', 'park_goal_checker']
     assert all(k.startswith('ParkPath.') or k.startswith('park_goal_checker.') for k in added)
     assert controller['ParkPath.plugin'] == \
-        'nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController'
+        'ackermann_nav2_bringup::ParkPathController'   # Regulated Pure Pursuit derived
+    assert controller['ParkPath.use_collision_detection'] is True
+    assert controller['ParkPath.max_allowed_time_to_collision_up_to_carrot'] == 1.0
     assert controller['ParkPath.allow_reversing'] is True
     assert controller['ParkPath.desired_linear_vel'] == 0.30
     assert controller['park_goal_checker.plugin'] == \
@@ -148,6 +152,78 @@ def test_on_adds_the_parking_parts_only(course):
             assert [k.tag for k in kids] == ['IsPathValid', 'BayPathBlocked']
             assert kids[1].get('error_code_id') == '{bay_parking_error_code}'
     assert len([f for f in root.iter('Fallback') if list(f) and list(f)[0].tag == 'IsPathValid']) == 2
+    # The way out over the oncoming lane: looked at on the global costmap before anything drives.
+    out = next(n for n in root.iter('Sequence') if n.get('name') == 'OutOfTheBay')
+    first = list(out)[0]
+    assert (first.tag, first.get('if'), first.get('else')) == \
+        ('Precondition', 'exit_uses_oncoming_lane', 'SUCCESS')
+    assert [n.tag for n in first] == ['OncomingLaneFree']
+    assert first[0].get('area') == '{exit_oncoming_area}'
+    assert first[0].get('costmap_service') == '/global_costmap/get_costmap'
+    assert first[0].get('error_code_id') == '{bay_parking_error_code}'
+    assert len(list(root.iter('OncomingLaneFree'))) == 1
+
+
+def test_the_check_before_the_drive_is_the_check_during_it(course):
+    # BayParkingPath and BayExit run ParkPath's collision check on the path before it is driven
+    # (park_path_check.hpp): with the footprint, padding, look-ahead, speed and time of the stack.
+    found = helpers.nodes(_sim(course, bay_parking='true'))
+    root = ET.parse(found['bt_navigator'][1]['default_nav_to_pose_bt_xml']).getroot()
+    controller = found['controller_server'][1]
+    with open(os.path.join(PKG_DIR, 'config', 'nav2_params.yaml')) as f:
+        base = yaml.safe_load(f)
+    costmaps = [base[n][n]['ros__parameters'] for n in ('local_costmap', 'global_costmap')]
+    with open(os.path.join(PKG_DIR, 'include', 'ackermann_nav2_bringup', 'park_path_check.hpp')) as f:
+        header = f.read()
+    with open(os.path.join(PKG_DIR, 'include', 'ackermann_nav2_bringup', 'bay_parking.hpp')) as f:
+        header += f.read()
+
+    def default(name):
+        return float(re.search(r'double ' + name + r'\{([0-9.]+)\};', header).group(1))
+    nodes = [next(root.iter(tag)) for tag in ('BayParkingPath', 'BayExit')]
+    for costmap in costmaps:
+        for node in nodes:
+            assert float(node.get('footprint_padding_m')) == costmap['footprint_padding']
+        f, r, h = default('front_m'), default('rear_m'), default('half_width_m')
+        assert yaml.safe_load(costmap['footprint']) == [[f, h], [f, -h], [-r, -h], [-r, h]]
+        assert costmap['resolution'] == 0.05
+    # The controller's costmap is a window around the rover: from the hand-over pose it reaches over
+    # the whole way into the bay (1.1 m to the parked pose, then the look-ahead 0.20 m and 0.33 m to
+    # the padded footprint's corner). The node refuses a path beyond it (ParkPathCheck::covers).
+    assert costmaps[0]['rolling_window'] is True
+    assert min(costmaps[0]['width'], costmaps[0]['height']) / 2 > 1.1 + 0.20 + 0.33
+    for node in nodes:
+        assert float(node.get('lookahead_m')) == controller['ParkPath.lookahead_dist']
+        # The controller's own costmap, not the global one: the same box stands on other cells there
+        # (park_beside_parked, 2026-12-28: kept by the rule, stopped by the check).
+        assert node.get('costmap_service') == '/local_costmap/get_costmap'
+        assert node.get('timeout_ms') == '1000'
+    # The way in, then the way out: the largest error seen backing out, rounded up.
+    assert [float(n.get('allowance_offset_m')) for n in nodes] == [0.010, 0.030]
+    assert [float(n.get('allowance_heading_deg')) for n in nodes] == [3.0, 6.0]
+    assert controller['ParkPath.use_velocity_scaled_lookahead_dist'] is False
+    assert default('speed_mps') == controller['ParkPath.desired_linear_vel']
+    assert default('horizon_s') == controller['ParkPath.max_allowed_time_to_collision_up_to_carrot']
+
+
+def test_park_path_reads_the_command_behind_the_collision_monitor(course):
+    # The controller server's own cmd_vel is cmd_vel_nav; ParkPath's drive command (the name in
+    # park_path_controller.hpp) is what the collision monitor writes: cmd_vel. Only with bay parking.
+    def remaps(**extra):
+        context = helpers._context(_sim(course, **extra))
+        for entity in helpers._walk(context, launch_module.launch_setup(context)):
+            if (isinstance(entity, helpers.Node)
+                    and helpers._node_name(context, entity) == 'controller_server'):
+                return [tuple(v if isinstance(v, str) else perform_substitutions(context, list(v))
+                              for v in rule) for rule in entity._Node__remappings]
+    with open(os.path.join(PKG_DIR, 'include', 'ackermann_nav2_bringup',
+                           'park_path_controller.hpp')) as f:
+        topic = f.read().split('kDriveCommandTopic = "')[1].split('"')[0]
+    off, on = remaps(), remaps(bay_parking='true')
+    assert ('cmd_vel', 'cmd_vel_nav') in off
+    assert on == off + [(topic, 'cmd_vel')]
+    monitor = helpers.nodes(_sim(course, bay_parking='true'))['collision_monitor'][1]
+    assert monitor['cmd_vel_out_topic'] == 'cmd_vel'
 
 
 @pytest.mark.parametrize('extra, needs', [

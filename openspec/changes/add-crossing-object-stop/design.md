@@ -117,6 +117,69 @@ depth camera (noise, missing returns). On in `nav2_params_sim_speed.yaml`. The s
 `run_out_scan_topic` (default `/scan`); with lane borrowing on, the one subscription serves
 both.
 
+### D7. No pass towards an object that crosses the road (task 4.7, 2026-12-28)
+
+Decided by the lead (4.7): no pass starts into the lane a crossing object is in or is moving into,
+while that object is on the road ahead. The rover drives on in its own lane when that is free, or
+waits; a pass may start once the object has left the road or is behind the rover.
+
+A stop line ends 0.6 s (`hold_s`) after its object enters the band, a walker at 0.15 m/s needs about 4 s
+to cross it. So a track that passed D3's approach test, whether or not it set a line, is followed on over
+the road, the band included: in each scan the group of hits nearest to its expected place (within
+`match_m`) carries it on; the slope of the group's middle over `window_s` is its speed across the lane;
+unseen, it moves on at its last speed. It holds a pass while its far end is beyond the band on the oncoming
+side (the padded footprint's half width from the lane centre, 0.158 m; the oncoming lane's edge is at
+0.20 m) or it moves towards that lane. It is dropped when its rear is beyond the oncoming lane's outer edge, when it
+has left the own lane on the outer side, when base_link has passed it, or when it stands and has not been
+seen for `horizon_s`. Not moving for `hold_s` it stands, and holds a pass only with its far end beyond the band.
+No new parameter. Every object followed counts, not only those within the pass's length: the watch
+reaches 2.5 m.
+
+The hold acts at one place: the plan that would be allowed the oncoming lane (block confirmed, no pass
+under way) is made without it, so D18's wait applies, and the look-ahead for a possible pass is skipped.
+Objects are followed only with `run_out_watch` and `lane_borrow` on and an oncoming lane known.
+
+Limits, what the watch cannot see or does not do:
+- An object first seen inside the band, or stepping out from behind the blocking box, never was a track
+  beside the band: not followed.
+- One that crosses the strip beside the band faster than a track forms (0.25 s, 6 scans, a fall of
+  `min_drop_m`), or comes in below 0.06 m/s: not followed.
+- Hidden or beyond the scan's reach (2.5 m) or view it is carried on at its last speed: turning back or
+  stopping out of sight is not noticed.
+- Its hits can merge with a neighbouring object's group; its place is then that group's.
+- The gaps of D3's scan-edge rule and of NaN rays (4.8) are gaps here too.
+- A pass already begun, or waiting at its commit point, is not stopped by it; the collision check and the
+  stop lines act there.
+- A false approach track delays a pass until it is dropped.
+- The hold has no time limit of its own (2026-12-29, after the review of D7's code). An object that
+  crossed and stands with its far end beyond the band holds a pass for as long as a scan shows it, and
+  `horizon_s` (3 s) after the last one (test `StandingWithItsFarEndBeyondTheBandHoldsAPassWhileItIsSeen`,
+  125 s). What ends the wait is add-lane-borrow-pass D19's limit (`borrow_wait_limit_s`, 120 s: the goal
+  ends with 107).
+- A walker lost right beside a standing box (the box's nearest hit within `match_m`, 0.15 m, of where the
+  walker should be) hands its place to the box (test `BoxTakenForTheWalkerItHidesHoldsAPassByItsOwnPlace`,
+  a box 0.10 m deep, the walker 0.02 m behind it). With the box's far edge beyond the band the box holds
+  the pass for as long as it is seen, though the walker is gone. With its far edge inside the band the
+  hold ends while the walker is still crossing behind it (3.2 s; it leaves the road at 7.3 s). A box
+  0.20 m deep is not taken for the walker.
+- A slow walker cut off by the field's edge or hidden by a box is fitted at about half its speed (the
+  middle of what is still seen). Below about 0.12 m/s it then counts as standing and the hold can end
+  with it on the road: behind a 0.20 m box in the own lane, at 0.07 to 0.10 m/s, 7.7 to 11.5 s too early,
+  before it has crossed the own lane; at the field's edge only for a thin one (0.02 m deep), up to 2.7 s
+  too early (0.07 m/s). This is the one gap here that errs towards starting a pass. Not built (lead,
+  2026-12-29): the rule would have to know which end of an object is cut off, and something wholly hidden
+  behind the box is forgotten after `horizon_s` in any case, so the general answer (something went behind
+  the box and has not come out) needs a design of its own. The scenarios' walker (a 0.10 m box at
+  0.15 m/s) is held until it is off the road, at 0.07 to 0.15 m/s, 0.6 and 0.9 m ahead: its side is seen
+  last and moves at its true speed. At 0.12 and 0.15 m/s no hold ended early; some ended late (up to
+  1.9 s; 5.1 s behind an off-centre box). Tests `SlowWalkerWithASideIsHeldUntilItHasLeftTheRoad` and,
+  not passing, `DISABLED_SlowWalkerWithoutASideIsHeldUntilItHasLeftTheRoad`.
+- An object that comes in beyond the path's end gets its stop line 0.05 m before the end, not at its
+  place (seen up to about 0.5 m beyond): the rover stops short of its goal until the line is gone, also
+  for one the footprint at the goal would not reach (test
+  `DISABLED_WalkerBeyondThePathsEndDoesNotStopTheRoverShortOfIt`; present before D7, errs towards
+  stopping).
+
 ### As built (2026-12-12, deviations found in the simulator and the review)
 
 Evidence `log/scenario_checks/runout/` (NOTES.md). Where the code differs from D1-D6:
@@ -188,7 +251,8 @@ and the braking phase: 0 of 6 (contact or about 0 m). No line in 3 laps, `follow
     with a line only as wide as the own band 12 of its 16 runs fail, and the other four cases do
     not notice that). With scans 0.2 s late, with the walker from the oncoming side, and with the
     default sight the rover waits and drives on after the walker (4 tests, nearest 0.136 m).
-  - **FINDING, open (task 4.7).** With no oncoming traffic assumed (`borrow_oncoming_speed_mps` 0)
+  - **FINDING (task 4.7; settled in the closed loop 2026-12-28 by D7, the simulator check still to
+    run).** With no oncoming traffic assumed (`borrow_oncoming_speed_mps` 0)
     and scans without latency the rover touches the spec's walker from the right in 22 of 72 runs
     (starts 4.00 / 3.71 / 3.40 m before it: 12 / 8 / 2 of 12 each; nearer: none) and in 5 of 16
     with a box ahead. One run (period 0.05 s, start 3.71 m): line set 0.85 s after the walker

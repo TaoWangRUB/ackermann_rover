@@ -72,6 +72,30 @@ def test_run_scenario_starts_a_race_session_for_race_only(tmp_path, needs, race)
     assert ('--race-speed 10' in start) == race and ('race' in start) == race
 
 
+def started_with(tmp_path, profile, markers):
+    """The values of --course-markers and of --course-start in the start line of run_scenario.sh."""
+    out = run_session_block(tmp_path, 'start_session\n',
+                            **dict(SCENARIO_ENV, SCENARIO_LANE_BORROW='any', SCENARIO_SPEED_PROFILE=profile,
+                                   SCENARIO_COURSE_MARKERS=markers))
+    (start,) = [line.split() for line in out.splitlines() if line.startswith('START ')]
+    return tuple([start[i + 1] for i, word in enumerate(start) if word == option]
+                 for option in ('--course-markers', '--course-start'))
+
+
+def test_run_scenario_starts_a_race_session_on_the_markers(tmp_path):
+    """Without markers a race lap loses its position along the lane (2026-12-29)."""
+    assert started_with(tmp_path, 'race', 'any') == (['on'], ['markers'])
+
+
+@pytest.mark.parametrize('profile, markers, passed', [
+    *[(p, m, 'on' if m == 'on' else 'off') for p in ('rover', 'sim', 'any') for m in ('any', 'on', 'off')],
+    ('race', 'on', 'on'), ('race', 'off', 'off')])
+def test_run_scenario_course_start_of_every_other_session(tmp_path, profile, markers, passed):
+    """Pins the cases that the race sessions' markers leave unchanged: markers only when the scenario
+    asks for them, and the course start always the scenario's start place."""
+    assert started_with(tmp_path, profile, markers) == ([passed], ['place:start'])
+
+
 # -- start_sim_session.sh ---------------------------------------------------------------------
 
 def test_race_speed_option():
