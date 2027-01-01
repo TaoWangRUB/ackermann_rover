@@ -99,20 +99,14 @@ def monitor(mav, duration):
             elapsed = int(now - start)
 
             raw = send_shell_cmd(mav, "listener register_ext_component_reply -n 1", timeout=4)
-            ts_line = ""
             name_line = ""
             mode_line = ""
-            success_line = ""
             for line in raw.split('\n'):
                 s = line.strip()
-                if 'timestamp:' in s:
-                    ts_line = s
                 if 'name:' in s:
                     name_line = s
                 if 'mode_id:' in s:
                     mode_line = s
-                if 'success:' in s:
-                    success_line = s
 
             raw2 = send_shell_cmd(mav, "listener unregister_ext_component -n 1", timeout=4)
             unreg_found = 'never published' not in raw2.lower() and 'name:' in raw2

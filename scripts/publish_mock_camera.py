@@ -7,7 +7,6 @@ Publishes synthetic RealSense camera topics for offline testing without hardware
 import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import Image, Imu
-import cv2
 import numpy as np
 import signal
 
@@ -33,7 +32,6 @@ class MockCameraPublisher(Node):
         self.create_timer(1.0 / 200.0, self.publish_imu)
 
         self.frame_id = 0
-        self.imu_id = 0
         self.get_logger().info("Mock camera publisher started (30 Hz color/depth, 200 Hz IMU)")
 
     def publish_color(self):
@@ -91,7 +89,6 @@ class MockCameraPublisher(Node):
         msg.angular_velocity_covariance[0] = 0.01
 
         self.imu_pub.publish(msg)
-        self.imu_id += 1
 
 
 def main(args=None):

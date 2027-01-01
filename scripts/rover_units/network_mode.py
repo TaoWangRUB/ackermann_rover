@@ -89,7 +89,6 @@ FILE_MAX_BYTES = 4096     # request and vehicle files are a few lines
 
 # nmcli's exit codes (man nmcli).
 NM_BAD_ARGS = 2
-NM_NOT_RUNNING = 8
 NM_NOT_FOUND = 10
 
 DEVICE_FIELDS = 'GENERAL.STATE,GENERAL.CONNECTION,GENERAL.CON-UUID,IP4.ADDRESS'

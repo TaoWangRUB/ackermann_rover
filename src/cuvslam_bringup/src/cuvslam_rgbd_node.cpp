@@ -183,7 +183,6 @@ public:
 
     odom_pub_ = create_publisher<Odometry>(raw_odom_topic_, rclcpp::QoS(10));
 
-    init_start_ = now();
     RCLCPP_INFO(get_logger(), "cuvslam_rgbd_node starting");
   }
 
@@ -292,7 +291,6 @@ private:
     cuvslam::Pose rgb_rig_from_cam;
     cuvslam::Pose imu_rig_from_imu;
 
-    std::string err;
     try {
       if (use_imu_) {
         std::string imu_frame = imu_frame_id_param_;
@@ -311,7 +309,6 @@ private:
     }
 
     cuvslam::Camera rgb_camera = buildCuvslamCamera(*rgb_info_, rgb_rig_from_cam, get_logger());
-    /* wait we can just push it directly */
 
     cuvslam::Rig rig;
     rig.cameras.push_back(rgb_camera);
@@ -431,7 +428,6 @@ private:
   double rig_init_timeout_s_;
   bool debug_;
 
-  rclcpp::Time init_start_;
   std::optional<CameraInfo> rgb_info_;
 
   std::unique_ptr<cuvslam::Odometry> tracker_;

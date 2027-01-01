@@ -36,12 +36,6 @@ public:
   virtual rover_monitor::msg::JetsonStatus read_metrics() = 0;
 
   /**
-   * @brief Check if running on actual Jetson hardware
-   * @return true if JetsonMetricsProvider (real hardware), false if X86MockMetricsProvider
-   */
-  virtual bool is_jetson_hardware() const = 0;
-
-  /**
    * @brief Get human-readable platform identifier
    * @return "jetson_xavier_nx", "jetson_orin_nx", "x86_mock", etc.
    *         Logged at probe startup for visibility (helps detect silent fallbacks)

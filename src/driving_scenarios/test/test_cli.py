@@ -158,8 +158,9 @@ def test_a_restart_that_fails_starts_nothing_more():
 
 
 # -- run_scenario.sh --all after a scenario with bay parking (header item 5a) ---------------
-# Until a rover can leave a perpendicular bay (add-bay-parking D8, open), a scenario that needs
-# bay parking may leave the rover in a bay the next scenario's init drive cannot leave (94).
+# The way out of a bay is built (add-bay-parking D8), but the item stays: after a bay-parking
+# scenario that failed, the next scenario's drive back to its start place left the lanes by 0.30 m
+# and the run was aborted (add-bay-parking tasks.md, note of 2026-12-28 under 7.1).
 
 def test_after_bay_parking_the_session_is_stopped_for_the_next_scenario():
     out = run_px4_policy('after_bay_parking park_and_leave true')

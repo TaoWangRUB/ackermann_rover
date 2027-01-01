@@ -145,11 +145,11 @@ print(f"\nbody_T_cam0 (imu_opt -> fish1_opt):\n{T_imuopt_fish1opt}")
 print(f"\nbody_T_cam1 (imu_opt -> fish2_opt):\n{T_imuopt_fish2opt}")
 
 # ============================================================
-# Compare with raw SDK (currently in config)
+# Compare with the raw SDK extrinsic (the config holds the converted body_T_cam)
 # ============================================================
 
 print("\n" + "="*60)
-print("=== Raw SDK extrinsic (currently in config) ===")
+print("=== Raw SDK extrinsic (for comparison) ===")
 print("="*60)
 T_raw_cam0 = make_tf44(R_gyro_to_fish1_sdk, t_gyro_to_fish1_sdk)
 T_raw_cam1 = make_tf44(R_gyro_to_fish2_sdk, t_gyro_to_fish2_sdk)

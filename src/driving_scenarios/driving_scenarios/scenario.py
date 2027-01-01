@@ -213,7 +213,6 @@ class Act:
     name: str
     action: Action
     stop_trigger: Trigger
-    stop_trigger_given: bool
     timeout_s: Optional[float]
     events: List[Event]
     expect: Dict[str, Any]
@@ -800,7 +799,7 @@ def _act(ctx, key, value, resolver, entity_ids, event_names) -> Act:
         ctx.fail(f'{key}.timeout_s', 'missing: an act with its own stop_trigger needs timeout_s (sim seconds)')
 
     expect = _expect(ctx, f'{key}.expect', value.get('expect', {}), act=action, resolver=resolver)
-    return Act(name, action, stop, given, timeout, events, expect)
+    return Act(name, action, stop, timeout, events, expect)
 
 
 # ---------------------------------------------------------------------------

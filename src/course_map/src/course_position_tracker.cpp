@@ -181,8 +181,6 @@ LaneUpdate CoursePositionTracker::lane_pose(
     }
     distance_since_support_ = 0.0;
     awaiting_support_ = false;
-  } else {
-    ++lane_rejected_;
   }
   // The pose counts its own frame (whatever its point count): the frame
   // report (lane_frame with had_pose) adds nothing.

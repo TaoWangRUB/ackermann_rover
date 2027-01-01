@@ -19,7 +19,6 @@
 # is braked for from 15.98 on, after the crossing.
 # Geometry, not measured: from the top straight the van stands before marker 9 (course
 # (-2.75, 2.75)); the course position rests on the other markers and the odometry there.
-# Designed, not run yet.
 # Limits: where each comes from is said beside it (geometry, a parameter or design value of
 # the stack, or the lead's own rule).
 format: 1

@@ -37,8 +37,6 @@ public:
 
   /// The current estimate (s).
   double period() const {return period_s_;}
-  /// Intervals in the current window.
-  std::size_t intervals() const {return times_.empty() ? 0 : times_.size() - 1;}
 
 private:
   std::deque<double> times_;

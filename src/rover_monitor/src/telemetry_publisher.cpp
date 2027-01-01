@@ -838,7 +838,6 @@ void TelemetryPublisher::handle_nav_goal(const std::string & cmd_id,
       {
         std::lock_guard<std::mutex> lock(nav2_mutex_);
         active_nav2_goal_handle_ = goal_handle;
-        active_nav_goal_cmd_id_ = cmd_id;
         nav2_status_.navigating = true;
         nav2_status_.goal_status_label = "ACCEPTED";
         nav2_status_.feedback_status = "waiting_for_feedback";
@@ -907,7 +906,6 @@ void TelemetryPublisher::handle_nav_goal(const std::string & cmd_id,
       {
         std::lock_guard<std::mutex> lock(nav2_mutex_);
         active_nav2_goal_handle_.reset();
-        active_nav_goal_cmd_id_.clear();
         nav2_status_.available = nav2_client_->action_server_is_ready();
         nav2_status_.navigating = false;
         nav2_status_.goal_status_label = goal_status_label;

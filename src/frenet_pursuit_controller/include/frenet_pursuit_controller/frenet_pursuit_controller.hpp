@@ -114,16 +114,9 @@ public:
   /// Candidates held from the last plan made while collecting (0 when not collecting; for tests).
   std::size_t collectedCandidates() const {return core_.candidates().size();}
 
-  /// The tracking and speed-profile parameters that can be changed at run time (ros2 param set,
-  /// for tuning): pure pursuit (look-ahead, latencies, speed hold, stop_run_on_s) and the speed
-  /// profile's limits (accelerations and decelerations, stop approach). A change takes
-  /// effect at the next cycle (the speed profile at the next re-plan). Names without the plugin
-  /// prefix.
-  static const std::vector<std::string> & runtimeParameters();
-
 private:
   void loadParameters(const rclcpp_lifecycle::LifecycleNode::SharedPtr & node);
-  /// The node's parameter callback: runtimeParameters() of this plugin (doubles) are applied,
+  /// The node's parameter callback: this plugin's run-time parameters (doubles) are applied,
   /// and the string steering_law ("pure_pursuit" / "feedforward_feedback"; anything else is
   /// refused with the reason), from the next cycle on.
   rcl_interfaces::msg::SetParametersResult onParameters(
@@ -145,8 +138,8 @@ private:
     double x, double y, double yaw, const std::vector<geometry_msgs::msg::Point> & fp);
   /// The run-out parameters' problem, empty if none.
   static std::string runOutProblem(const RunOutParams & p);
-  /// The view footprint placed with base_link at (x, y, yaw) of the costmap frame, in view_polygon_.
-  void placeFootprint(double x, double y, double yaw);
+  /// A pose of the path frame in the costmap's frame, by this cycle's transform.
+  Pose2 toCostmap(double x, double y, double yaw) const;
   /// The view check of this cycle (D17): empty without the rule; else whether the seen space covers
   /// the footprint at a pose (path frame, through this cycle's path -> costmap transform), seen
   /// within memory_s (D17's memory; D20's recent sight).
@@ -233,7 +226,7 @@ private:
   std::deque<QueuedScan> scan_queue_;
   SeenSpace seen_;
   // The costmap's footprint (padded) around base_link, and the same placed at a pose in the
-  // costmap frame (placeFootprint; scratch, control thread only): the view rule checks and marks
+  // costmap frame (scratch, control thread only): the view rule checks and marks
   // the cells under its area.
   std::vector<Point2> view_footprint_;
   std::vector<Point2> view_polygon_;

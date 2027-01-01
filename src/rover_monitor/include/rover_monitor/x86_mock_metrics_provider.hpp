@@ -39,7 +39,6 @@ public:
   explicit X86MockMetricsProvider(rclcpp::Node * node = nullptr);
 
   rover_monitor::msg::JetsonStatus read_metrics() override;
-  bool is_jetson_hardware() const override { return false; }
   std::string platform_name() const override { return "x86_mock"; }
 
 private:

@@ -288,7 +288,6 @@ private:
   std::mutex nav2_mutex_;
   rover_monitor::msg::Nav2Status nav2_status_;
   NavigateToPoseGoalHandle::SharedPtr active_nav2_goal_handle_;
-  std::string active_nav_goal_cmd_id_;
 
   // Passive shadow subscribers — track goals sent by others (RViz / CLI).
   rclcpp::Subscription<NavigateToPoseFeedbackMsg>::SharedPtr nav2_feedback_sub_;

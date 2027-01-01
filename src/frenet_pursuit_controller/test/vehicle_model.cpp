@@ -1,4 +1,4 @@
-#include "frenet_pursuit_controller/vehicle_model.hpp"
+#include "vehicle_model.hpp"
 
 #include <algorithm>
 #include <cmath>

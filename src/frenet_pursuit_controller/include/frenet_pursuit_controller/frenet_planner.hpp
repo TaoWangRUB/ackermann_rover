@@ -321,12 +321,12 @@ private:
     const CollisionFn & collides, PlanStats * stats, const LaneCorridor * road,
     std::vector<PlannedCandidate> * candidates) const;
 
-  /// The plan within an active corridor; false if no candidate is valid. candidates: null, or its
-  /// candidates are appended.
+  /// The plan within an active corridor; false if no candidate is valid. st: a fresh PlanStats,
+  /// counted into. candidates: null, or its candidates are appended.
   bool planInCorridor(
     const ReferenceLine & ref, const FrenetState & start, double v_target, double s_path_end,
     const CollisionFn & collides, const CollisionFn & in_band, const LaneCorridor & corridor,
-    bool allow_borrow, PlanStats * stats, Trajectory * out,
+    bool allow_borrow, PlanStats & st, Trajectory * out,
     std::vector<PlannedCandidate> * candidates) const;
 
   PlannerParams params_;

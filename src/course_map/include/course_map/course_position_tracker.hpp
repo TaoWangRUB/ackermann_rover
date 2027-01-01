@@ -211,7 +211,7 @@ public:
   // ambiguous: its search found two different solutions; enough_points: it
   // had enough points for a fit (a frame without a pose then counts as a
   // refused support entry; with too few, for neither side). Every frame
-  // counts for frames_since_prior. A frame the caller cannot pair with its
+  // counts for frames_since_prior_. A frame the caller cannot pair with its
   // outcome: had_pose false, enough_points false (a frame only).
   void lane_frame(bool had_pose, bool ambiguous, double t, bool enough_points = false);
   // Odometry (ref -> base) now, called regularly (course_localizer: 10 Hz):
@@ -226,16 +226,13 @@ public:
   const CourseMapFilter & filter() const {return filter_;}
   // Base in the course frame through the state at the newest odometry, and
   // its covariance (course frame); sigmas along / across its heading.
-  bool have_odometry() const {return have_q_;}
   const Transform2 & last_odometry() const {return last_q_;}
   Transform2 base() const;
   Mat3 base_covariance() const;
   RoverSigmas sigmas() const;
   std::size_t accepted_since_prior() const {return accepted_since_prior_;}
-  std::size_t frames_since_prior() const {return frames_since_prior_;}
   double distance_since_support() const {return distance_since_support_;}
   std::size_t lane_accepted() const {return lane_accepted_;}
-  std::size_t lane_rejected() const {return lane_rejected_;}
   std::size_t lane_ambiguous() const {return lane_ambiguous_;}
   // Accepted lane poses fused as the same view again (included in lane_accepted).
   std::size_t lane_same_view() const {return lane_same_view_;}
@@ -292,7 +289,6 @@ private:
   std::deque<bool> recent_ambiguous_;   // last lane outcomes: accepted (false) / ambiguous (true)
   double distance_since_support_{0.0};
   std::size_t lane_accepted_{0};
-  std::size_t lane_rejected_{0};
   std::size_t lane_ambiguous_{0};
   std::size_t lane_same_view_{0};
   bool have_view_anchor_{false};     // a lane pose was fused as a new view since the state was set

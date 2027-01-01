@@ -54,10 +54,6 @@ public:
 
   /// Allocates the window (resolution > 0, window_cells >= 1) and forgets everything.
   void configure(double resolution, int window_cells);
-  /// Forgets everything (no allocation).
-  void clear();
-  bool configured() const {return !slots_.empty();}
-  double resolution() const {return res_;}
   int windowCells() const {return n_;}
 
   /// Marks the scan taken from the sensor at (sx, sy) heading syaw (grid frame) at time t.

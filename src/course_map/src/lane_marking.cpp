@@ -593,7 +593,6 @@ MatchResult match_to_map_from(
   double sum_r2 = 0.0;
   std::size_t matched = 0;
   std::size_t inliers = 0;
-  std::array<std::size_t, kPaintCount> by_paint{};
 
   // One pass: match at `pose`, build H and g. Returns the matched count.
   auto evaluate = [&](double g[3]) {
@@ -609,7 +608,6 @@ MatchResult match_to_map_from(
       sum_r2 = 0.0;
       matched = 0;
       inliers = 0;
-      by_paint = {};
       const double c = std::cos(pose.yaw), s = std::sin(pose.yaw);
       for (std::size_t i = 0; i < points.size(); ++i) {
         const FloorPoint & q = points[i];
@@ -647,7 +645,6 @@ MatchResult match_to_map_from(
           ++inliers;
         }
         ++matched;
-        ++by_paint[q.paint];
       }
       return matched;
     };
@@ -681,7 +678,6 @@ MatchResult match_to_map_from(
   res.pose = pose;
   res.matched = matched;
   res.inliers = inliers;
-  res.matched_by_paint = by_paint;
   res.rms_m = inliers > 0 ? std::sqrt(sum_r2 / static_cast<double>(inliers)) : 0.0;
   res.dx = pose.x - initial.x;
   res.dy = pose.y - initial.y;

@@ -42,9 +42,10 @@ failure or a drive that did not respond while armed, or arming refused: `px4_fai
 session as `--fresh` does ("PX4 failure: session restarted") and goes on; the second time it starts
 no further scenario, exits 3 and leaves the session up for a look (stopped with `--stop-after`).
 In `--all`, after a scenario with `bay_parking: true` the script stops the session when more
-follow, and the next scenario starts in one of its own, also without `--fresh`: a rover parked in
-a perpendicular bay cannot be driven out yet (add-bay-parking D8, open), so the next init drive
-would be refused (94, NOT RUN).
+follow, and the next scenario starts in one of its own, also without `--fresh`. The way out of a bay
+is built (add-bay-parking D8), but this rule stays: after a bay-parking scenario that failed, the
+next scenario's drive back to its start place left the lanes by 0.30 m and the run was aborted
+(add-bay-parking `tasks.md`, note of 2026-12-28 under 7.1).
 The exit code is the worst verdict (3 also for wrong arguments, no usable session, or a second PX4
 failure). Results are copied to
 `${XDG_RUNTIME_DIR:-/tmp}/sim_session_<domain>/scenarios/` on the host, which a new session start

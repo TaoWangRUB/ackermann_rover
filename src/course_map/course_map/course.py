@@ -81,7 +81,6 @@ from typing import List, Optional, Tuple
 
 import yaml
 
-FORMAT = 1
 FORMATS = (1, 2)
 
 # OpenCV aruco predefined dictionaries in the order of RTAB-Map's

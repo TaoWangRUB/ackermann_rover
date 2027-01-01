@@ -259,11 +259,6 @@ ARGUMENTS = [
         description='Enable PX4 SITL mode (disables ros2_control, enables PX4 joint plugins).'
     ),
     DeclareLaunchArgument(
-        'px4_mode_type',
-        default_value='speed_steering',
-        description='PX4 bridge mode: trajectory, speed_steering, speed_attitude, or manual.'
-    ),
-    DeclareLaunchArgument(
         'drive_mode',
         default_value='manual',
         choices=['manual', 'speed_rate'],
@@ -893,7 +888,6 @@ def generate_launch_description() -> LaunchDescription:
     rviz_config = LaunchConfiguration('rviz_config')
     rviz_enable = LaunchConfiguration('rviz')
     enable_px4_sitl = LaunchConfiguration('enable_px4_sitl')
-    px4_mode_type = LaunchConfiguration('px4_mode_type')
     reversible_drive = LaunchConfiguration('reversible_drive')
     depth_camera = LaunchConfiguration('depth_camera')
     hw_enable_t265 = LaunchConfiguration('hw_enable_t265')
@@ -1031,8 +1025,8 @@ def generate_launch_description() -> LaunchDescription:
         }],
     )
 
-    # Real RealSense cameras (D435i / L515 / T265 selected by hw_enable_* args).
-    # The T265 odom_tf_relay is also started automatically when enable_t265:=true.
+    # Real RealSense cameras: D435i or L515 by depth_camera, T265 (with its odom_tf_relay) by
+    # hw_enable_t265 or an odometry source that reads it (enable_t265 above).
     # T265 performs a hardware_reset() on startup to clear stale Movidius VPU
     # state from previously killed sessions. D435i/L515 do NOT need hardware
     # reset — they work fine without it and reset actually makes them worse
@@ -1281,7 +1275,6 @@ def generate_launch_description() -> LaunchDescription:
         condition=IfCondition(rviz_enable),
     )
 
-    from launch.actions import TimerAction
     rviz_delayed = TimerAction(
         period=5.0,
         actions=[rviz_node]

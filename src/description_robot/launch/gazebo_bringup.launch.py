@@ -7,14 +7,13 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
-    ExecuteProcess,
     IncludeLaunchDescription,
     SetEnvironmentVariable,
     RegisterEventHandler,
 )
 from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import Command, LaunchConfiguration, PythonExpression, TextSubstitution, PathJoinSubstitution
+from launch.substitutions import Command, LaunchConfiguration, PythonExpression, TextSubstitution
 from launch_ros.actions import Node
 
 from launch.event_handlers import OnProcessExit
@@ -27,7 +26,6 @@ def generate_launch_description() -> LaunchDescription:
     xacro_file = os.path.join(pkg_share, 'models', 'ackermann_rover', 'ackermann_rover.urdf')
 
     use_sim_time = LaunchConfiguration('use_sim_time')
-    robot_name = LaunchConfiguration('robot_name')
     namespace = LaunchConfiguration('namespace')
     x_pos = LaunchConfiguration('x')
     y_pos = LaunchConfiguration('y')
@@ -125,7 +123,7 @@ def generate_launch_description() -> LaunchDescription:
         # The Gazebo odometry plugin's TF (odom_frame "$odom" -> base_link) is
         # deliberately NOT bridged: no ROS node consumes it, and tools that read
         # every TFMessage topic (Foxglove) would give base_link a second parent
-        # next to the odom -> base_link transform from the EKF / T265 relay.
+        # next to the odom -> base_link transform from the odom_tf_relay.
         '/rplidar/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan',
     ]
 
@@ -241,7 +239,6 @@ def generate_launch_description() -> LaunchDescription:
             t265_parameter_bridge,
             gazebo,
             spawn_entity,
-            #joint_state_publisher,
             robot_state_publisher,
             ros2_controller_callback,
             joint_state_bridge,

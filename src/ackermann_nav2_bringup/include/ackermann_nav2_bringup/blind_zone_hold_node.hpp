@@ -42,7 +42,6 @@ private:
 
   BlindZoneHold hold_;
   std::size_t held_before_{0};
-  std::vector<float> ranges_;
 
   rclcpp::Publisher<Scan>::SharedPtr pub_;
   rclcpp::Subscription<Scan>::SharedPtr sub_;

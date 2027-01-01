@@ -13,8 +13,8 @@
 #include <vector>
 
 #include "frenet_pursuit_controller/frenet_pursuit.hpp"
-#include "frenet_pursuit_controller/vehicle_model.hpp"
 #include "hall_routes.hpp"
+#include "vehicle_model.hpp"
 
 namespace closed_loop
 {

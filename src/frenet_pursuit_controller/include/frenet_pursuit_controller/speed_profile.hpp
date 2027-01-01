@@ -79,7 +79,6 @@ public:
   double sStart() const {return s_start_;}
   /// Where the profile stops (path end or obstacle); +inf-like if it does not stop on the grid.
   double sStop() const {return s_stop_;}
-  bool stopsOnGrid() const {return stops_on_grid_;}
   double sEnd() const {return s_start_ + step_ * static_cast<double>(v_.size() - 1);}
 
   /// Speed at s: 0 at and after the stop, v_min..v_target before it.

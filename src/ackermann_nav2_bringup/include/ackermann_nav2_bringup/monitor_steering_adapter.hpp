@@ -29,8 +29,6 @@ class MonitorSteeringAdapter : public rclcpp::Node
 public:
   explicit MonitorSteeringAdapter(const rclcpp::NodeOptions & options = rclcpp::NodeOptions());
 
-  const SteeringGeometry & geometry() const {return geometry_;}
-
 private:
   using Twist = geometry_msgs::msg::TwistStamped;
 

@@ -51,9 +51,114 @@ T declareAndGet(
   return value;
 }
 
+/// Why value is none of the two words the parameter takes; empty when it is one of them.
+std::string twoWordProblem(
+  const std::string & name, const std::string & value, const std::string & first,
+  const std::string & second)
+{
+  return value == first || value == second ? "" :
+         name + " must be '" + first + "' or '" + second + "', not '" + value + "'";
+}
+
+/// Declares and reads a parameter that is one of two words, the first being the default: whether it
+/// is the first. Throws on any other word.
+bool isFirstWord(
+  const rclcpp_lifecycle::LifecycleNode::SharedPtr & node, const std::string & name,
+  const std::string & first, const std::string & second)
+{
+  const std::string value = declareAndGet(node, name, first);
+  const std::string problem = twoWordProblem(name, value, first, second);
+  if (!problem.empty()) {
+    throw std::runtime_error("FrenetPursuitController: " + problem);
+  }
+  return value == first;
+}
+
 double yawOf(const geometry_msgs::msg::Quaternion & q)
 {
   return tf2::getYaw(q);
+}
+
+/// The footprint (points with x and y round base_link) with base_link at a pose, in out.
+template<typename Points>
+void placeFootprint(const Points & footprint, const Pose2 & at, std::vector<Point2> * out)
+{
+  const double c = std::cos(at.yaw);
+  const double s = std::sin(at.yaw);
+  out->resize(footprint.size());
+  for (std::size_t i = 0; i < footprint.size(); ++i) {
+    const auto & q = footprint[i];
+    (*out)[i] = {at.x + c * q.x - s * q.y, at.y + s * q.x + c * q.y};
+  }
+}
+
+/// Parameter names (without the plugin prefix) with the field each one sets.
+using ParameterTable = std::vector<std::pair<std::string, double *>>;
+
+/// The tracking and speed-profile parameters that can be changed at run time (ros2 param set, for
+/// tuning): pure pursuit, the feed-forward plus feedback law and the speed profile's limits. A
+/// change takes effect at the next cycle (the speed profile at the next re-plan).
+ParameterTable runtimeParameters(FrenetPursuitParams & p)
+{
+  SpeedProfileParams & sp = p.planner.speed;
+  PurePursuitParams & pp = p.pursuit;
+  FeedforwardFeedbackParams & ff = p.fffb;
+  return {
+    {"max_accel_mps2", &sp.accel_max},
+    {"max_decel_mps2", &sp.decel_max},
+    {"max_obstacle_decel_mps2", &sp.obstacle_decel_max},
+    {"max_lateral_accel_mps2", &sp.lateral_accel_max},
+    {"stop_approach_m", &sp.stop_approach_m},
+    {"lookahead_time_s", &pp.lookahead_time_s},
+    {"lookahead_min_m", &pp.lookahead_min_m},
+    {"lookahead_max_m", &pp.lookahead_max_m},
+    {"latency_s", &pp.latency_s},
+    {"speed_latency_s", &pp.speed_latency_s},
+    {"speed_hold_periods", &pp.speed_hold_periods},
+    {"stop_run_on_s", &pp.stop_run_on_s},
+    {"ff_lead_s", &ff.lead_s},
+    {"ff_lead_periods", &ff.lead_periods},
+    {"ff_window_s", &ff.window_s},
+    {"fb_length_time_s", &ff.length_time_s},
+    {"fb_length_min_m", &ff.length_min_m},
+    {"fb_length_max_m", &ff.length_max_m},
+    {"fb_damping", &ff.damping},
+    {"fb_max_approach_rad", &ff.max_approach_rad}};
+}
+
+/// The run-out watch's values, which can be changed at run time too.
+ParameterTable runOutParameters(RunOutParams & p)
+{
+  return {
+    {"run_out_range_m", &p.range_m},
+    {"run_out_width_m", &p.width_m},
+    {"run_out_window_s", &p.window_s},
+    {"run_out_min_time_s", &p.min_time_s},
+    {"run_out_min_speed_mps", &p.min_speed_mps},
+    {"run_out_time_margin_s", &p.time_margin_s},
+    {"run_out_horizon_s", &p.horizon_s},
+    {"run_out_hold_s", &p.hold_s}};
+}
+
+/// Declares the table's parameters (the fields' values are the defaults) and reads them.
+void declareAndGetAll(
+  const rclcpp_lifecycle::LifecycleNode::SharedPtr & node, const std::string & prefix,
+  const ParameterTable & table)
+{
+  for (const auto & [name, field] : table) {
+    *field = declareAndGet(node, prefix + name, *field);
+  }
+}
+
+/// The field of a name; null when the table does not have the name.
+double * fieldOf(const ParameterTable & table, const std::string & name)
+{
+  for (const auto & row : table) {
+    if (row.first == name) {
+      return row.second;
+    }
+  }
+  return nullptr;
 }
 
 }  // namespace
@@ -67,11 +172,8 @@ void FrenetPursuitController::loadParameters(const rclcpp_lifecycle::LifecycleNo
   auto & sp = fp.planner.speed;
   sp.v_max = declareAndGet(node, p + "max_speed_mps", 0.5);
   sp.v_min = declareAndGet(node, p + "min_speed_mps", 0.30);
-  sp.accel_max = declareAndGet(node, p + "max_accel_mps2", 0.5);
-  sp.decel_max = declareAndGet(node, p + "max_decel_mps2", 0.5);
-  sp.obstacle_decel_max = declareAndGet(node, p + "max_obstacle_decel_mps2", 0.0);
-  sp.lateral_accel_max = declareAndGet(node, p + "max_lateral_accel_mps2", 1.0);
-  sp.stop_approach_m = declareAndGet(node, p + "stop_approach_m", sp.stop_approach_m);
+  // The speed profile's limits, and the values of both steering laws.
+  declareAndGetAll(node, p, runtimeParameters(fp));
   const double r_min = declareAndGet(node, p + "min_turning_radius_m", 0.45);
   const double k_max = r_min > 1e-3 ? 1.0 / r_min : 1e3;
   fp.planner.max_curvature = k_max;
@@ -147,56 +249,16 @@ void FrenetPursuitController::loadParameters(const rclcpp_lifecycle::LifecycleNo
   fp.max_distance_from_path_m =
     declareAndGet(node, p + "max_distance_from_path_m", fp.max_distance_from_path_m);
 
-  // Pure pursuit.
-  fp.pursuit.lookahead_time_s = declareAndGet(node, p + "lookahead_time_s", fp.pursuit.lookahead_time_s);
-  fp.pursuit.lookahead_min_m = declareAndGet(node, p + "lookahead_min_m", fp.pursuit.lookahead_min_m);
-  fp.pursuit.lookahead_max_m = declareAndGet(node, p + "lookahead_max_m", fp.pursuit.lookahead_max_m);
-  fp.pursuit.latency_s = declareAndGet(node, p + "latency_s", fp.pursuit.latency_s);
-  fp.pursuit.speed_latency_s = declareAndGet(node, p + "speed_latency_s", fp.pursuit.speed_latency_s);
-  fp.pursuit.speed_hold_periods =
-    declareAndGet(node, p + "speed_hold_periods", fp.pursuit.speed_hold_periods);
-  fp.pursuit.stop_run_on_s = declareAndGet(node, p + "stop_run_on_s", fp.pursuit.stop_run_on_s);
-
   // Steering law: pure pursuit (default) or feed-forward plus feedback (feedforward_feedback.hpp).
-  const std::string law = declareAndGet(node, p + "steering_law", std::string("pure_pursuit"));
-  if (law == "pure_pursuit") {
-    fp.steering_law = SteeringLaw::kPurePursuit;
-  } else if (law == "feedforward_feedback") {
-    fp.steering_law = SteeringLaw::kFeedforwardFeedback;
-  } else {
-    throw std::runtime_error("FrenetPursuitController: " + p + "steering_law must be "
-            "'pure_pursuit' or 'feedforward_feedback', not '" + law + "'");
-  }
-  FeedforwardFeedbackParams & ff = fp.fffb;
-  ff.lead_s = declareAndGet(node, p + "ff_lead_s", ff.lead_s);
-  ff.lead_periods = declareAndGet(node, p + "ff_lead_periods", ff.lead_periods);
-  ff.window_s = declareAndGet(node, p + "ff_window_s", ff.window_s);
-  ff.length_time_s = declareAndGet(node, p + "fb_length_time_s", ff.length_time_s);
-  ff.length_min_m = declareAndGet(node, p + "fb_length_min_m", ff.length_min_m);
-  ff.length_max_m = declareAndGet(node, p + "fb_length_max_m", ff.length_max_m);
-  ff.damping = declareAndGet(node, p + "fb_damping", ff.damping);
-  ff.max_approach_rad = declareAndGet(node, p + "fb_max_approach_rad", ff.max_approach_rad);
-  const std::string yaw_speed = declareAndGet(node, p + "yaw_rate_speed", std::string("command"));
-  if (yaw_speed == "command") {
-    fp.yaw_rate_speed = YawRateSpeed::kCommand;
-  } else if (yaw_speed == "predicted") {
-    fp.yaw_rate_speed = YawRateSpeed::kPredicted;
-  } else {
-    throw std::runtime_error("FrenetPursuitController: " + p + "yaw_rate_speed must be "
-            "'command' or 'predicted', not '" + yaw_speed + "'");
-  }
+  fp.steering_law = isFirstWord(node, p + "steering_law", "pure_pursuit", "feedforward_feedback") ?
+    SteeringLaw::kPurePursuit : SteeringLaw::kFeedforwardFeedback;
+  fp.yaw_rate_speed = isFirstWord(node, p + "yaw_rate_speed", "command", "predicted") ?
+    YawRateSpeed::kCommand : YawRateSpeed::kPredicted;
 
   // Angular command: yaw rate, or a steering command for a drive that maps the angular
   // command to a fixed steering angle per unit whatever the speed.
-  const std::string angular = declareAndGet(node, p + "angular_output", std::string("yaw_rate"));
-  if (angular == "yaw_rate") {
-    fp.angular_output = AngularOutput::kYawRate;
-  } else if (angular == "steering") {
-    fp.angular_output = AngularOutput::kSteering;
-  } else {
-    throw std::runtime_error("FrenetPursuitController: " + p + "angular_output must be "
-            "'yaw_rate' or 'steering', not '" + angular + "'");
-  }
+  fp.angular_output = isFirstWord(node, p + "angular_output", "yaw_rate", "steering") ?
+    AngularOutput::kYawRate : AngularOutput::kSteering;
   fp.wheel_base_m = declareAndGet(node, p + "wheel_base_m", fp.wheel_base_m);
   fp.steering_per_angular_command =
     declareAndGet(node, p + "steering_per_angular_command", fp.steering_per_angular_command);
@@ -225,13 +287,7 @@ void FrenetPursuitController::loadParameters(const rclcpp_lifecycle::LifecycleNo
   lb.lane_width_m = declareAndGet(node, p + "lane_width_m", lb.lane_width_m);
   lb.line_width_m = declareAndGet(node, p + "line_width_m", lb.line_width_m);
   lb.line_margin_m = declareAndGet(node, p + "line_margin_m", lb.line_margin_m);
-  const std::string oncoming =
-    declareAndGet(node, p + "oncoming_lane_side", std::string("left"));
-  if (oncoming != "left" && oncoming != "right") {
-    throw std::runtime_error("FrenetPursuitController: " + p + "oncoming_lane_side must be "
-            "'left' or 'right', not '" + oncoming + "'");
-  }
-  lb.oncoming_left = oncoming == "left";
+  lb.oncoming_left = isFirstWord(node, p + "oncoming_lane_side", "left", "right");
   lb.outline_front_m = declareAndGet(node, p + "outline_front_m", lb.outline_front_m);
   lb.outline_rear_m = declareAndGet(node, p + "outline_rear_m", lb.outline_rear_m);
   lb.outline_half_width_m =
@@ -326,14 +382,7 @@ void FrenetPursuitController::loadParameters(const rclcpp_lifecycle::LifecycleNo
   run_out_on_ = declareAndGet(node, p + "run_out_watch", false);
   run_out_topic_ = declareAndGet(node, p + "run_out_scan_topic", std::string("/scan"));
   RunOutParams ro;
-  ro.range_m = declareAndGet(node, p + "run_out_range_m", ro.range_m);
-  ro.width_m = declareAndGet(node, p + "run_out_width_m", ro.width_m);
-  ro.window_s = declareAndGet(node, p + "run_out_window_s", ro.window_s);
-  ro.min_time_s = declareAndGet(node, p + "run_out_min_time_s", ro.min_time_s);
-  ro.min_speed_mps = declareAndGet(node, p + "run_out_min_speed_mps", ro.min_speed_mps);
-  ro.time_margin_s = declareAndGet(node, p + "run_out_time_margin_s", ro.time_margin_s);
-  ro.horizon_s = declareAndGet(node, p + "run_out_horizon_s", ro.horizon_s);
-  ro.hold_s = declareAndGet(node, p + "run_out_hold_s", ro.hold_s);
+  declareAndGetAll(node, p, runOutParameters(ro));
   const std::string ro_problem = runOutProblem(ro);
   if (!ro_problem.empty()) {
     throw std::runtime_error("FrenetPursuitController: " + p + ro_problem);
@@ -607,8 +656,8 @@ void FrenetPursuitController::markQueuedScans(bool view_rule, bool watch)
         const auto rover = tf_->lookupTransform(frame, base, stamp);
         const auto t0 = std::chrono::steady_clock::now();
         seen_.markScan(rays, sx, sy, syaw, view_max_range_m_, t);
-        placeFootprint(rover.transform.translation.x, rover.transform.translation.y,
-          yawOf(rover.transform.rotation));
+        placeFootprint(view_footprint_, {rover.transform.translation.x,
+            rover.transform.translation.y, yawOf(rover.transform.rotation)}, &view_polygon_);
         seen_.markPolygon(view_polygon_, t);
         mark_us_last_ = std::chrono::duration<double, std::micro>(
           std::chrono::steady_clock::now() - t0).count();
@@ -637,22 +686,14 @@ ViewFn FrenetPursuitController::viewCheck(double t_now, double memory_s)
     return ViewFn();
   }
   return [this, t_now, memory_s](double x, double y, double yaw) {
-           const double wx = tf_x_ + tf_cos_ * x - tf_sin_ * y;
-           const double wy = tf_y_ + tf_sin_ * x + tf_cos_ * y;
-           placeFootprint(wx, wy, yaw + tf_yaw_);
+           placeFootprint(view_footprint_, toCostmap(x, y, yaw), &view_polygon_);
            return seen_.polygonSeen(view_polygon_, t_now, memory_s);
          };
 }
 
-void FrenetPursuitController::placeFootprint(double x, double y, double yaw)
+Pose2 FrenetPursuitController::toCostmap(double x, double y, double yaw) const
 {
-  const double c = std::cos(yaw);
-  const double s = std::sin(yaw);
-  view_polygon_.resize(view_footprint_.size());
-  for (std::size_t i = 0; i < view_footprint_.size(); ++i) {
-    const Point2 & q = view_footprint_[i];
-    view_polygon_[i] = {x + c * q.x - s * q.y, y + s * q.x + c * q.y};
-  }
+  return {tf_x_ + tf_cos_ * x - tf_sin_ * y, tf_y_ + tf_sin_ * x + tf_cos_ * y, yaw + tf_yaw_};
 }
 
 void FrenetPursuitController::beginRunOutCycle(const Pose2 & p, double v)
@@ -703,14 +744,7 @@ bool FrenetPursuitController::touchesRunOutLine(
   if (run_out_.lines().empty() && run_out_.strips().empty()) {
     return false;
   }
-  const double wx = tf_x_ + tf_cos_ * x - tf_sin_ * y;
-  const double wy = tf_y_ + tf_sin_ * x + tf_cos_ * y;
-  const double c = std::cos(yaw + tf_yaw_);
-  const double s = std::sin(yaw + tf_yaw_);
-  run_out_polygon_.resize(fp.size());
-  for (std::size_t i = 0; i < fp.size(); ++i) {
-    run_out_polygon_[i] = {wx + c * fp[i].x - s * fp[i].y, wy + s * fp[i].x + c * fp[i].y};
-  }
+  placeFootprint(fp, toCostmap(x, y, yaw), &run_out_polygon_);
   return run_out_.touches(run_out_polygon_);
 }
 
@@ -731,30 +765,23 @@ std::string FrenetPursuitController::runOutProblem(const RunOutParams & p)
   return "";
 }
 
-const std::vector<std::string> & FrenetPursuitController::runtimeParameters()
-{
-  static const std::vector<std::string> names = {
-    "lookahead_time_s", "lookahead_min_m", "lookahead_max_m", "latency_s", "speed_latency_s",
-    "speed_hold_periods", "stop_run_on_s", "max_accel_mps2",
-    "max_decel_mps2", "max_obstacle_decel_mps2", "max_lateral_accel_mps2", "stop_approach_m",
-    "ff_lead_s", "ff_lead_periods", "ff_window_s", "fb_length_time_s", "fb_length_min_m",
-    "fb_length_max_m",
-    "fb_damping", "fb_max_approach_rad"};
-  return names;
-}
-
 rcl_interfaces::msg::SetParametersResult FrenetPursuitController::onParameters(
   const std::vector<rclcpp::Parameter> & parameters)
 {
   rcl_interfaces::msg::SetParametersResult result;
   result.successful = true;
+  const auto refuse = [&result](const std::string & reason) {
+      result.successful = false;
+      result.reason = reason;
+      return result;
+    };
   const std::string prefix = plugin_name_ + ".";
   std::lock_guard<std::mutex> lock(mutex_);
   FrenetPursuitParams p = params_;
-  PurePursuitParams & pp = p.pursuit;
-  SpeedProfileParams & sp = p.planner.speed;
+  const ParameterTable table = runtimeParameters(p);
   bool changed = false;
   RunOutParams ro = run_out_.params();
+  const ParameterTable ro_table = runOutParameters(ro);
   bool ro_changed = false;
   int run_out_set_on = -1;
   int candidate_markers_set = -1;
@@ -768,21 +795,15 @@ rcl_interfaces::msg::SetParametersResult FrenetPursuitController::onParameters(
       // The law can change between cycles (the two laws keep no state of their own): the
       // simulator's comparison alternates them in one session.
       if (param.get_type() != rclcpp::ParameterType::PARAMETER_STRING) {
-        result.successful = false;
-        result.reason = full + " must be a string: 'pure_pursuit' or 'feedforward_feedback'";
-        return result;
+        return refuse(full + " must be a string: 'pure_pursuit' or 'feedforward_feedback'");
       }
       const std::string law = param.as_string();
-      if (law == "pure_pursuit") {
-        p.steering_law = SteeringLaw::kPurePursuit;
-      } else if (law == "feedforward_feedback") {
-        p.steering_law = SteeringLaw::kFeedforwardFeedback;
-      } else {
-        result.successful = false;
-        result.reason = full + " must be 'pure_pursuit' or 'feedforward_feedback', not '" + law +
-          "'";
-        return result;
+      const std::string problem = twoWordProblem(full, law, "pure_pursuit", "feedforward_feedback");
+      if (!problem.empty()) {
+        return refuse(problem);
       }
+      p.steering_law = law == "pure_pursuit" ?
+        SteeringLaw::kPurePursuit : SteeringLaw::kFeedforwardFeedback;
       changed = true;
       RCLCPP_INFO(logger_, "%s: steering_law set to %s at run time (from the next cycle)",
         plugin_name_.c_str(), law.c_str());
@@ -790,9 +811,7 @@ rcl_interfaces::msg::SetParametersResult FrenetPursuitController::onParameters(
     }
     if (name == "candidate_markers") {
       if (param.get_type() != rclcpp::ParameterType::PARAMETER_BOOL) {
-        result.successful = false;
-        result.reason = full + " must be a bool";
-        return result;
+        return refuse(full + " must be a bool");
       }
       candidate_markers_set = param.as_bool();
       continue;
@@ -801,84 +820,45 @@ rcl_interfaces::msg::SetParametersResult FrenetPursuitController::onParameters(
       // The run-out watch: on / off and its doubles, checked together below.
       if (name == "run_out_watch") {
         if (param.get_type() != rclcpp::ParameterType::PARAMETER_BOOL) {
-          result.successful = false;
-          result.reason = full + " must be a bool";
-          return result;
+          return refuse(full + " must be a bool");
         }
         run_out_set_on = param.as_bool();
         continue;
       }
       if (param.get_type() != rclcpp::ParameterType::PARAMETER_DOUBLE) {
-        result.successful = false;
-        result.reason = full + " must be a double";
-        return result;
+        return refuse(full + " must be a double");
       }
-      double * target =
-        name == "run_out_range_m" ? &ro.range_m :
-        name == "run_out_width_m" ? &ro.width_m :
-        name == "run_out_window_s" ? &ro.window_s :
-        name == "run_out_min_time_s" ? &ro.min_time_s :
-        name == "run_out_min_speed_mps" ? &ro.min_speed_mps :
-        name == "run_out_time_margin_s" ? &ro.time_margin_s :
-        name == "run_out_horizon_s" ? &ro.horizon_s :
-        name == "run_out_hold_s" ? &ro.hold_s : nullptr;
-      if (target != nullptr) {
-        *target = param.as_double();
+      if (double * field = fieldOf(ro_table, name)) {
+        *field = param.as_double();
         ro_changed = true;
       }
       continue;
     }
-    const auto & names = runtimeParameters();
-    if (std::find(names.begin(), names.end(), name) == names.end()) {
+    double * field = fieldOf(table, name);
+    if (field == nullptr) {
       continue;
     }
     if (param.get_type() != rclcpp::ParameterType::PARAMETER_DOUBLE) {
-      result.successful = false;
-      result.reason = full + " must be a double";
-      return result;
+      return refuse(full + " must be a double");
     }
-    const double v = param.as_double();
-    double * target =
-      name == "lookahead_time_s" ? &pp.lookahead_time_s :
-      name == "lookahead_min_m" ? &pp.lookahead_min_m :
-      name == "lookahead_max_m" ? &pp.lookahead_max_m :
-      name == "latency_s" ? &pp.latency_s :
-      name == "speed_latency_s" ? &pp.speed_latency_s :
-      name == "speed_hold_periods" ? &pp.speed_hold_periods :
-      name == "stop_run_on_s" ? &pp.stop_run_on_s :
-      name == "max_accel_mps2" ? &sp.accel_max :
-      name == "max_decel_mps2" ? &sp.decel_max :
-      name == "max_obstacle_decel_mps2" ? &sp.obstacle_decel_max :
-      name == "max_lateral_accel_mps2" ? &sp.lateral_accel_max :
-      name == "stop_approach_m" ? &sp.stop_approach_m :
-      name == "ff_lead_s" ? &p.fffb.lead_s :
-      name == "ff_lead_periods" ? &p.fffb.lead_periods :
-      name == "ff_window_s" ? &p.fffb.window_s :
-      name == "fb_length_time_s" ? &p.fffb.length_time_s :
-      name == "fb_length_min_m" ? &p.fffb.length_min_m :
-      name == "fb_length_max_m" ? &p.fffb.length_max_m :
-      name == "fb_damping" ? &p.fffb.damping : &p.fffb.max_approach_rad;
-    *target = v;
+    *field = param.as_double();
     changed = true;
-    RCLCPP_INFO(logger_, "%s: %s set to %.4f at run time", plugin_name_.c_str(), name.c_str(), v);
+    RCLCPP_INFO(logger_, "%s: %s set to %.4f at run time", plugin_name_.c_str(), name.c_str(),
+      *field);
   }
   // The run-out watch: its values checked as at configure; switched on only where configure made
   // the scan subscription for it (or for the view rule, on the same topic).
   if (ro_changed) {
     const std::string problem = runOutProblem(ro);
     if (!problem.empty()) {
-      result.successful = false;
-      result.reason = prefix + problem;
-      return result;
+      return refuse(prefix + problem);
     }
   }
   if (run_out_set_on == 1 && !run_out_on_ &&
     (!scan_sub_ || (params_.borrow.enabled && view_scan_topic_ != run_out_topic_)))
   {
-    result.successful = false;
-    result.reason = prefix + "run_out_watch can be switched on at run time only where the "
-      "parameter file had it on (the scan subscription is made at configure)";
-    return result;
+    return refuse(prefix + "run_out_watch can be switched on at run time only where the "
+             "parameter file had it on (the scan subscription is made at configure)");
   }
   if (ro_changed) {
     run_out_.setParams(ro);
@@ -1073,15 +1053,14 @@ void FrenetPursuitController::setSpeedLimit(const double & speed_limit, const bo
 bool FrenetPursuitController::touches(
   double x, double y, double yaw, const std::vector<geometry_msgs::msg::Point> & fp)
 {
-  const double wx = tf_x_ + tf_cos_ * x - tf_sin_ * y;
-  const double wy = tf_y_ + tf_sin_ * x + tf_cos_ * y;
+  const Pose2 w = toCostmap(x, y, yaw);
   auto * costmap = costmap_ros_->getCostmap();
   unsigned int mx = 0;
   unsigned int my = 0;
-  if (!costmap->worldToMap(wx, wy, mx, my)) {
+  if (!costmap->worldToMap(w.x, w.y, mx, my)) {
     return false;  // outside the local costmap: nothing known there
   }
-  const double cost = collision_checker_.footprintCostAtPose(wx, wy, yaw + tf_yaw_, fp);
+  const double cost = collision_checker_.footprintCostAtPose(w.x, w.y, w.yaw, fp);
   if (cost == static_cast<double>(nav2_costmap_2d::NO_INFORMATION)) {
     return false;  // unknown space is not an obstacle
   }
@@ -1143,14 +1122,10 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
     footprint_ = costmap_ros_->getRobotFootprint();
     costmap_lock = std::make_unique<std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t>>(
       *(costmap_ros_->getCostmap()->getMutex()));
+    // Without the run-out watch there are no lines to touch.
     collides_fn = [this](double x, double y, double yaw) {
-        return touches(x, y, yaw, footprint_);
+        return touches(x, y, yaw, footprint_) || touchesRunOutLine(x, y, yaw, footprint_);
       };
-    if (watch) {
-      collides_fn = [this](double x, double y, double yaw) {
-          return touches(x, y, yaw, footprint_) || touchesRunOutLine(x, y, yaw, footprint_);
-        };
-    }
     const double clearance = params_.borrow.pass_clearance_m;
     if (params_.borrow.enabled && clearance > 0.0) {
       // The band: a circular footprint grown in radius, a polygon padded as the costmap pads.
@@ -1167,14 +1142,9 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
         nav2_costmap_2d::padFootprint(band_footprint_, clearance);
       }
       in_band_fn = [this](double x, double y, double yaw) {
-          return touches(x, y, yaw, band_footprint_);
+          return touches(x, y, yaw, band_footprint_) ||
+                 touchesRunOutLine(x, y, yaw, band_footprint_);
         };
-      if (watch) {
-        in_band_fn = [this](double x, double y, double yaw) {
-            return touches(x, y, yaw, band_footprint_) ||
-                   touchesRunOutLine(x, y, yaw, band_footprint_);
-          };
-      }
     }
   }
 

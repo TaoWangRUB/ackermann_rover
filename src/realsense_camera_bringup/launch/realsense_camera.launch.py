@@ -113,8 +113,8 @@ def generate_launch_description() -> LaunchDescription:
         ('d435i_depth_fps',         '30'),
         ('d435i_rgb_auto_exposure', 'false'),
         # Colour exposure in units of 100 us (80 = 8 ms), gain without a unit.
-        ('d435i_rgb_exposure',      '80'), #200
-        ('d435i_rgb_gain',          '32'), #128
+        ('d435i_rgb_exposure',      '80'),
+        ('d435i_rgb_gain',          '32'),
         # Exposure and gain set on the Control Center page, written by
         # rover_monitor (publisher.color_exposure.settings_file, the same
         # path) and used instead of the two above until the next reboot.

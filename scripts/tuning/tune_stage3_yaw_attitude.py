@@ -29,7 +29,7 @@ import time
 sys.path.insert(0, __import__("os").path.dirname(__file__))
 from px4_tuning_lib import (
     connect_mavlink, param_get, param_set, collect_telemetry,
-    pub_cmd_vel, stop_cmd_vel, compute_stats,
+    pub_cmd_vel, stop_cmd_vel,
     install_abort_handler, is_aborted, confirm, ensure_mode_and_arm,
     shutdown_cmd_vel_publisher,
 )
@@ -58,12 +58,10 @@ def run_heading_step_test(mav, speed: float, yaw_rate_cmd: float):
     2. Drive forward with angular.z=0 for HOLD_DURATION (heading hold)
     3. Measure oscillation and drift during hold phase
     """
-    total = STEP_DURATION + HOLD_DURATION + 1
-
     # Phase 1: heading step
     proc1 = pub_cmd_vel(speed, yaw_rate_cmd, STEP_DURATION + 0.5, rate_hz=10)
     time.sleep(0.3)
-    step_samples = collect_telemetry(mav, STEP_DURATION)
+    collect_telemetry(mav, STEP_DURATION)
     proc1.wait()
 
     # Phase 2: heading hold

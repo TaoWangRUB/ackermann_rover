@@ -85,8 +85,7 @@ class DistanceField
 public:
   void build(const std::vector<Segment> & segments, double cell_m = 0.01, double max_m = 0.25);
   bool empty() const {return nx_ == 0;}
-  double max_distance() const {return max_m_;}
-  // Distance to the nearest line of `paint` (max_distance() when farther or
+  // Distance to the nearest line of `paint` (max_m of build when farther or
   // off the raster).
   double distance(double x, double y, uint8_t paint) const
   {
@@ -184,15 +183,12 @@ struct LocateResult
   double profile_var{0.0};           // the profile's variance in that direction (0: not run)
   std::size_t support_left_out{0};   // support: points left out of the reported covariance
   double support_top_share{0.0};     // their share of the points' information in the fit's weakest direction
-  double support_sigma_ratio{1.0};   // sigma in the fit's weakest direction: without them / with them
-  bool tracking_failed{false};       // tracking_first: the tracking fit was not valid, the search ran
   std::size_t candidates{0};         // grid poses scored
   std::size_t seeds{0};              // local maxima kept
   std::size_t refined{0};            // fits run
   std::size_t solutions{0};          // distinct solutions that pass
   double best_fraction{0.0};
   double second_fraction{-1.0};      // -1: no second solution
-  Pose2 second_pose;                 // the second solution (when there is one)
   double window_along{0.0};
   double window_across{0.0};
   double window_yaw{0.0};
@@ -215,7 +211,6 @@ struct SupportResult
   std::size_t matched{0};            // points within the gate at fit.pose
   std::size_t left_out{0};
   double top_share{0.0};             // share of the points' information in the fit's weakest direction
-  double sigma_ratio{1.0};           // sigma in the fit's weakest direction: cov / fit.cov
 };
 SupportResult support_covariance(
   const std::vector<FloorPoint> & points, const LineMap & map, const MatchParams & match, const MatchResult & fit,
