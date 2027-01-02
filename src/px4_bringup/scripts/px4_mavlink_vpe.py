@@ -89,6 +89,7 @@ def enu_flu_to_ned_frd(pos_enu, q_enu_xyzw, vel_flu):
 # ── ROS 2 node ───────────────────────────────────────────────────────────────
 
 class MavlinkVPENode(Node):
+
     def __init__(self, conn_target: str, baud: int, rate_hz: float, odom_topic: str):
         super().__init__('mavlink_vpe')
 
