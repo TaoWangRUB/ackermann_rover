@@ -55,6 +55,19 @@ from nav2_common.launch import RewrittenYaml
 DRIVE_MODES = ('manual', 'speed_rate')
 
 
+# FollowLane's stop_run_on_s with drive_mode speed_rate in the simulator (use_sim_time true),
+# unless a parameter file sets it. A zero speed command makes PX4 switch its speed loop off, and
+# the motor brakes alone: the rover runs on about 0.15 m from 0.30 m/s, so FollowLane has to send
+# the zero that much earlier. 0.45 s is the value measured for that case
+# (openspec/changes/add-sim-speed-rate-drive/design.md, D10, step E4: lane goals ended -0.005 to
+# +0.028 m along, in laps at 2 m/s whose last 0.5 m is at 0.30 m/s); the model test
+# SpeedRateDriveStopRunOn (frenet_pursuit_controller, test_closed_loop.cpp) uses the same. It is
+# the simulator's motor, so a real rover (use_sim_time false) does not get it, also with
+# speed_rate: there the files' value holds, 0 if they set none, until the rover's own run-on is
+# measured. With PX4's standstill brake it is less: the simulator's speed files set 0.21.
+SPEED_RATE_STOP_RUN_ON_S = 0.45
+
+
 # The simulator's race speed profile (config/; start_sim_session.sh --race-speed writes a copy of
 # the same name with the step's top speed): refused outside a simulator session.
 RACE_SPEED_PARAMS = 'nav2_params_sim_race.yaml'
@@ -258,7 +271,9 @@ ARGUMENTS = [
             'and the collision monitor runs behind the steering adapter. speed_rate (PX4 Rover '
             'Speed Rate, the simulator session): a yaw rate, closed by PX4; FollowLane sends a '
             'yaw rate (angular_output yaw_rate) and the monitor, which scales speed and yaw '
-            'rate by the same ratio, keeps the commanded curvature without the adapter'
+            'rate by the same ratio, keeps the commanded curvature without the adapter; FollowLane '
+            'in the simulator (use_sim_time true) also stops earlier, because its motor brakes '
+            'alone after a zero command (stop_run_on_s 0.45 unless a parameter file sets it)'
         ),
     ),
     DeclareLaunchArgument(
@@ -821,6 +836,8 @@ def launch_setup(context, *args, **kwargs):
             if key in smoother_profile:
                 min_velocity_override[key] = list(smoother_profile[key])
 
+    on_sim_time = use_sim_time.perform(context).strip().lower() in ('true', '1')
+
     # The drive mode: what angular.z means downstream (see DRIVE_MODES).
     drive_mode = LaunchConfiguration('drive_mode').perform(context).strip().lower()
     monitor_speed_only = resolve_monitor_speed_only(
@@ -828,6 +845,10 @@ def launch_setup(context, *args, **kwargs):
 
     controller_params = [configured_params] + free_drive_params
     if follow_lane:
+        if drive_mode == 'speed_rate' and on_sim_time:
+            # A dictionary before the files: every file that sets the value wins over it (see the
+            # comment on dictionaries below).
+            controller_params.insert(0, {'FollowLane.stop_run_on_s': SPEED_RATE_STOP_RUN_ON_S})
         borrow_on = LaunchConfiguration('lane_borrow').perform(context) == 'true'
         # lane_borrow and angular_output are set in the overlay itself. The dictionary below
         # reaches the controller as a parameter file keyed '/**' (its Node action has no name),
@@ -924,7 +945,6 @@ def launch_setup(context, *args, **kwargs):
     lane_navigator_params = lane_bt_navigator_params(params_file, bay_parking) if on_lanes else {}
     # The controller server's reason in the result of a failed lane goal: simulator sessions only
     # (start_sim_session.sh marks every process with SIM_SESSION), whatever the speed profile.
-    on_sim_time = use_sim_time.perform(context).strip().lower() in ('true', '1')
     if on_lanes and on_sim_time and os.environ.get('SIM_SESSION'):
         lane_navigator_params[CONTROLLER_ERROR_SWITCH] = True
 

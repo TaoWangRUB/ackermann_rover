@@ -233,6 +233,58 @@ def test_a_missing_speed_params_file_is_an_error():
         nodes(dict(ROVER, speed_params='/nonexistent/speed.yaml'))
 
 
+# FollowLane's stop run-on (stop_run_on_s): how much earlier it commands zero, for a drive whose
+# motor brakes alone after a zero command (PX4's speed and rate mode without a standstill brake).
+RUN_ON = 'FollowLane.stop_run_on_s'
+RATE_LANES = dict(ON_LANES, drive_mode='speed_rate', use_sim_time='true')   # a simulator session
+
+
+@pytest.mark.parametrize('mode', [{}, {'drive_mode': 'manual'}], ids=['default', 'manual'])
+def test_manual_gets_no_run_on(mode):
+    # What the rover boots in: the two parameter files and nothing else, the plugin's 0 applies.
+    sources, controller = nodes(dict(ON_LANES, **mode))['controller_server']
+    assert sources == 2
+    assert RUN_ON not in controller
+    sources, controller = nodes(dict(ON_LANES, speed_params=SIM_SPEED_FILE, **mode))[
+        'controller_server']
+    assert sources == 3
+    assert controller[RUN_ON] == 0.21
+
+
+def test_speed_rate_without_a_speed_file_gets_the_motors_run_on():
+    assert nodes(RATE_LANES)['controller_server'][1][RUN_ON] == 0.45
+
+
+def test_a_real_rover_in_speed_rate_does_not_get_the_simulators_motor():
+    # The number is the simulator's motor: without sim time only the files' value counts.
+    sources, controller = nodes(dict(RATE_LANES, use_sim_time='false'))['controller_server']
+    assert sources == 2
+    assert RUN_ON not in controller
+
+
+@pytest.mark.parametrize('speed_file', [SIM_SPEED_FILE, RACE_SPEED_FILE], ids=['sim', 'race'])
+def test_speed_rate_keeps_the_speed_files_run_on(monkeypatch, speed_file):
+    monkeypatch.setenv('SIM_SESSION', 'sim_session_78')
+    found = nodes(dict(RATE_LANES, speed_params=speed_file))
+    assert found['controller_server'][1][RUN_ON] == 0.21
+
+
+def test_speed_rate_keeps_the_parameter_files_run_on(tmp_path):
+    with open(os.path.join(PKG_DIR, 'config', 'nav2_params.yaml')) as f:
+        data = yaml.safe_load(f)
+    data['controller_server']['ros__parameters']['FollowLane'] = {'stop_run_on_s': 0.1}
+    own = tmp_path / 'nav2_params.yaml'
+    own.write_text(yaml.safe_dump(data))
+    assert nodes(dict(RATE_LANES, params_file=str(own)))['controller_server'][1][RUN_ON] == 0.1
+
+
+@pytest.mark.parametrize('arguments', [ROVER, dict(ON_LANES, lane_controller='mppi')],
+                         ids=['free', 'mppi_on_lanes'])
+def test_speed_rate_without_follow_lane_gets_no_run_on(arguments):
+    found = nodes(dict(arguments, drive_mode='speed_rate', use_sim_time='true'))
+    assert RUN_ON not in found['controller_server'][1]
+
+
 # The simulator's race profile (openspec change add-race-track).
 def test_race_profile_in_a_simulator_session(monkeypatch):
     monkeypatch.setenv('SIM_SESSION', 'sim_session_78')

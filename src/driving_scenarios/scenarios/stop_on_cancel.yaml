@@ -1,5 +1,6 @@
 # The operator cancels a running goal ("Cancel goal"): the rover must stop soon.
 # Limits: where each comes from is said beside it.
+# Known gap: fails in PX4's speed and rate mode, the motor coasts (see stop_distance below).
 format: 1
 name: stop_on_cancel
 description: >
@@ -30,15 +31,18 @@ story:
         # Limit = v^2 / (2 * decel_mps2) + v * latency_s, v = base_link's true speed when
         # the event fires; the runner records v, the limit and the latency this stop needed.
         #
-        # What stops the rover after a cancel (Nav2 1.3.11 and this stack's settings): the
-        # controller_server sees the cancel at its next cycle and, as the Frenet plugin keeps
-        # nav2_core's cancel() (which ends at once), publishes one zero command
-        # ("Cancellation was successful. Stopping the robot."). velocity_smoother ramps its
-        # output down to it at max_decel (x), collision_monitor passes it on, RoverManual
-        # maps it straight to the throttle (PX4's RO_DECEL_LIM is off in SITL) and the wheel
-        # joints follow the throttle (velocity control; longitudinal friction mu2 1.0 allows
-        # about 9.8 m/s^2). So the smoother's limit governs; it is read from the node at run
-        # time (Nav2 writes it negative, the runner takes its size).
+        # What the limit describes: a stop along the smoother's ramp. After the cancel the
+        # controller_server publishes one zero command; velocity_smoother ramps its output down
+        # to it at max_decel (x), 2.5 m/s^2, read from the node at run time (Nav2 writes it
+        # negative, the runner takes its size). At the 0.306 m/s the rover drives it is 0.123 m.
+        #
+        # Known gap at this profile in PX4's speed and rate mode: the rover does not follow that
+        # ramp. Since 2026-12-11 the simulator's drive is a motor that coasts after a zero
+        # command, and PX4 has no standstill brake here, as on the rover's firmware. Three runs
+        # (2026-12-12 and 2026-12-29) gave 0.166, 0.194 and 0.175 m; the speed decayed with a
+        # time constant of 0.45 to 0.51 s. That is no reason to widen the limit. The gap closes
+        # when the rover is shown to stop within the limit after a cancel, in the mode it drives
+        # in, with or without a standstill brake in its firmware.
         decel_mps2: velocity_smoother/max_decel[0]
         # Sim seconds from the cancel to the start of the ramp at the wheels, an upper
         # estimate until runs give the value: ~0.02 s for bt_navigator (10 ms loop) to pass
@@ -46,7 +50,8 @@ story:
         # sees it: its loop is paced on wall time at 10 Hz, so a cycle is 0.1 s times the
         # real-time factor in sim time (0.10 s at a factor of 1, 0.025 to 0.04 s at
         # 0.25 to 0.4); 0.175 s dead time and 0.04 s lag from the controller's output to the
-        # wheel speed for a stop (measured in add-frenet-pursuit-controller). Sum 0.335 s,
+        # wheel speed for a stop (measured in add-frenet-pursuit-controller on the simulator's
+        # drive before 2026-12-11, not on the motor that coasts). Sum 0.335 s,
         # rounded up. The smoother runs on wall time too, so at a real-time factor below 1
         # the limit errs on the long side (the runner records the factor).
         latency_s: 0.34
