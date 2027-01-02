@@ -95,7 +95,7 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       the real rover's linkage is not measured. (1) stays open.
 
 ## 2. The lane map (0.5 d)
-- [ ] 2.1 `course_map`: style values `park_handover_perpendicular_m` (1.00) and
+- [x] 2.1 `course_map`: style values `park_handover_perpendicular_m` (1.00) and
       `park_handover_parallel_m` (0.90); `handover`, `exit`, `zone` and `room` per bay in
       `lane_map.json`; the generator's checks (design D2, D4, D8).
       Note 2026-12-26: not built. As built the hand-over pose is computed by `BayGoal` from the
@@ -106,7 +106,17 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       Note 2026-12-28: the as-built design is kept (lead). None of this task's text is met as
       written: no style values, no `handover`, `exit`, `zone` or `room` in the lane map, no check
       in the generator.
-- [ ] 2.2 Tests: the hall's values (spec), a course whose hand-over would lie in a junction zone
+      2027-01-02, closed by decision: the design as built is kept. `BayGoal` computes the
+      hand-over pose from the bay's parked pose and its lane (the polygon says which bay a goal is
+      in), the exit pose is that pose, and the runner's guard uses the bay polygon. The room is the
+      path generator's 0.01 m rule, `IsPathValid` and, for a perpendicular bay, the check on the
+      controller's costmap; the judge's limits are fixed in the parking tree. Why: one source for
+      the hand-over pose, the code that drives it, instead of two that can drift apart, and a bay
+      whose hand-over would lie in a junction zone is refused when a goal asks for it, which is
+      safe at the time it matters. Not built of this task's text: the two style values, `handover`,
+      `exit`, `zone` and `room` in `lane_map.json`, and the generator's checks. Design D1, D2, D4,
+      D6, D8, D9, D11 and the spec delta say what is built.
+- [x] 2.2 Tests: the hall's values (spec), a course whose hand-over would lie in a junction zone
       is refused, the semantic map still reads the lane map.
       Note 2026-12-26: the hall's hand-over poses are tested in `test_bay_parking` (3.2). Not
       there: a course whose hand-over would lie in a junction zone is not refused anywhere.
@@ -115,6 +125,12 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       a goal asks for it, with the reason (`HandoverInAJunctionZoneIsRefused`); the course is
       still generated. "The semantic map still reads the lane map": met, `test_semantic_map.py`
       of `course_map` already does it.
+      2027-01-02, closed by decision, with 2.1: the tests are those of the design as built
+      (`test_bay_parking`: `HandoverPoses`, `HandoverInAJunctionZoneIsRefused`, `ExitPoses`,
+      `ParkedCheck`). Not built: a test of the room in the lane map (there is none) and a
+      generator that refuses a course whose hand-over would lie in a junction zone; the bay is
+      refused when a goal asks for it. The refusal is tested on the function `handoverPose`, not
+      through the tree.
 
 ## 3. The behaviour tree nodes (1 d)
 - [x] 3.1 As built: `BayGoal` (goal in a bay polygon, hand-over pose computed from the lane map),

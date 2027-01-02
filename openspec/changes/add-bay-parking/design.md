@@ -2,7 +2,9 @@
 
 The lead's scope for this round, in the user's words: "Do not over engineering. Only focus on
 functional part for parking." What was built differs from the decisions below where this section
-says so; the decisions are left as written for the parts still to come.
+says so. By the decision of 2027-01-02 to keep the design as built, D1, D2, D4, D6, D8, D9, the
+first point of D7 and D11's runner text now describe what is built and name what is not; D3, D5 and
+the rest of D7 keep their text, and this section says where they differ.
 
 | Decision | As built |
 |---|---|
@@ -193,8 +195,8 @@ factor is the run's own; `artifacts/ai/close-open-tasks/bay/sim/`):
 So the change is not done: items 4 (the perpendicular bay) and 5 fail, item 6 is not run. The open
 choices are in tasks.md 7.1.
 (As of 2026-12-26. Since then: `park_and_leave` 3 of 3 PASS (tasks.md 7.1), `park_beside_parked`
-asks for the refusal (the user's decision, 2026-12-29), `--all` was run (8.1). Open now are
-tasks.md 1.4, 2.1, 2.2 and 8.1.)
+asks for the refusal (the user's decision, 2026-12-29), `--all` was run (8.1). tasks.md 2.1 and
+2.2 were closed by decision on 2027-01-02; open are 1.4, 8.1 and 8.4.)
 
 As built (2026-12-28; unit tests and desk checks at that date, the simulator runs since are in
 tasks.md 6.4 and 7.1; numbers and scripts in
@@ -493,37 +495,51 @@ perpendicular bay; the real rover.
 the `polygon` of every bay in `lane_map.json`. Inside one: the target is that bay's
 `parked_pose` from the map, and the heading of the goal that was sent is not used (a click in
 the Control Center has no meaningful heading). Outside all: a lane goal, exactly as today.
-The new node `BayAt` does this for any pose; D8 uses it on the rover's own pose.
+The node `BayGoal` does this for the goal; D8's node `BayExit` uses the same function (`bayAt`)
+on the rover's own pose. Not built: a node `BayAt` of its own. Why: these two nodes are the only
+users.
 
 Why the map and not detection: the bay's place is known in the course frame and the stack
 keeps its position in that frame; valet systems and both open stacks take the spot from the
 map too (S4, S15, S11). A bay measured from its lines would be better on a real floor and is
 left out (Open points).
 
-### D2. Two phases with a stop between them; the hand-over point is in the lane map
+### D2. Two phases with a stop between them; `BayGoal` computes the hand-over point
 
 [choice] Phase 1: today's lane subtree (route, `EndPathAtGoal`, FollowLane, `lane_goal_checker`,
 the guard, its recovery) drives to the bay's hand-over pose, a point on the centre of the lane
 beside the bay, and stops there. Phase 2 plans from where the rover then stands.
 
-`course_map` writes the hand-over pose into the lane map [choice]:
+`BayGoal` computes the hand-over pose from the lane map when the goal is driven: the parked
+pose's projection on the centre line of the bay's lane (the bay's polygon says which bay the goal
+is in), then the distance below along that lane, heading along it. The distances are the node's
+ports `handover_perpendicular_m` and `handover_parallel_m` [choice]:
 
-- Perpendicular bay: `park_handover_perpendicular_m` (1.00 m) before the bay's centre. A2:
-  (-0.82, 2.20, 180 deg). [arithmetic] With 0.45 m arcs the forward path left-straight-right
-  into A2 needs at least 0.774 m: 21 deg to the left (0.03 m toward the centre line), then
-  111 deg to the right. The outer front corner passes 0.053 m inside the line to A3.
-- Parallel bay: `park_handover_parallel_m` (0.90 m) past the parked pose. P1:
-  (-1.09, 2.20, 180 deg). [arithmetic] The reverse S of two 0.45 m arcs for the 0.36 m side
-  shift is 0.72 m long (53 deg each).
+- Perpendicular bay: 1.00 m before the bay. A2: (-0.82, 2.20, 180 deg). [arithmetic] With 0.45 m
+  arcs the forward path left-straight-right into A2 needs at least 0.774 m: 21 deg to the left
+  (0.03 m toward the centre line), then 111 deg to the right. The outer front corner passes
+  0.053 m inside the line to A3 (with the outline of 2026-12-12, half width 0.087 m).
+- Parallel bay: 0.90 m past the parked pose. P1: (-1.09, 2.20, 180 deg). [arithmetic] The reverse
+  S of two 0.45 m arcs for the 0.36 m side shift is 0.72 m long (53 deg each).
 
-The generator refuses a course whose hand-over pose is not on the straight lane piece beside
-the bay or lies in a junction zone.
+A bay gets no hand-over pose, and the goal ends with error 94 and the reason, when the point is
+off the bay's lane piece, lies in a junction's zone (the rover would stop and wait where others
+cross) or the lane is not straight between the bay and it. The check is made when a goal asks for
+the bay (and when the rover leaves it, D8). The course generator does not make it, so such a
+course is still generated. From a lane the rover does not move for such a goal; a rover that
+stands in another bay has driven out of that one first (D8).
+
+Not built: `handover` per bay in `lane_map.json`, style values for the two distances, and the
+generator refusing a course. Why (decision of 2027-01-02): the hand-over pose then has one source,
+the code that drives it, instead of two that can drift apart, and the refusal is safe at the time
+it matters.
 
 Why a stop: both open stacks stop before the manoeuvre (S16, S11, S12); the planner then
 starts from a measured pose at rest, and FollowLane's stop is already tuned.
 
-Phase 1 is skipped when the rover is within 0.20 m of the hand-over pose (stock
-`ArePosesNear`) or stands in the goal bay (a second attempt, D6).
+Phase 1 is skipped when the rover stands in the goal bay: the goal is judged where the rover
+stands (D8). Not built: the skip within 0.20 m of the hand-over pose (`ArePosesNear`). Why: only
+the functional part was built (As built).
 
 ### D3. The manoeuvre is planned once, by SmacPlannerHybrid
 
@@ -554,14 +570,18 @@ Rejected:
 
 ### D4. The manoeuvre stays on the own lane and the bay
 
-[choice] A free-space plan knows no lanes. `course_map` writes a `zone` for every bay: the
-rectangle from the road's centre line to the bay's back line, along the road from 0.10 m
-beyond the hand-over or exit pose (whichever is farther) to 0.10 m beyond the bay's far
-side. The new node `PathInZone` fails a plan when it is empty or when a pose of it lies
-outside the zone (error 94, D6). The rover then never crosses the centre line for a
-manoeuvre, and a plan that would loop through the hall is refused instead of driven.
-Apollo plans inside a region of interest from its map and Autoware inside the map's parking
-lot (S15, S14).
+[choice] A free-space plan knows no lanes, so the bound is part of the path generator (D3 as
+built). The region is the band of the bay's lane (its centre line +- half the lane width)
+together with the bay's polygon, both from the lane map, and the rover's outline stays at least
+0.01 m inside it along the whole path. Without such a path the goal fails with error 94 (D6).
+The way in then never crosses the centre line (the way out may, D8), and a path that would loop
+through the hall cannot be built. Before the rover leaves the lane the path is also checked
+against the obstacles (D11 items 3 and 4). Apollo plans inside a region of interest from its map
+and Autoware inside the map's parking lot (S15, S14).
+
+Not built: a `zone` per bay in `lane_map.json` and a node `PathInZone`. Why (decision of
+2027-01-02): the generator takes only paths inside the region it makes from the lane and the bay,
+so a zone would be a second description of the same bound.
 
 ### D5. Regulated Pure Pursuit drives it at 0.30 m/s, both ways
 
@@ -588,33 +608,39 @@ command does.
 
 ### D6. The goal succeeds only when the stack's own pose is in the bay
 
-[choice] After FollowPath the new node `ParkedInBay` compares the rover's pose in the course
-frame (the stack's own, from TF) with the bay's pose: along and across the bay pose's heading
-and in heading. Limits: the bay's `room` from the lane map less `estimate_margin_m` 0.03 (the
-measured error of the stack's pose on the lanes, max 0.034 m along), and 0.20 rad:
+[choice] After the manoeuvre and a 1 s wait the node `ParkedInBay` compares the rover's pose in
+the course frame (the stack's own, from TF) with the bay's pose: along and across the bay pose's
+heading and in heading. The limits are fixed values in the parking tree, the same as the
+`stop_error` limits of `park_nose_in` and `park_parallel` (the room of the hall's bays around the
+parked outline, half width 0.108 m):
 
 | bay | along | across | heading |
 |---|---|---|---|
-| perpendicular (room 0.123 / 0.103 m, 28.7 deg) | 0.093 m | 0.073 m | 11.5 deg |
-| parallel (room 0.170 / 0.073 m, 19.2 deg) | 0.140 m | 0.043 m | 11.5 deg |
+| perpendicular | 0.123 m | 0.082 m | 22 deg |
+| parallel | 0.170 m | 0.052 m | 13 deg |
 
-Inside: the goal succeeds. Outside: a 2 s wait and one more attempt from where the rover
-stands (plan, zone check, drive, judge). For a parallel bay that is a Reeds-Shepp
-correction, the "further manoeuvres used to align" of S6. For a perpendicular bay the
-forward-only planner rarely has one, and the goal then fails; that is honest, and the rule
-"nose in needs no reversing" is the lead's (Open points). After the second attempt the goal
-fails.
+Inside: the goal succeeds. Outside: it fails with error code 95; there is no second attempt.
+No margin is taken off for the error of the stack's pose (on the lanes at most 0.034 m along,
+Context), so a success can be that much outside the bay's room. The numbers belong to the hall's
+bay sizes: a course with other bays is judged by the same ones.
+
+Not built: limits from a `room` per bay in `lane_map.json` less `estimate_margin_m` 0.03 m with
+0.20 rad, and a 2 s wait with one more attempt. Why: there is no `room` in the lane map (decision
+of 2027-01-02: the room on the way in is the path generator's rule and `IsPathValid`, D4), and the
+margin and the second attempt were left out of the functional build (As built).
 
 Errors (below 100, beside 91 to 93 of the course position guard), with the text in
-`error_msg`: 94 "no manoeuvre into bay A2: ..." (no plan, the planner's code, or the plan
-leaves the zone); 95 "not parked in bay A2: across 0.081 m (limit 0.073 m) ..." .
+`error_msg`: 94 "no manoeuvre into bay A2: ..." (no hand-over pose, no path, a blocked path or no
+room beside an obstacle); 95 "not parked in bay A2: along ... (limit ...), across ..., heading
+..." .
 
 ### D7. Obstacles: what is in the loop, forward and in reverse
 
-- [code, S21] The planner plans on the global costmap with the padded footprint. A box in the
-  goal bay makes the bay pose unreachable: no plan, error 94, the rover stays at the
-  hand-over point. A box in a neighbour bay is planned around or, if that does not fit the
-  zone, refused.
+- As built: before the rover leaves the lane the whole path is checked against the global
+  costmap with the padded footprint (`IsPathValid`). A box in the goal bay: error 94, the rover
+  stays on the lane. Beside an occupied neighbour of a perpendicular bay the generator takes a
+  path that leaves room on the controller's costmap, or refuses (D11 item 4). Not built: a search
+  planner that plans around a box (D3).
 - [code, S20] While driving, RPP projects the footprint along its command for up to 1 s on
   the local costmap and stops on a collision; FollowPath then fails and the attempt ends.
 - [code] The collision monitor stays in the command path. Forward it sees what the camera
@@ -625,65 +651,76 @@ leaves the zone); 95 "not parked in bay A2: across 0.081 m (limit 0.073 m) ..." 
   main reason the change is simulator only (D10).
 - [choice] The lane tree's rule "the recovery never clears a costmap" holds here too.
 
-### D8. Leaving a bay: the same parts in the other order
+### D8. Leaving a bay: the way in, driven backwards
 
-[choice] When a goal arrives while base_link is inside a bay's polygon (`BayAt` on the
-rover's pose) and the goal is not that bay: plan with `ParkReverse` to the bay's `exit`
-pose, check the zone, drive with `ParkPath` to `lane_goal_checker`, then go on with the goal
-as usual. `course_map` writes the exit pose: for a parallel bay the hand-over pose (forward
-out, ahead of the bay); for a perpendicular bay the lane centre 0.50 m before the bay's
-centre (A2: forward 0.06 m, a 90 deg reverse arc of 0.45 m into the lane, 0.05 m straight
-back; then it heads along the lane [arithmetic]). A goal in the bay the rover stands in
-goes straight to the judge of D6.
+[choice] At the start of each goal the node `BayExit` reads where base_link stands. Inside a
+bay's polygon, with a goal that is not in that bay, the rover first drives out to the bay's exit
+pose on its lane, then drives the goal as usual. The exit pose is the bay's hand-over pose (D2):
+the same function and the same distances (the ports `exit_perpendicular_m` 1.00 and
+`exit_parallel_m` 0.90, which have to stay equal to `BayGoal`'s). The way out is the generator's
+way in from that pose to where the rover stands, driven backwards, under the same rules: the
+outline 0.01 m inside the own lane and the bay, `IsPathValid` and, for a perpendicular bay, room
+on the controller's costmap. It is driven with `ParkPath`, each part ended by
+`park_goal_checker`. Only where no way out fits inside the own lane and the bay is one over the
+whole road taken, and then `OncomingLaneFree` looks at the oncoming lane first (As built,
+2026-12-28). Without a way out, or without a pose of the rover: error 94, nothing driven. A goal
+in the bay the rover stands in goes straight to the judge of D6.
 
 Without this the rover cannot take a goal after parking (FollowLane cannot back out), and
 the scenario suite stops at the first parking scenario. Backing out of a perpendicular bay
 is a blind reverse into the lane (D7).
 
+Not built: an `exit` pose per bay in `lane_map.json` (for a perpendicular bay 0.50 m before its
+centre), a plan with `ParkReverse` checked against a zone, and `lane_goal_checker` at its end.
+Why (decision of 2027-01-02): one source for the pose, the code that drives it; the 0.50 m pose
+does not keep 0.01 m with the half width 0.108 m (best -0.009 m for A2); there is no Smac planner
+and no zone (D3, D4).
+
 ### D9. The tree, and what is reused
 
 A new tree file `navigate_to_pose_on_lanes_parking_reversible.xml` [choice], used only with
-the switch on. Sketch:
+the switch on. Sketch of what it does:
 
 ```
 ReactiveSequence
   CoursePositionConfirmed                      unchanged: guards everything
   Sequence
-    HoldGoalInFrame, GetCurrentPose
-    leave first (D8)                           only when the rover stands in another bay
-    IfThenElse
-      BayAt(goal)                              new
-      park:
-        DriveLanes(to the hand-over pose)      today's lane subtree; skipped per D2
-        RecoveryNode, 1 retry, Wait 2 s
-          ComputePathToPose(bay pose, ParkForward | ParkReverse)
-          PathInZone                           new
-          FollowPath(ParkPath, park_goal_checker, progress_checker)
-          ParkedInBay                          new
-      DriveLanes(to the goal)                  today's lane subtree, unchanged
+    HoldGoalInFrame
+    BayExit                                    plans the way out when the rover stands in another bay
+    the way out (D8)                           OncomingLaneFree if needed, IsPathValid, FollowPath(ParkPath)
+    the lane part                              skipped when the rover stands in the goal bay
+      BayGoal                                  a goal in a bay: the hand-over pose, else the goal
+      route, EndPathAtGoal, FollowLane, the lane recovery
+    the parking part                           only for a goal in a bay
+      the way in                               skipped when the rover stands in the goal bay
+        Wait, BayParkingPath, IsPathValid
+        FollowPath(ParkPath), after the cusp if any
+      Wait, ParkedInBay
 ```
 
-`DriveLanes` is today's `RecoveryNode` with its route, `EndPathAtGoal`, FollowPath and its
-Wait / BackUp recovery, as a subtree with the goal as its port. A new goal during a
-manoeuvre cancels it and the tree decides again (stock `GoalUpdated`); a cancel halts the
-tree as today.
+There is no retry of the parking part. A new goal that does not lie in the bay being parked in
+ends the parking part with a failure; a goal changed during the way out is read when the lane
+part starts. A cancel halts the tree as today.
 
 | Part | Status |
 |---|---|
 | route server, `EndPathAtGoal`, FollowLane, lane checkers, the guard | reused unchanged |
-| planner server + SmacPlannerHybrid | reused; two more instances |
-| controller server + RPP | reused; one more plugin and goal checker |
+| planner server | unchanged; `IsPathValid` asks it about the global costmap |
+| controller server | one more plugin `ParkPath` (`ParkPathController`, RPP inside) and goal checker |
 | velocity smoother, collision monitor, costmaps, blind-zone hold | reused unchanged |
-| `GetCurrentPose`, `ArePosesNear`, `GoalUpdated`, `IfThenElse`, `Wait` | stock nodes |
-| `BayAt`, `PathInZone`, `ParkedInBay` | new, in `ackermann_lane_goal_bt_nodes` |
-| `handover`, `exit`, `zone`, `room` per bay in `lane_map.json` | new, `course_map` |
+| `Wait`, `IsPathValid` | stock nodes |
+| `BayExit`, `BayGoal`, `BayParkingPath`, `ParkedInBay`, `OncomingLaneFree`, `BayPathBlocked` | new, in `ackermann_lane_goal_bt_nodes` |
 | `nav2_params_bay_parking.yaml`, the tree file, launch argument | new |
 
-The three nodes follow `EndPathAtGoal`'s pattern: a function without ROS types that is unit
-tested, and a thin node. They read the lane map file named by the bt_navigator parameter
-`bay_parking.lane_map`, which the launch file sets to the `lane_map.json` beside the route
-graph. `_trees_for_follow_lane` in the launch file leaves a FollowPath node alone that names
-its own controller and checkers.
+The path, the hand-over pose and the checks are functions without ROS types that are unit tested,
+with thin nodes around them. The nodes that need the bays read the lane map from their `lane_map`
+port, which the launch file sets to the `lane_map.json` beside the route graph.
+`_trees_for_follow_lane` in the launch file leaves a FollowPath node alone that names its own
+controller and checkers.
+
+Not built: the nodes `BayAt` and `PathInZone`, a second and third Smac instance, one retry of the
+manoeuvre, and `handover`, `exit`, `zone`, `room` per bay in `lane_map.json`. Why: D1, D2, D4,
+D6 and D3 as built.
 
 ### D10. Off by default; simulator only
 
@@ -704,9 +741,12 @@ Simulator only, and why:
 ### D11. The scenario runner and the finish condition
 
 Runner [choice]: its lane guard (ABORTED when base_link is more than 0.30 m from every lane
-centre; a parked base_link is 0.36 to 0.39 m from it) does not apply while base_link is
-inside the `zone` of the bay the act's goal is in or the rover started the act in. Nothing
-else of the judging changes; the truth is still Gazebo's pose.
+centre; a parked base_link is 0.36 to 0.39 m from it) does not apply, in a session with bay
+parking, while base_link is inside the polygon of the bay the drive's goal is in or of the bay
+base_link stood in when the drive started. Nothing else of the judging changes; the truth is
+still Gazebo's pose. Not built: a `zone` per bay for it. Why (decision of 2027-01-02): the hall's
+bays begin 0.20 m from the lane centre, so on the way into a bay a base_link more than 0.30 m
+from the lane is already inside the bay's polygon.
 
 The change is done when all of these hold (PX4's speed and rate mode, simulator speed
 profile, `--bay-parking`, a session `sim_doctor.sh` passes, three runs each unless said):

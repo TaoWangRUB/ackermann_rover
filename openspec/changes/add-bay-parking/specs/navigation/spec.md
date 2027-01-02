@@ -17,23 +17,29 @@ parameter files SHALL NOT set it.
 - **WHEN** Nav2 is launched with `bay_parking:=true` and `drive_mode:=manual`
 - **THEN** the launch SHALL fail with a message that names the two arguments
 
-### Requirement: The lane map describes how each bay is reached
-For every bay `course_map` SHALL write into `lane_map.json`, besides the bay's polygon and
-parked pose: `handover` (a pose on the centre of the lane beside the bay, heading along it:
-`park_handover_perpendicular_m` before the centre of a perpendicular bay,
-`park_handover_parallel_m` past the parked pose of a parallel bay), `exit` (the pose on that
-lane a rover leaving the bay drives to), `zone` (a polygon that holds the bay and the own lane
-beside it from the hand-over and exit poses to the bay's far side, and no point beyond the
-road's centre line) and `room` (how far the parked outline is from the bay's lines, along and
-across the parked pose). The generator SHALL refuse a course in which a hand-over or exit pose
-does not lie on the straight lane piece beside its bay or lies in a junction zone.
+### Requirement: The hand-over pose is computed from the bay and its lane
+For a goal in a bay the stack SHALL compute the bay's hand-over pose from the course's
+`lane_map.json` while it drives the goal: the bay's parked pose projected on the centre line of
+the lane beside the bay, then 1.00 m back along that lane for a perpendicular bay or 0.90 m on
+for a parallel bay, heading along the lane. A rover that leaves the bay SHALL drive to the same
+pose (the exit pose). The stack SHALL NOT need a hand-over pose, exit pose, zone or room of a bay
+from the lane map. When the point is off the bay's lane piece or lies in a junction's zone, the
+stack SHALL give no hand-over pose, with a reason that names the bay.
+
+Not built: the fields `handover`, `exit`, `zone` and `room` per bay in `lane_map.json`, style
+values for the two distances, and a course generator that refuses a course for its hand-over
+poses. Why: the pose then has one source, the code that drives it, instead of two that can drift
+apart, and a bay without one is refused when a goal asks for it.
 
 #### Scenario: The hall course
-- **WHEN** the lane map of the hall course is generated
-- **THEN** bay A2 SHALL have the hand-over pose (-0.82, 2.20, 180 deg) and the room 0.123 m
-  along and 0.082 m across, bay P1 SHALL have the hand-over pose (-1.09, 2.20, 180 deg) and
-  the room 0.17 m along and 0.052 m across, each within 0.001 m, and no zone SHALL contain a
-  point with y below 2.0
+- **WHEN** the hand-over poses of the hall course's bays are computed
+- **THEN** bay A2 SHALL have the hand-over pose (-0.82, 2.20, 180 deg) and bay P1 one at
+  (-1.09, 2.20) on the same lane, each within 0.001 m
+
+#### Scenario: A hand-over point in a junction's zone
+- **WHEN** the hand-over point of a bay would lie in a junction's zone
+- **THEN** the stack SHALL give no hand-over pose, with a reason that names the bay and the
+  junction
 
 ### Requirement: A goal inside a bay is a parking goal
 With bay parking on, a NavigateToPose goal whose position, in the course frame, lies inside
@@ -64,8 +70,11 @@ to its end.
 ### Requirement: The lane stack drives to the hand-over point
 For a parking goal the stack SHALL first drive to the bay's hand-over pose with the lane
 route, the lane controller, the lane goal checker and the lane recovery, and SHALL stand
-there before a manoeuvre is planned. This phase SHALL be skipped when the rover is within
-0.20 m of the hand-over pose or stands inside the goal bay.
+there before a manoeuvre is planned. This phase SHALL be skipped when the rover stands inside
+the goal bay.
+
+Not built: skipping this phase when the rover is within 0.20 m of the hand-over pose. Why: only
+the functional part was built.
 
 #### Scenario: From the course start to bay A2
 - **WHEN** the rover stands at the place `start` and the goal is `park_A2`
@@ -191,12 +200,16 @@ SHALL be the forward speed and the collision check.
 ### Requirement: A parking goal succeeds only inside the bay's tolerances
 After the manoeuvre the stack SHALL compare its own pose of base_link in the course frame
 with the bay's parked pose, along and across that pose's heading and in heading. The goal
-SHALL succeed only when the along and across errors are at most the bay's `room` less
-`estimate_margin_m` (0.03 m) and the heading error is at most 0.20 rad. Otherwise the stack
-SHALL wait 2 s and make one more attempt from where the rover stands; when that attempt also
-ends outside the limits the goal SHALL fail with error code 95 and a message that gives the
-measured errors and the limits. The controller's own goal checker SHALL NOT decide the
-goal's success.
+SHALL succeed only when the errors are at most the limits of the bay's kind, which the parking
+tree holds: perpendicular 0.123 m along, 0.082 m across and 22 deg; parallel 0.17 m, 0.052 m and
+13 deg (the limits of the scenarios `park_nose_in` and `park_parallel`). Otherwise the goal SHALL
+fail with error code 95 and a message that gives the measured errors and the limits. The stack
+SHALL NOT make a second attempt. The controller's own goal checker SHALL NOT decide the goal's
+success.
+
+Not built: limits from a `room` per bay in the lane map less `estimate_margin_m` (0.03 m) with a
+heading limit of 0.20 rad, and a 2 s wait with one more attempt. Why: the lane map has no `room`,
+and the margin and the second attempt were left out of the functional build.
 
 #### Scenario: Parked nose in
 - **WHEN** the scenario `park_nose_in` is run in PX4's speed and rate mode with the
@@ -210,7 +223,7 @@ goal's success.
   along, 0.052 m across and 13 deg of P1's parked pose
 
 #### Scenario: Stopped beside the bay
-- **WHEN** the manoeuvre ends twice with base_link 0.10 m across from P1's parked pose
+- **WHEN** the manoeuvre ends with base_link 0.10 m across from P1's parked pose
 - **THEN** the goal SHALL fail with error code 95, and SHALL NOT be reported as succeeded
 
 ### Requirement: A rover in a bay leaves it before it drives a goal
@@ -242,16 +255,21 @@ the bay the rover stands in SHALL be judged at once by the bay's tolerances.
 
 ### Requirement: The scenario runner lets the rover leave the lane only for its bay
 The scenario runner's lane guard (a drive is stopped when base_link is more than 0.30 m from
-every lane centre) SHALL NOT apply while base_link is inside the zone of the bay the act's
-goal lies in or the zone of the bay the rover stood in when the act started. Everywhere else
-it SHALL apply as before. A scenario SHALL be able to ask for a session with bay parking
+every lane centre) SHALL NOT apply, in a session with bay parking, while base_link is inside the
+polygon of the bay the drive's goal lies in or of the bay base_link stood in when the drive
+started. Everywhere else, and in a session without bay parking, it SHALL apply as before. A
+scenario SHALL be able to ask for a session with bay parking
 (`session: bay_parking: true | false | any`), and a session that does not fit SHALL NOT be
 used.
+
+Not built: a `zone` per bay that the guard leaves out. Why: on the way into a bay of the hall,
+base_link is inside the bay's polygon wherever it is more than 0.30 m from the lane centre.
 
 #### Scenario: Parking is not taken for leaving the lanes
 - **WHEN** `park_nose_in` is run and the rover drives into A2
 - **THEN** the runner SHALL NOT stop the run for leaving the lanes
 
 #### Scenario: Off the lane elsewhere
-- **WHEN** base_link is 0.35 m from every lane centre outside the goal bay's zone
+- **WHEN** base_link is 0.35 m from every lane centre, outside the polygons of the goal bay and
+  of the bay the drive started in, or in a session without bay parking
 - **THEN** the runner SHALL stop the run as before

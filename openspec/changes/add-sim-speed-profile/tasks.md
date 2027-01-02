@@ -80,13 +80,20 @@ On `main`. See
   and the launches running, no error line, no FAIL (WARN: a build in a worktree beside the runs,
   the 65 W charger); both cameras deliver (`camera_info` of the D435i and of both T265 lenses in
   the bag). Evidence: `artifacts/ai/open-tasks-sim/s2/` runs C and D (not in git).
-- [ ] 2.8 Obstacle stop from 2 m/s: clearance 0.05 to 0.15 m, the blind part of the stop.
+- [x] 2.8 Obstacle stop from 2 m/s: clearance 0.05 to 0.15 m, the blind part of the stop.
   2026-12-28, one run, same tree, mode and profile (a copy of `stop_for_box` at the simulator
   profile, limits unchanged): PASS, the rover reached 1.88 m/s and stood 0.223 m before the box
   (0.0005 m forward after the stop), real-time factor 0.50. That is outside this task's 0.05 to
   0.15 m: the stop as built keeps more room (the scenario's own limit is 0.27 m, measured plus
   one cell). The blind part of the stop was not measured. Open; the band of this task is older
   than the stop as built (`s2/` run E).
+  2027-01-02, closed by decision: the band 0.05 to 0.15 m is superseded by the stop as built,
+  0.223 m from the body's front to the box (the run above; the scenario's own limit is 0.27 m).
+  Why: the stop is planned `obstacle_stop_margin_m` 0.15 m before the first contact of the
+  footprint, which is the body grown by 0.05 m, so it lies outside the band by its parameters.
+  There the camera is 0.26 m from the box and sees it (least depth 0.15 m); a box nearer than
+  0.11 m to the front is out of its sight, which is the lower part of the old band. Not built: a
+  stop 0.05 to 0.15 m before the box. The blind part of a stop was not measured.
 - [x] 2.9 `--rover-speed` session unchanged against the earlier runs.
 - [x] 2.10 Velocity smoother limit with the speed file fixed (S13): the launch file's dictionary
   carries the profile's `max_velocity`; launch test.

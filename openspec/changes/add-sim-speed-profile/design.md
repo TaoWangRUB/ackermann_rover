@@ -45,6 +45,10 @@ and braking; 1.0 m/s^2 across (1.48 m/s on r 2.2 m, 1.34 m/s on r 1.8 m); at lea
 while moving; quality as at 0.30 m/s (base_link deviation max 0.089 m, 95 % 0.05 m; stops inside
 the goal checker, 0.10 m along, 0.35 rad); a stop 0.05 to 0.15 m before an obstacle; course
 position confirmed; RTAB-Map, both cameras and Nav2 healthy; tilt at most 5 degrees.
+Not built: the stop 0.05 to 0.15 m before an obstacle (decision of 2027-01-02, tasks.md 2.8). The
+stop as built stands 0.223 m from the body's front (one run from 1.88 m/s): it is planned 0.15 m
+before the first contact of the footprint (the body grown by 0.05 m), where the camera still sees
+the obstacle (S5).
 
 Non-goals: any change to the real rover's values or its launch; the rover's calibration (the
 user's step); free-space goals (MPPI keeps 0.5 m/s); a jerk limit (none is asked; reported).
@@ -137,6 +141,10 @@ footprint 0.278 m and the chassis front 0.261 m. The stopping distance from 2.0 
 about eight times that range: the decision to stop is made in sight, and the stop (0.10 to 0.15 m
 before the obstacle in the model) drives its last 0.10 to 0.18 m on the local costmap's memory of
 it, at 0.30 m/s (the approach of S10).
+
+Since 2026-12-11 the simulated camera gives depth from 0.15 m, not from 0.30 m: an obstacle
+straight ahead leaves its sight when the chassis front is 0.111 m from it
+(`nav2_params_sim_speed.yaml`). The distances above with 0.30 m are of before.
 
 ### S6. Control period on the node clock
 
