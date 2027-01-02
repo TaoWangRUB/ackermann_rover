@@ -571,7 +571,7 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       manual only when the lead says so.
       Done 2026-12-26: add-driving-scenarios design, "Bay parking scenarios (2026-12-26)"; the
       README table has the four new rows. The user manual is not touched.
-- [ ] 8.4 Three findings of the review of pull request 45 (2027-01-01), recorded here so that they
+- [x] 8.4 Three findings of the review of pull request 45 (2027-01-01), recorded here so that they
       are settled before `bay_parking` is switched on on a rover. Each has a note of 2027-01-02
       below it: what was found and built, in code and tests. Bay parking is off unless a start
       asks for it, and no rover start does.
@@ -628,4 +628,15 @@ with what differs from the task's text after "As built:". Not ticked = not done.
         `.TheNodesDefaultNamesFollowItAndAreTheSameWithoutOne`. Not covered: other names in
         `nav2_params.yaml` are absolute (`/odom`, `/scan`), so this alone does not make Nav2 work
         in a namespace.
-      The parking scenarios have not been driven with this yet.
+      2027-01-02, driven with this built: the six parking scenarios, each on its own session, in
+      PX4's Rover Speed Rate mode with the simulator speed profile, on `main` (ec434e1) with this
+      branch (2927814) and the clean-up branch (24ea3fd) merged, with a doctor after each run
+      that shows no FAIL and no SKIP (`artifacts/ai/all-open-0102/sim1/readings.txt`):
+      `park_and_leave` PASS (its four goals succeeded), `park_bay_occupied` and
+      `park_beside_parked` PASS (refused with 94, as each file asks), `park_nose_in`,
+      `park_parallel` and `park_parallel_beside_parked` PASS. The six session logs hold no line
+      "the odometry has stopped" and no error 102: the limit on an old pose ended no drive whose
+      odometry ran. The limit on a speed that stays 0 writes no line, so these runs do not say
+      whether it acted. Real-time factors of the six drives: 0.42, 0.44, 0.28, 0.29, 0.26, 0.28
+      (the last four with other work on the laptop; 0.21 to 0.53 in the runs of 2026-12-28 and
+      29). Not tested on the rover.
