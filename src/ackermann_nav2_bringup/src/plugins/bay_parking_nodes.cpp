@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "tf2/utils.h"
@@ -49,6 +50,33 @@ std::string globalFrame(const rclcpp::Node::SharedPtr & node, const std::string 
   return "map";
 }
 
+bool sizeMatches(const nav2_msgs::msg::Costmap & m)
+{
+  return m.metadata.resolution > 0.0F && !m.data.empty() &&
+         m.data.size() == static_cast<std::size_t>(m.metadata.size_x) * m.metadata.size_y;
+}
+
+/// Marks the obstacles of `from` in `to`, each at its own place: a costmap's window can have moved
+/// with the rover between the two.
+void addObstacles(const nav2_msgs::msg::Costmap & from, nav2_msgs::msg::Costmap & to)
+{
+  constexpr unsigned char kObstacle = 254;   // nav2_costmap_2d LETHAL_OBSTACLE
+  const auto & f = from.metadata;
+  const auto & t = to.metadata;
+  for (std::size_t k = 0; k < from.data.size(); ++k) {
+    if (from.data[k] != kObstacle) {
+      continue;
+    }
+    const double x = f.origin.position.x + (k % f.size_x + 0.5) * f.resolution;
+    const double y = f.origin.position.y + (k / f.size_x + 0.5) * f.resolution;
+    const double i = std::floor((x - t.origin.position.x) / t.resolution);
+    const double j = std::floor((y - t.origin.position.y) / t.resolution);
+    if (i >= 0.0 && j >= 0.0 && i < t.size_x && j < t.size_y) {
+      to.data[static_cast<std::size_t>(j) * t.size_x + static_cast<std::size_t>(i)] = kObstacle;
+    }
+  }
+}
+
 }  // namespace
 
 CostmapReader::CostmapReader(
@@ -62,24 +90,50 @@ CostmapReader::CostmapReader(
     service, rclcpp::ServicesQoS(), callback_group_);
 }
 
-bool CostmapReader::read(int timeout_ms, nav2_msgs::msg::Costmap & map, std::string & error)
+bool CostmapReader::ask(
+  std::chrono::steady_clock::time_point until, nav2_msgs::msg::Costmap & map)
 {
-  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
-  error = "the " + name_ + " (" + client_->get_service_name() +
-    ") gave no answer within " + std::to_string(timeout_ms) + " ms";
-  if (!client_->wait_for_service(std::chrono::milliseconds(timeout_ms))) {
+  auto left = [until]() {
+      return std::max(
+        std::chrono::steady_clock::duration::zero(), until - std::chrono::steady_clock::now());
+    };
+  if (!client_->wait_for_service(left())) {
     return false;
   }
   auto request = client_->async_send_request(
     std::make_shared<nav2_msgs::srv::GetCostmap::Request>());
-  if (executor_.spin_until_future_complete(request.future,
-    std::max(std::chrono::steady_clock::duration::zero(), until - std::chrono::steady_clock::now())) !=
+  if (executor_.spin_until_future_complete(request.future, left()) !=
     rclcpp::FutureReturnCode::SUCCESS)
   {
     client_->remove_pending_request(request.request_id);
     return false;
   }
   map = request.future.get()->map;
+  return true;
+}
+
+bool CostmapReader::read(int timeout_ms, nav2_msgs::msg::Costmap & map, std::string & error)
+{
+  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  error = "the " + name_ + " (" + client_->get_service_name() +
+    ") gave no answer within " + std::to_string(timeout_ms) + " ms";
+  nav2_msgs::msg::Costmap first;
+  if (!ask(until, first)) {
+    return false;
+  }
+  if (!sizeMatches(first)) {
+    map = first;   // the caller refuses it with its numbers
+    error.clear();
+    return true;
+  }
+  std::this_thread::sleep_until(
+    std::min(until, std::chrono::steady_clock::now() + kReadsApart));
+  if (!ask(until, map)) {
+    return false;
+  }
+  if (sizeMatches(map)) {
+    addObstacles(first, map);
+  }
   error.clear();
   return true;
 }
@@ -206,7 +260,7 @@ BayPathParams BayParkingBase::pathParams()
 std::unique_ptr<ParkPathCheck> BayParkingBase::pathCheck(
   const std::string & frame, std::string & error)
 {
-  std::string service = "/local_costmap/get_costmap";
+  std::string service = "local_costmap/get_costmap";
   int timeout_ms = 1000;
   double heading_deg = 3.0;
   ParkCheckParams params;
@@ -484,7 +538,7 @@ OncomingLaneFree::OncomingLaneFree(const std::string & name, const BT::NodeConfi
 : BT::ConditionNode(name, conf)
 {
   node_ = config().blackboard->get<rclcpp::Node::SharedPtr>("node");
-  std::string service = "/global_costmap/get_costmap";
+  std::string service = "global_costmap/get_costmap";
   getInput("costmap_service", service);
   costmap_ = std::make_unique<CostmapReader>(node_, service, "global costmap");
 }
