@@ -801,6 +801,15 @@ requires, when the files are written.
 - **Two frames.** The manoeuvre is planned in the map frame and the bay lives in the course
   frame. A correction of the course placement during the few seconds of a manoeuvre is not
   followed; the judge of D6 works in the course frame and catches it.
+- **The simulated rover turns wider than its wheels point.** In reverse, where PX4 has no
+  yaw-rate feedback, an arc planned at 0.45 m is driven at about 0.55 m until the controller's
+  look-ahead pulls the rover back (tasks.md 1.4). Half of the excess comes from the model's one
+  steering angle on two separated front wheels (0.500 m with both wheels on the centre line,
+  one probe, 2027-01-02); the rest is not explained. Measured on six recorded ways out: the
+  outline stayed inside the own lane and the bay out of A2, by 0.9 mm at least, and crossed the
+  edge on the forward part out of P1 in four, by up to 3.6 mm. The model is left as it is. This
+  is a limit of the simulator and says nothing about the rover, whose steering linkage is not
+  measured.
 
 ## Open points (for the lead)
 

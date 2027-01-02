@@ -32,7 +32,7 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       0.550 m. The turn follows the step after 0.05 s (half of it) and 0.09 s (90 %); the front
       wheels stand at 21.1 deg, the angle of a 0.45 m radius; run-on after the stop 0.044 m and
       -1.1 deg; roll and pitch 0.0 deg. So (a), (b) and (c) are measured; what (a) found is 1.4.
-- [ ] 1.4 FINDINGS of 2026-12-28 from 1.3 (a) and the runs of 6.4 and 7.1, open:
+- [x] 1.4 FINDINGS of 2026-12-28 from 1.3 (a) and the runs of 6.4 and 7.1, open:
       (1) in reverse the simulated rover turns on a 0.550 m radius where the bay paths assume
       0.45 m (one run; wheels at the asked angle, speed 0.21 m/s instead of 0.30). Cause not
       known (wheel slip, the model's wheelbase, PX4's reverse speed). `park_parallel` and the way
@@ -93,6 +93,30 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       look-ahead pulls the rover back. What would show it: the reverse probe on a model whose
       front wheels get their two angles. Not built: the model is every scenario's vehicle, and
       the real rover's linkage is not measured. (1) stays open.
+      2027-01-02, to (1), the run that note asked for, in its simplest form: the reverse probe on
+      a model with both front wheels on the centre line (two lines of the model changed for the
+      run and put back after it; PX4's Rover Speed Rate mode, simulator speed profile). Driven
+      radius 0.500 m (a first try, under a failed real-time check, 0.502 m), with the wheels at
+      +21.1 deg and 0.229 m/s of the asked 0.30, against 0.550 m with the model's track
+      (2026-12-28) and 0.451 m for a single track without slip. So the cause of 2026-12-29 holds
+      for half of it: the one steering angle on two separated front wheels makes 0.050 of the
+      0.099 m. The other half is there with a single line of front wheels too and is not
+      explained (`artifacts/ai/all-open-0102/wp15/run_probe.md`, `R_y0_r2.probe.txt`).
+      What the wide arc costs, measured on the recorded ways out of six `park_and_leave` runs
+      (Gazebo's pose of base_link, the outline sampled every 1 mm,
+      `artifacts/ai/all-open-0102/wp15/outline_excursion.out`): backing out of A2 the driven
+      outline stayed inside the own lane and the bay in 6 of 6, by 0.9 mm at least; on the
+      forward part out of P1 it crossed the edge in 4 of 6, by up to 3.6 mm and for about
+      0.07 s. Found beside it: along the planned path the outline has less room than the plan's
+      log line says, by up to 4.4 mm out of A2 (9.6 mm where the line says 14, which is 0.4 mm
+      under the 10 mm the requirement asks of the path). 1 mm of that is the generator's outline
+      sampling of 0.03 m; the rest is not traced.
+      2027-01-02, closed by decision: the model stays as it is, and the wide reverse arc is a
+      recorded limit of the simulator's model (design.md, Risks). Why: two wheel angles in the
+      model would move the measured numbers of every scenario for a linkage that is not
+      measured on the rover, and half of the excess would stay. Not built: a model with a
+      steering linkage, the cause of the other half, and a generator whose log line and outline
+      agree to the millimetre.
 
 ## 2. The lane map (0.5 d)
 - [x] 2.1 `course_map`: style values `park_handover_perpendicular_m` (1.00) and
