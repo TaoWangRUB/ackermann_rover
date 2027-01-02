@@ -21,6 +21,15 @@
 // point at its new position: it crept into the obstacle, more so at short
 // control periods.
 //
+// The hold ends with the path (reset(), which the controller server calls after every goal, or
+// another path). A rover that is not being driven then (no command since reset() or in the cycle
+// before, or a zero one) stays where it stands when the new plan's obstacle stop (or the lane
+// corridor's edge, with lane borrowing) is at most the drive's run-on from the minimum speed ahead
+// (pursuit.stop_run_on_s; 0, the default: nothing changes), and the hold starts again at that stop
+// point. Without this the run-on, taken at the measured speed, was 0 for
+// a standing rover, and a retry before an obstacle that stays drove nearer to it (up to 0.08 m in
+// the closed-loop model). Goal stops, wait points and the lane edge for the view are not held so.
+//
 // Lane borrowing (params.borrow.enabled): each path gets a lane corridor
 // (lane_corridor.hpp) and the planner samples end offsets across it, so a
 // blocked lane is passed through the oncoming lane where that is allowed. A

@@ -389,6 +389,9 @@ StepResult FrenetPursuit::step(
     r.status = StepStatus::kNoPath;
     return r;
   }
+  // Not being driven yet: no command since reset() or in the cycle before (no path, off the path,
+  // needs reversing), or a zero one and now another path. Used by the stop rule below.
+  const bool not_driven = std::isnan(last_v_cmd_) || (!located_ && last_v_cmd_ <= 0.0);
   const double dt = std::max(1e-3, params_.control_period_s);
   clock_s_ = std::isnan(t_s) ? clock_s_ + dt : t_s;
   const double now = clock_s_;
@@ -929,8 +932,15 @@ StepResult FrenetPursuit::step(
   // command (stop_run_on_s; 0 by default) at the speed it stops from, at most v_min: the profile
   // approaches every stop at v_min, and a rover still faster than that near the stop is braking
   // toward it (a run-on from there would stop it short, far from where it should stand).
+  // A rover that is not being driven yet would start at v_min and run on from there, so an obstacle
+  // stop nearer than that run-on counts as reached (the hold below keeps it). Only obstacle stops
+  // (or the lane corridor's edge, with lane borrowing): a goal stop is driven to, or a rover just
+  // outside the goal tolerance would never get there; a wait point and the lane edge for the view
+  // keep their own rules (D17 to D19).
+  const bool stays = not_driven && held_.obstacle_stop && !held_.wait_stop && !held_.view_stop;
+  const double v_run_on = stays ? v_min : std::min(std::max(0.0, v), v_min);
   const double half_cycle = 0.5 * std::max(std::max(0.0, v), v_min) * dt +
-    std::min(std::max(0.0, v), v_min) * std::max(0.0, params_.pursuit.stop_run_on_s);
+    v_run_on * std::max(0.0, params_.pursuit.stop_run_on_s);
   // Stopped for an obstacle (see the top of frenet_pursuit.hpp), or at the commit point for the
   // view (D17, held the same way): the hold ends when the way is free (a plan without such a
   // stop) or the stop point has moved on.
