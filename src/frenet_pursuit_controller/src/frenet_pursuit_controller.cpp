@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "nav2_core/controller_exceptions.hpp"
 #include "nav2_costmap_2d/cost_values.hpp"
 #include "nav2_costmap_2d/footprint.hpp"
 #include "rclcpp/qos.hpp"
@@ -18,21 +19,6 @@
 #include "pluginlib/class_list_macros.hpp"
 #include "tf2/utils.h"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
-
-// Humble has no controller_exceptions.hpp; its controllers throw PlannerException.
-#if __has_include("nav2_core/controller_exceptions.hpp")
-#include "nav2_core/controller_exceptions.hpp"
-#define FPC_THROW_INVALID_PATH(msg) throw nav2_core::InvalidPath(msg)
-#define FPC_THROW_TF_ERROR(msg) throw nav2_core::ControllerTFError(msg)
-#define FPC_THROW_NO_VALID_CONTROL(msg) throw nav2_core::NoValidControl(msg)
-#define FPC_THROW_TIMED_OUT(msg) throw nav2_core::ControllerTimedOut(msg)
-#else
-#include "nav2_core/exceptions.hpp"
-#define FPC_THROW_INVALID_PATH(msg) throw nav2_core::PlannerException(msg)
-#define FPC_THROW_TF_ERROR(msg) throw nav2_core::PlannerException(msg)
-#define FPC_THROW_NO_VALID_CONTROL(msg) throw nav2_core::PlannerException(msg)
-#define FPC_THROW_TIMED_OUT(msg) throw nav2_core::PlannerException(msg)
-#endif
 
 namespace frenet_pursuit_controller
 {
@@ -954,7 +940,7 @@ void FrenetPursuitController::setPlan(const nav_msgs::msg::Path & path)
 {
   std::lock_guard<std::mutex> lock(mutex_);
   if (path.poses.size() < 2) {
-    FPC_THROW_INVALID_PATH("FrenetPursuitController: the path has fewer than two poses");
+    throw nav2_core::InvalidPath("FrenetPursuitController: the path has fewer than two poses");
   }
   const std::string frame = path.header.frame_id.empty() ?
     costmap_ros_->getGlobalFrameID() : path.header.frame_id;
@@ -984,7 +970,7 @@ void FrenetPursuitController::setPlan(const nav_msgs::msg::Path & path)
   }
   const std::string err = core_.setPath(points, borrow_on_path);
   if (!err.empty()) {
-    FPC_THROW_INVALID_PATH("FrenetPursuitController: " + err);
+    throw nav2_core::InvalidPath("FrenetPursuitController: " + err);
   }
   path_frame_ = frame;
   run_out_last_s_ = std::numeric_limits<double>::quiet_NaN();
@@ -1074,7 +1060,7 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
 {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!core_.hasPath()) {
-    FPC_THROW_INVALID_PATH("FrenetPursuitController: no path");
+    throw nav2_core::InvalidPath("FrenetPursuitController: no path");
   }
 
   // The control period as the vehicle sees it: the time between calls on the node clock. The
@@ -1091,7 +1077,7 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
     const auto t = tf_->lookupTransform(path_frame_, pose.header.frame_id, tf2::TimePointZero);
     tf2::doTransform(pose, in_path, t);
   } catch (const tf2::TransformException & ex) {
-    FPC_THROW_TF_ERROR(std::string("FrenetPursuitController: no transform from ") +
+    throw nav2_core::ControllerTFError(std::string("FrenetPursuitController: no transform from ") +
       pose.header.frame_id + " to " + path_frame_ + ": " + ex.what());
   }
   const Pose2 p{in_path.pose.position.x, in_path.pose.position.y, yawOf(in_path.pose.orientation)};
@@ -1113,7 +1099,7 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
       tf_cos_ = std::cos(tf_yaw_);
       tf_sin_ = std::sin(tf_yaw_);
     } catch (const tf2::TransformException & ex) {
-      FPC_THROW_TF_ERROR(std::string("FrenetPursuitController: no transform from ") +
+      throw nav2_core::ControllerTFError(std::string("FrenetPursuitController: no transform from ") +
         path_frame_ + " to " + costmap_ros_->getGlobalFrameID() + ": " + ex.what());
     }
   }
@@ -1273,13 +1259,13 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
     case StepStatus::kOk:
       break;
     case StepStatus::kNoPath:
-      FPC_THROW_INVALID_PATH("FrenetPursuitController: no path");
+      throw nav2_core::InvalidPath("FrenetPursuitController: no path");
     case StepStatus::kOffPath:
-      FPC_THROW_NO_VALID_CONTROL("FrenetPursuitController: the rover is " +
+      throw nav2_core::NoValidControl("FrenetPursuitController: the rover is " +
         std::to_string(std::fabs(r.lateral_error)) + " m from the path (more than " +
         std::to_string(params_.max_distance_from_path_m) + " m)");
     case StepStatus::kNeedsReversing:
-      FPC_THROW_NO_VALID_CONTROL("FrenetPursuitController: the rover heads " +
+      throw nav2_core::NoValidControl("FrenetPursuitController: the rover heads " +
         std::to_string(r.heading_error) + " rad off the path; following it would need "
         "reversing, and this controller drives forward only");
   }
@@ -1435,7 +1421,7 @@ geometry_msgs::msg::TwistStamped FrenetPursuitController::computeVelocityCommand
         r.s);
     }
     // The controller server logs the message (ERROR) and ends the goal with it.
-    FPC_THROW_TIMED_OUT(why);
+    throw nav2_core::ControllerTimedOut(why);
   }
   if (r.back_in_lane) {
     RCLCPP_INFO_THROTTLE(logger_, *clock_, 2000, "%s: back in the own lane at %.2f m along the "

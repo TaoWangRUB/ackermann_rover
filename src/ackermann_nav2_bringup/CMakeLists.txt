@@ -235,6 +235,24 @@ if(BUILD_TESTING)
       nav2_regulated_pure_pursuit_controller pluginlib tf2_ros)
   endif()
 
+  # The same controller in Nav2's controller server when the odometry stops: how the goal ends and
+  # what is commanded until then. The same ROS domain (76); the tests run one after the other.
+  find_package(nav2_controller REQUIRED)
+  find_package(rclcpp_action REQUIRED)
+  ament_add_gtest(test_park_path_odometry_stops test/test_park_path_odometry_stops.cpp
+    TIMEOUT 120
+    APPEND_ENV AMENT_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
+    ENV ROS_DOMAIN_ID=76 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS=)
+  if(TARGET test_park_path_odometry_stops)
+    target_include_directories(test_park_path_odometry_stops PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_compile_definitions(test_park_path_odometry_stops PRIVATE
+      CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
+    ament_target_dependencies(test_park_path_odometry_stops
+      rclcpp rclcpp_action geometry_msgs nav_msgs nav2_controller nav2_msgs
+      nav2_regulated_pure_pursuit_controller tf2_ros)
+  endif()
+
   # The adapter's two mappings (no ROS graph), and the node between a stand-in monitor that
   # halves both components and the test on a ROS domain of its own (72, this machine only).
   ament_add_gtest(test_monitor_steering test/test_monitor_steering.cpp)

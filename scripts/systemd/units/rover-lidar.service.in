@@ -3,8 +3,10 @@ Description=Rover: RPLidar driver (optional, ROVER_LIDAR=rplidar; scan on /rplid
 # Optional. scripts/install_rover_service.sh installs this unit on every board
 # but enables it (WantedBy= rover-stack.target) only where
 # /etc/default/rover-stack sets ROVER_LIDAR=rplidar. A disabled unit is not
-# in the target, so neither rover-supervisor nor `./run check` of the deploy
-# repository looks at it, and nothing starts it.
+# in the target, so rover-supervisor does not look at it and nothing starts
+# it. `./run check` of the deploy repository asks that it is enabled exactly
+# where that setting is rplidar, and there also that it is active and that a
+# scan arrives.
 #
 # Nothing else depends on it: SLAM and Nav2 take /scan from the depth camera
 # (depthimage_to_laserscan), not this. A missing or failing lidar is this unit

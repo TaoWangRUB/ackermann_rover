@@ -31,6 +31,32 @@
 // ramps the speed up, its ramp reads like a slow-down by the monitor: for two to three control cycles
 // in the base profile the yaw rate is not k * v. It is never above Regulated Pure Pursuit's own.
 //
+// The rule is as good as the measured speed. Nav2's controller server keeps the last speed it heard
+// for ever and takes the newest transform however old it is: when the odometry stopped while the
+// rover stood, it commanded 0.30 m/s straight ahead for 9.9 s, until the progress checker ended the
+// goal (test_park_path_odometry_stops), while the collision check below looked along the arc from a
+// pose the rover had left. Two limits keep command and check on the same arc:
+//  - the pose handed over is older than transform_tolerance (1.0 s, nav2_params_bay_parking.yaml):
+//    ControllerTFError, the controller server stops the rover and ends the goal. The collision
+//    monitor waits as long for the same transform (its transform_tolerance) before it stops the
+//    rover. What it costs: up to 0.33 m driven on the last pose (1.0 s and one control period of
+//    0.1 s at 0.30 m/s), and the run-on of the stop. A pose without a time is not judged.
+//  - the measured speed stays 0 or below for kStandstillLimitS of forward commands while the pose
+//    goes on: the speed is not believed, and Regulated Pure Pursuit's own yaw rate is sent, the arc
+//    the check looks along. Until then the rover drives straight on, at most 0.18 m (0.5 s and one
+//    control period of 0.1 s at 0.30 m/s).
+// The second limit is also reached while the collision monitor holds the rover for longer than
+// kStandstillLimitS. The measured 0 is true there. Nothing of the yaw rate reaches the drive, the
+// monitor multiplies both parts of the command by 0; but it then judges the arc the rover is about
+// to drive, no longer a straight line it would not drive. When it lets go, the first commands carry
+// the yaw rate of the asked speed until the measured speed shows, as at every start with Regulated
+// Pure Pursuit alone: tighter than the path, never above Regulated Pure Pursuit's own. Read from the
+// code; not observed in a parking drive.
+// Not seen: a speed that stops at a value above 0 while the transform goes on. A standing rover's
+// odometry noise counts as such a speed above 0.001 m/s (the controller server's
+// min_x_velocity_threshold; up to it the speed is 0); the noise is not measured on the rover. The
+// stack's odometry sends speed and transform from one callback (odom_tf_relay).
+//
 // Everything else is Regulated Pure Pursuit's: its parameters, topics, plan handling and its
 // collision check, which looks at its own command (0.30 m/s, 0.30 * k: the arc of curvature k)
 // before this rule and stops the rover as before.
@@ -47,10 +73,12 @@
 #include <cmath>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "geometry_msgs/msg/twist_stamped.hpp"
 #include "nav2_regulated_pure_pursuit_controller/regulated_pure_pursuit_controller.hpp"
+#include "rclcpp/rclcpp.hpp"
 
 namespace ackermann_nav2_bringup
 {
@@ -79,12 +107,20 @@ public:
   static constexpr const char * kDriveCommandTopic = "park_path/drive_command";
   /// A drive command older than this (wall time) is not used, as in the monitor's steering adapter.
   static constexpr double kDriveCommandTimeoutS = 0.5;
+  /// A measured speed of 0 is believed this long after the first forward command (the node's
+  /// clock). 19 starts of ParkPath in the simulator took at most 0.12 s to a measured speed, and the
+  /// odometry's longest gap was 0.19 s (artifacts/ai/all-open-0102/wp4/start_delay.txt). Not
+  /// measured on the rover; a start that takes longer gets Regulated Pure Pursuit's own yaw rate
+  /// until the rover moves, as without this controller.
+  static constexpr double kStandstillLimitS = 0.5;
 
   void configure(
     const rclcpp_lifecycle::LifecycleNode::WeakPtr & parent, std::string name,
     std::shared_ptr<tf2_ros::Buffer> tf,
     std::shared_ptr<nav2_costmap_2d::Costmap2DROS> costmap_ros) override;
   void cleanup() override;
+  /// The controller server calls it after every drive.
+  void reset() override;
 
   geometry_msgs::msg::TwistStamped computeVelocityCommands(
     const geometry_msgs::msg::PoseStamped & pose, const geometry_msgs::msg::Twist & velocity,
@@ -94,6 +130,8 @@ private:
   /// linear.x of the newest drive command, 0 without a recent one.
   double driveSpeed();
 
+  rclcpp::Clock::SharedPtr clock_;
+  std::optional<rclcpp::Time> standing_since_;   // first forward command at a measured speed of 0
   rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr drive_sub_;
   std::mutex drive_mutex_;   // the subscription and the control loop run on different threads
   double drive_speed_{0.0};
