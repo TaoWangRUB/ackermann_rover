@@ -1,8 +1,8 @@
 # A bay between two parked rovers: a goal in perpendicular bay A2 (as park_nose_in) with a
 # rover-sized box in each neighbour bay, A1 and A3. The stack refuses A2 before the rover leaves
 # the lane, with error 94 and a text that names the bay, and touches neither box; this file asks
-# for that (user's decision, 2026-12-29). The spec delta's scenario "A box beside the bay"
-# (openspec/changes/add-bay-parking/specs/navigation/spec.md) also allows a park: if the course or
+# for that (user's decision, 2026-12-29). The spec's scenario "A box beside the bay"
+# (openspec/specs/navigation/spec.md) also allows a park: if the course or
 # the planner ever leaves the room a park needs, this file has to change.
 #
 # The stack (openspec change add-bay-parking, design D11 item 4; a session with --bay-parking):

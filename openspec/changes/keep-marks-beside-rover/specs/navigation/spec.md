@@ -7,8 +7,11 @@ marks: `footprint_padding` SHALL be 0 in both costmaps, and the margin SHALL be 
 A `/map` of another size SHALL NOT erase marks: the global costmap SHALL be a rolling window of a fixed
 size. The controller SHALL check the body outline against the costmap.
 
+Limit: an object nearer to the body than 2.5 cm can lose the part of its mark that shares a cell with
+the body's edge (5 cm cells), and the body can then run into it.
+
 #### Scenario: An object close beside the body
-- **WHEN** the rover drives up beside an object it has seen, 1 to 4 cm from the body, and the object leaves the camera's view
+- **WHEN** the rover drives up beside an object it has seen, 2.5 to 4 cm from the body, and the object leaves the camera's view
 - **THEN** the object SHALL stay marked in both costmaps, the planner SHALL still give a plan for the next goal, and the body SHALL pass the object without running into it
 
 #### Scenario: The map grows

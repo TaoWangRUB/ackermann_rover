@@ -711,3 +711,447 @@ directions. `wheel_base` and `steering_per_command` SHALL be FollowLane's `wheel
 - **WHEN** Nav2 is launched with `monitor_speed_only:=false`
 - **THEN** no adapter SHALL run and the chain SHALL be `cmd_vel_smoothed` -> collision_monitor -> `cmd_vel`
 
+### Requirement: Simulator speed profile
+The simulator session SHALL drive lane goals and laps with a speed profile of its own: up to
+2.0 m/s, at least 0.30 m/s while moving, at most 3.0 m/s^2 speeding up and braking and 1.0 m/s^2
+across. The profile SHALL come from one parameter file loaded last for the controller server and
+the velocity smoother, so that it wins over the other files and the launch's drive limits; the
+reverse limit SHALL stay. The velocity smoother SHALL pass the profile's speed changes without
+reshaping them. `scripts/start_sim_session.sh` SHALL use the profile by default and print it, and
+SHALL keep the rover's values with `--rover-speed`.
+
+#### Scenario: Session with the profile
+- **WHEN** a simulator session starts without `--rover-speed`
+- **THEN** the controller server SHALL get FollowLane 2.0 / 0.30 m/s, 3.0 / 3.0 m/s^2 and
+  1.0 m/s^2 across, and the velocity smoother a forward limit of 2.0 m/s with the reverse limit
+  of 0.3 m/s
+
+#### Scenario: Session with the rover's values
+- **WHEN** a simulator session starts with `--rover-speed`
+- **THEN** no simulator-only file or option SHALL be given to Nav2, PX4 SITL or px4_bringup
+
+### Requirement: Simulated drive calibration
+With the simulator's speed profile, the simulated drive SHALL settle at 3.85 m/s at full throttle
+(`start_px4_sitl.sh --fast-wheels`, custom model only). In a session that drives in RoverManual
+(`--drive-mode manual`), RoverManual SHALL be given that full-throttle speed and matching throttle
+limits from a calibration file, so that the commanded speed is the one the drive settles at from
+0.30 to 3.85 m/s, slower commands above the dead band drive 0.30 m/s, and reversing stays at 0.30
+m/s. SITL wheel parameters SHALL be set on every start.
+
+#### Scenario: Commanded speed is driven
+- **WHEN** RoverManual gets 2.0 m/s with the simulator's calibration
+- **THEN** the throttle SHALL be 2.0 / 3.85 and the simulated wheels SHALL settle at 2.0 m/s
+
+#### Scenario: Start without the option
+- **WHEN** PX4 SITL starts without `--fast-wheels` after a start with it
+- **THEN** the wheel range SHALL be the airframe's again (full throttle 1.155 m/s)
+
+### Requirement: Rover values unchanged without a speed profile
+The launch files SHALL load the simulator's speed profile and drive calibration only when their
+arguments name them (`speed_params`, `nav2_speed_params`, `drive_calibration`, all empty by
+default). With the arguments empty and the rover's drive mode (`drive_mode` `manual`, the default)
+every node SHALL get the parameters it had before, and the rover's boot units SHALL give none of
+them. Tests SHALL prove both.
+
+#### Scenario: Rover launch
+- **WHEN** Nav2 and px4_bringup start as the rover's boot units start them
+- **THEN** FollowLane SHALL keep 0.30 / 0.30 m/s and 0.5 / 0.5 m/s^2, the velocity smoother
+  [0.5, 0, 2.0] and +-2.5 m/s^2, and RoverManual 2.0 m/s full throttle, 0.25 / 0.4 / 0.3
+  throttle limits and a 0.05 m/s dead band
+
+#### Scenario: Missing profile file
+- **WHEN** `speed_params` names a file that does not exist
+- **THEN** the launch SHALL fail with an error naming the argument
+
+### Requirement: Control period on the node clock
+The lane controller SHALL take its control period from the time between its calls on the node
+clock (sim time in a simulation), starting at 1 / controller frequency, because the controller
+server paces its loop on wall time. A gap longer than 1 s or a clock running backwards SHALL
+start the estimate over, and a standing clock SHALL not change it.
+
+#### Scenario: Simulation slower than real time
+- **WHEN** the controller server calls the plugin at 10 Hz wall time in a simulation at a
+  real-time factor of 0.25
+- **THEN** the controller SHALL use a control period of 0.025 s
+
+#### Scenario: Pause between goals
+- **WHEN** no goal runs for 5 s and the next goal starts
+- **THEN** the estimate SHALL stay at its value from before the pause
+
+### Requirement: Obstacle stop held
+The lane controller SHALL keep its speed command at zero once it has commanded the stop for an
+obstacle, while the held plan still stops for an obstacle and its stop point lies less than
+`obstacle_restart_distance_m` beyond the stop point of the moment it stopped (at a wait point of
+lane borrowing 0.8 of a costmap cell, if that is less). It SHALL drive again when a plan finds the
+way free or when the stop point has moved on by at least that distance.
+
+#### Scenario: Stop from 2.0 m/s at a short control period
+- **WHEN** the rover brakes from 2.0 m/s for an obstacle at a control period of 0.025 s and comes
+  to rest a few millimetres past the stop point
+- **THEN** the controller SHALL keep commanding zero and SHALL NOT creep on at the minimum speed
+
+#### Scenario: Obstacle removed
+- **WHEN** the rover stands before an obstacle and a later plan finds the lane free
+- **THEN** the controller SHALL drive on
+
+### Requirement: Lateral moves and stops at the simulator's speed
+The lane planner SHALL be able to limit a candidate's lateral move to the length it has at a set
+speed (`lateral_length_speed_mps`), the speed profile SHALL be able to drive a set distance
+before every stop at the minimum speed (`stop_approach_m`), and the speed command SHALL be able
+to hold over the measured control period (`speed_hold_periods`). All three SHALL default to the
+behaviour before this change; the simulator's speed file SHALL set them (0.30 m/s, 0.5 m, 1.0)
+and the rover's files SHALL NOT.
+
+#### Scenario: Rover files
+- **WHEN** the controller server is started with the rover's parameter files only
+- **THEN** every lane drive SHALL give the same commands as before this change
+
+#### Scenario: Simulator speed file
+- **WHEN** a lane drive runs at 2.0 m/s with the simulator's speed file
+- **THEN** a lateral move SHALL take 0.6 to 2.4 m as at 0.30 m/s, and every stop SHALL be
+  commanded from 0.30 m/s
+
+### Requirement: The lane controller stops for an object coming into its path
+With `run_out_watch` true the lane controller FollowLane SHALL follow the hits of the scan on
+`run_out_scan_topic` that lie beside the band its footprint sweeps (up to `run_out_width_m` outside
+it) and ahead of the footprint's front (up to the scan's reach), in the costmap's frame, from scan
+to scan. For a group of hits whose gap to the band shrinks at `run_out_min_speed_mps` or more over
+at least `run_out_min_time_s`, and that would enter the band no later than `run_out_time_margin_s`
+after the rover has passed its station (and within `run_out_horizon_s`), FollowLane SHALL plan its
+obstacle stop before a line across the road at the group's station (beyond the path's end, at the
+object's front towards the rover), SHALL hold there, and SHALL drive on once the line is gone. A
+group of one scan SHALL NOT be counted where the object's end towards the lane may be hidden: where
+none of its hits is more than 0.10 m short of the range limit (`run_out_range_m`, or the scan's own
+maximum if that is less); where a hit within 0.10 m of that limit lies more than 0.01 m nearer to
+the lane than the nearest hit short of it; or where an end of the group that is less than 0.01 m
+farther from the lane than that nearest hit lies on the first or last three rays of the field, or
+beside a ray that returns something more than 0.10 m nearer, something below the scan's lowest
+range, or no value (one ray without a value alone is looked past). A line SHALL stay for
+`run_out_hold_s` after its group last qualified. With lane borrowing on, FollowLane SHALL NOT pass a
+stop line through the oncoming lane. With lane borrowing on and an oncoming lane known, FollowLane
+SHALL also follow over the whole road every group whose gap to the band shrank so, whether or not it
+set a line, and SHALL start no pass while such an object ahead reaches beyond the band on the
+oncoming side or moves towards that side. The object SHALL be given up when it has left the road,
+when it has left the own lane on the side away from the oncoming lane, when base_link has passed it,
+or when it stands and has not been seen for `run_out_horizon_s`. The package default of
+`run_out_watch` SHALL be false, and with it false FollowLane SHALL behave exactly as without this
+change.
+
+#### Scenario: A walker crosses
+- **WHEN** a 0.10 m box walks toward the lane at 0.15 m/s from 0.23 m outside the band while the
+  rover approaches at 2.0 m/s and the box comes into the scan's range 2.5 m ahead of the camera
+- **THEN** FollowLane SHALL command braking before the box is inside the band, SHALL stop
+  without touching it, and SHALL drive on after the box has left the band
+
+#### Scenario: A walker crosses while a pass could start
+- **WHEN** lane borrowing is on, no oncoming traffic is assumed and a walker comes from the right
+  across the lane ahead
+- **THEN** no pass SHALL start while the walker is on the road, and the rover SHALL stop for it and
+  drive on in its own lane without touching it
+
+#### Scenario: A standing object beside the lane
+- **WHEN** the rover drives past a box that stands beside the lane, on a straight and in a curve
+- **THEN** no stop line SHALL be set and the speed SHALL equal the speed without the watch
+
+#### Scenario: A correction of the localisation
+- **WHEN** the transform from the path's frame to the costmap's frame jumps by 0.03 m between two
+  control cycles while a box stands beside the lane
+- **THEN** no stop line SHALL be set
+
+#### Scenario: Package defaults
+- **WHEN** the plugin is configured with no parameters set
+- **THEN** `run_out_watch` SHALL be false, no scan SHALL be subscribed for it, and every earlier
+  closed-loop and plugin test SHALL give the same numbers as before
+
+### Requirement: Bay parking is off unless a session asks for it
+`nav2_bringup.launch.py` and `robot_bringup.launch.py` SHALL take the argument `bay_parking`
+with the default `false`. With it false the behaviour tree file, the planner, controller and
+goal checker plugin lists and every Nav2 parameter SHALL be the same as without this change.
+With it true the launch SHALL stop with the reason unless a route graph with a lane map is
+given, `reversible_drive` is true and `drive_mode` is `speed_rate`. The rover's boot units and
+parameter files SHALL NOT set it.
+
+#### Scenario: Default launch
+- **WHEN** Nav2 is launched with a route graph and without `bay_parking`
+- **THEN** bt_navigator SHALL get the lane tree of today, the planner server SHALL have the
+  plugin `GridBased` only and the controller server SHALL have no plugin `ParkPath`
+
+#### Scenario: Switched on with the rover's drive mode
+- **WHEN** Nav2 is launched with `bay_parking:=true` and `drive_mode:=manual`
+- **THEN** the launch SHALL fail with a message that names the two arguments
+
+### Requirement: The hand-over pose is computed from the bay and its lane
+For a goal in a bay the stack SHALL compute the bay's hand-over pose from the course's
+`lane_map.json` while it drives the goal: the bay's parked pose projected on the centre line of
+the lane beside the bay, then 1.00 m back along that lane for a perpendicular bay or 0.90 m on
+for a parallel bay, heading along the lane. A rover that leaves the bay SHALL drive to the same
+pose (the exit pose). The stack SHALL NOT need a hand-over pose, exit pose, zone or room of a bay
+from the lane map. When the point is off the bay's lane piece or lies in a junction's zone, the
+stack SHALL give no hand-over pose, with a reason that names the bay.
+
+Not built: the fields `handover`, `exit`, `zone` and `room` per bay in `lane_map.json`, style
+values for the two distances, and a course generator that refuses a course for its hand-over
+poses. Why: the pose then has one source, the code that drives it, instead of two that can drift
+apart, and a bay without one is refused when a goal asks for it.
+
+#### Scenario: The hall course
+- **WHEN** the hand-over poses of the hall course's bays are computed
+- **THEN** bay A2 SHALL have the hand-over pose (-0.82, 2.20, 180 deg) and bay P1 one at
+  (-1.09, 2.20) on the same lane, each within 0.001 m
+
+#### Scenario: A hand-over point in a junction's zone
+- **WHEN** the hand-over point of a bay would lie in a junction's zone
+- **THEN** the stack SHALL give no hand-over pose, with a reason that names the bay and the
+  junction
+
+### Requirement: A goal inside a bay is a parking goal
+With bay parking on, a NavigateToPose goal whose position, in the course frame, lies inside
+the polygon of a bay of the lane map SHALL be driven as a parking goal for that bay: its
+target SHALL be the bay's parked pose from the lane map, whatever heading the goal carries.
+A goal outside every bay SHALL be driven as a lane goal exactly as with bay parking off. The
+course position guard of lane goals SHALL apply to parking goals from the goal's acceptance
+to its end.
+
+#### Scenario: A goal at the bay's place
+- **WHEN** the goal is the place `park_A2`
+- **THEN** the stack SHALL treat it as a parking goal for bay A2
+
+#### Scenario: A click inside the bay with another heading
+- **WHEN** the goal lies 0.10 m from A2's parked pose inside A2's polygon and heads along the
+  lane
+- **THEN** the target SHALL be A2's parked pose, heading into the bay
+
+#### Scenario: A lane goal
+- **WHEN** the goal is the place `goal_bays` on the lane beside the bays
+- **THEN** the route and the path SHALL equal those of the lane tree, and FollowLane SHALL
+  drive them with the lane goal checker
+
+#### Scenario: Position not confirmed
+- **WHEN** a parking goal is sent while the course position is not confirmed
+- **THEN** the goal SHALL fail with error code 91 before any motion
+
+### Requirement: The lane stack drives to the hand-over point
+For a parking goal the stack SHALL first drive to the bay's hand-over pose with the lane
+route, the lane controller, the lane goal checker and the lane recovery, and SHALL stand
+there before a manoeuvre is planned. This phase SHALL be skipped when the rover stands inside
+the goal bay.
+
+Not built: skipping this phase when the rover is within 0.20 m of the hand-over pose. Why: only
+the functional part was built.
+
+#### Scenario: From the course start to bay A2
+- **WHEN** the rover stands at the place `start` and the goal is `park_A2`
+- **THEN** the rover SHALL follow the lane route to (-0.82, 2.20), stop within the lane goal
+  checker's tolerances, and only then leave the lane centre
+
+### Requirement: The parking manoeuvre is planned once, inside the own lane and the bay
+From where the rover stands after the hand-over the stack SHALL plan one path to the bay's parked
+pose with a geometric generator of straights and arcs of 0.45 m radius: forward into a
+perpendicular bay, with at most one reverse arc before the forward part; in reverse into a
+parallel bay, with a forward straight of at most 0.30 m after it. The rover's outline SHALL stay at
+least 0.01 m inside the region made of the own lane and the bay along the whole path; the generator
+checks this at outline points 0.03 m apart, and between two points the outline was up to 1.4 mm
+nearer in ten recorded plans (9.6 mm at the least). Before the
+rover leaves the lane the whole path SHALL be checked against the global costmap (Nav2's
+`IsPathValid`). The plan SHALL NOT be computed again while it is being driven. Without such a path,
+or with an obstacle on it, the rover SHALL NOT leave the lane, and the goal's result SHALL carry
+error code 94 and a message that names the bay and the cause.
+
+#### Scenario: Nose in
+- **WHEN** the rover stands at A2's hand-over pose with A2 and its neighbours empty
+- **THEN** the plan SHALL reach A2's parked pose nose in, with at most one reverse part before
+  the forward part, and the rover's outline SHALL stay inside the own lane and A2
+
+#### Scenario: Reverse parallel
+- **WHEN** the rover stands at P1's hand-over pose with P1 and P2 empty
+- **THEN** the plan SHALL reach P1's parked pose, SHALL contain a reverse segment, and the rover's
+  outline SHALL stay inside the own lane and P1
+
+#### Scenario: The goal bay is occupied
+- **WHEN** a box stands in A2 and the goal is `park_A2`
+- **THEN** the rover SHALL drive to the hand-over pose, SHALL NOT leave the lane, SHALL NOT
+  touch the box, and the goal SHALL be aborted with error code 94
+
+### Requirement: A path into or out of a perpendicular bay has room on the controller's costmap
+For a perpendicular bay the stack SHALL look at the controller's own (local) costmap once before the
+rover leaves the lane or the bay, in two reads 0.1 s apart of which a cell is an obstacle when either
+has it, and SHALL take a path only when the collision check of `ParkPath`
+(its padded footprint, look-ahead distance, speed and time) stays free on that costmap from every
+pose of the path, with the rover on the path and moved off it by every combination of 0 and plus or
+minus the allowance across the path and in heading. The allowance SHALL be 0.010 m and 3 deg for the
+way into the bay and 0.030 m and 6 deg for the way out. The path planned without a look at the
+obstacles SHALL be taken where it keeps the allowance; otherwise, of the generator's paths that keep
+it, the one with the most room to the obstacles' cells. The goal SHALL end with error code 94, a
+message that names the bay and the cause, and no motion off the lane or out of the bay when
+- no path keeps the allowance,
+- the costmap gives no answer within 1.0 s, has no usable cells or cannot be placed in the lane
+  map's frame, or
+- the costmap does not reach over the whole path.
+The path into or out of a parallel bay SHALL NOT depend on this rule.
+
+#### Scenario: Free neighbours
+- **WHEN** the goal is `park_A2` and no obstacle is near the way into A2
+- **THEN** the path SHALL be the one planned without a look at the obstacles
+
+#### Scenario: Another path has the room
+- **WHEN** the path planned without a look at the obstacles does not keep the allowance and other
+  paths of the generator do
+- **THEN** the one of those with the most room to the obstacles' cells SHALL be taken
+
+#### Scenario: No room beside an occupied bay
+- **WHEN** a box stands in A3, the goal is `park_A2` and no path into A2 keeps the allowance
+- **THEN** the rover SHALL stay on the lane and the goal SHALL end with error code 94 and a message
+  that names A2 and says that no path leaves room beside the obstacles
+
+#### Scenario: No room for the way out
+- **WHEN** the rover is parked in A2 beside a box in A3, the goal is elsewhere, and no way out keeps
+  0.030 m and 6 deg, neither inside the own lane nor over the whole road
+- **THEN** the rover SHALL stay in A2 and the goal SHALL end with error code 94
+
+#### Scenario: The controller's costmap cannot be used
+- **WHEN** the local costmap gives no answer within 1.0 s, answers with an empty grid or with one
+  whose size does not match its data, or there is no transform to its frame
+- **THEN** the goal SHALL end with error code 94 and a message that says which, before the rover
+  leaves the lane or the bay
+
+#### Scenario: The controller's costmap ends before the bay
+- **WHEN** the local costmap does not reach over the whole path into A2
+- **THEN** the rover SHALL stay on the lane and the goal SHALL end with error code 94
+
+#### Scenario: Parallel bay
+- **WHEN** the goal is `park_P1` and the local costmap gives no answer
+- **THEN** the path into P1 SHALL be planned as with a costmap that answers
+
+### Requirement: The manoeuvre is driven slowly with the obstacle checks in the loop
+The manoeuvre SHALL be driven by the controller plugin `ParkPath` (Regulated Pure Pursuit,
+`allow_reversing` true, `use_collision_detection` true) at no more than 0.30 m/s forward and
+in reverse. Its commands SHALL pass the velocity smoother and the collision monitor like
+every other command. A collision found by the controller's check on the local costmap SHALL
+stop the rover and end the attempt. No costmap SHALL be cleared by a recovery of a parking
+goal.
+
+#### Scenario: Speed during the manoeuvre
+- **WHEN** a parking manoeuvre is driven
+- **THEN** the magnitude of the commanded speed on `/cmd_vel` SHALL never exceed 0.30 m/s
+  between the hand-over stop and the goal's end
+
+#### Scenario: A box beside the bay
+- **WHEN** rover-sized boxes stand centred in A1 and A3 and the goal is `park_A2`
+- **THEN** the rover SHALL park in A2 without touching a box, or the goal SHALL fail with
+  error code 94 without the rover touching a box
+
+### Requirement: Driving forward into a bay, the yaw rate belongs to the driven speed
+Driving forward, `ParkPath` SHALL send the yaw rate that Regulated Pure Pursuit computed, multiplied
+by the measured forward speed over the speed the drive was asked for, the measured speed taken as at
+least 0 and at most the speed asked for. The speed asked for SHALL be the one in the drive's command
+behind the collision monitor when that command is at most 0.5 s old, above 0 and below the
+controller's own, and otherwise the controller's own. The yaw rate SHALL never be larger than
+Regulated Pure Pursuit's. In reverse the command SHALL be Regulated Pure Pursuit's unchanged, and so
+SHALL be the forward speed and the collision check.
+
+The rule is as good as the measured speed and the pose. While the measured speed has stayed at or
+below 0 for more than 0.5 s of forward commands, the yaw rate sent SHALL be Regulated Pure Pursuit's
+own, until a measured speed above 0 arrives. In either direction, a pose older than `ParkPath`'s
+`transform_tolerance` (1.0 s) SHALL end the drive with error code 102, and the rover SHALL be
+stopped.
+
+#### Scenario: Slower than asked on the arc
+- **WHEN** `ParkPath` asks for 0.30 m/s on a forward arc, no slower command is behind the collision
+  monitor and the rover drives 0.15 m/s
+- **THEN** the yaw rate sent SHALL be half of Regulated Pure Pursuit's
+
+#### Scenario: Slowed by the collision monitor
+- **WHEN** the collision monitor halves the command to 0.15 m/s and the rover drives 0.12 m/s
+- **THEN** the yaw rate sent SHALL be 0.8 of Regulated Pure Pursuit's, so that half of it reaches the
+  drive: the path's curvature times 0.12 m/s
+
+#### Scenario: Reverse
+- **WHEN** a part of the manoeuvre is driven in reverse
+- **THEN** speed and yaw rate SHALL be those of Regulated Pure Pursuit
+
+#### Scenario: The measured speed stays 0
+- **WHEN** `ParkPath` has asked for a forward speed for more than 0.5 s and the measured speed has
+  been 0 all that time
+- **THEN** the yaw rate sent SHALL be Regulated Pure Pursuit's
+
+#### Scenario: The odometry has stopped
+- **WHEN** the newest pose of the rover is more than 1.0 s old during a parking drive
+- **THEN** the drive SHALL end with error code 102 and the rover SHALL be stopped
+
+### Requirement: A parking goal succeeds only inside the bay's tolerances
+After the manoeuvre the stack SHALL compare its own pose of base_link in the course frame
+with the bay's parked pose, along and across that pose's heading and in heading. The goal
+SHALL succeed only when the errors are at most the limits of the bay's kind, which the parking
+tree holds: perpendicular 0.123 m along, 0.082 m across and 22 deg; parallel 0.17 m, 0.052 m and
+13 deg (the limits of the scenarios `park_nose_in` and `park_parallel`). Otherwise the goal SHALL
+fail with error code 95 and a message that gives the measured errors and the limits. The stack
+SHALL NOT make a second attempt. The controller's own goal checker SHALL NOT decide the goal's
+success.
+
+Not built: limits from a `room` per bay in the lane map less `estimate_margin_m` (0.03 m) with a
+heading limit of 0.20 rad, and a 2 s wait with one more attempt. Why: the lane map has no `room`,
+and the margin and the second attempt were left out of the functional build.
+
+#### Scenario: Parked nose in
+- **WHEN** the scenario `park_nose_in` is run in PX4's speed and rate mode with the
+  simulator's speed profile
+- **THEN** the goal SHALL succeed and Gazebo's pose of base_link SHALL be within 0.123 m
+  along, 0.082 m across and 22 deg of A2's parked pose, with at most 0.149 m driven backward
+
+#### Scenario: Parked parallel
+- **WHEN** the scenario `park_parallel` is run in the same mode and profile
+- **THEN** the goal SHALL succeed and Gazebo's pose of base_link SHALL be within 0.17 m
+  along, 0.052 m across and 13 deg of P1's parked pose
+
+#### Scenario: Stopped beside the bay
+- **WHEN** the manoeuvre ends with base_link 0.10 m across from P1's parked pose
+- **THEN** the goal SHALL fail with error code 95, and SHALL NOT be reported as succeeded
+
+### Requirement: A rover in a bay leaves it before it drives a goal
+With bay parking on, when a goal is accepted while base_link is inside the polygon of a bay
+and the goal is not in that bay, the stack SHALL first plan a way out to the bay's hand-over pose,
+drive it with `ParkPath`, and then drive the goal. The way out SHALL be the generator's way in from
+the hand-over pose to where the rover stands, driven backwards, under the same rules: the outline at
+least 0.01 m inside the own lane and the bay, the check against the global costmap and, for a
+perpendicular bay, room on the controller's costmap. Only where no such way out exists SHALL one over
+the whole road (the own and the oncoming lane) and the bay be planned. Without a way out, or without
+a pose of the rover, the goal SHALL end with error code 94 and the reason, without motion. A goal in
+the bay the rover stands in SHALL be judged at once by the bay's tolerances.
+
+#### Scenario: From bay A2 to a lane goal
+- **WHEN** the rover is parked in A2 and the goal is the place `start`
+- **THEN** the rover SHALL back out onto its own lane without crossing the road's centre
+  line with base_link, and SHALL then reach `start` along the lanes
+
+#### Scenario: The way out needs the oncoming lane
+- **WHEN** no way out of a bay keeps the rover's outline inside its own lane with the room this needs
+  beside obstacles, and one over the lane and the oncoming lane beside it exists
+- **THEN** the rover SHALL drive it only if every cell of the oncoming lane beside the way out is
+  known and free in the global costmap at the start, and otherwise the goal SHALL end with error
+  code 94 and a text that names the bay and the oncoming lane, without motion
+
+#### Scenario: The same bay again
+- **WHEN** the rover is parked in A2 within the tolerances and the goal is `park_A2`
+- **THEN** the goal SHALL succeed without motion
+
+### Requirement: The scenario runner lets the rover leave the lane only for its bay
+The scenario runner's lane guard (a drive is stopped when base_link is more than 0.30 m from
+every lane centre) SHALL NOT apply, in a session with bay parking, while base_link is inside the
+polygon of the bay the drive's goal lies in or of the bay base_link stood in when the drive
+started. Everywhere else, and in a session without bay parking, it SHALL apply as before. A
+scenario SHALL be able to ask for a session with bay parking
+(`session: bay_parking: true | false | any`), and a session that does not fit SHALL NOT be
+used.
+
+Not built: a `zone` per bay that the guard leaves out. Why: on the way into a bay of the hall,
+base_link is inside the bay's polygon wherever it is more than 0.30 m from the lane centre.
+
+#### Scenario: Parking is not taken for leaving the lanes
+- **WHEN** `park_nose_in` is run and the rover drives into A2
+- **THEN** the runner SHALL NOT stop the run for leaving the lanes
+
+#### Scenario: Off the lane elsewhere
+- **WHEN** base_link is 0.35 m from every lane centre, outside the polygons of the goal bay and
+  of the bay the drive started in, or in a session without bay parking
+- **THEN** the runner SHALL stop the run as before
+
