@@ -11,7 +11,7 @@
 //                first part (forward for a perpendicular bay, reverse for a parallel one),
 //                path_after_cusp the forward pull after the cusp (has_cusp). FAILURE (error 94)
 //                with the reason when no path keeps the outline inside the lane and the bay.
-//                Perpendicular bay: it reads the local costmap once, the one ParkPath's collision
+//                Perpendicular bay: it looks at the local costmap once, the one ParkPath's collision
 //                check looks at while the rover drives (the global one has the same obstacles on
 //                other cells, park_path_check.hpp), and takes only a path along which that check
 //                stays free with room for the rover's tracking error; none, no costmap, or one that
@@ -19,7 +19,7 @@
 //                The rule does not know how old the local costmap is or whether it is current: a
 //                grid that was just cleared reads as free. IsPathValid (on the global costmap) and
 //                the controller's own check while driving remain. The node is synchronous: one tick
-//                can hold the tree for the costmap's answer (up to timeout_ms, 1.0 s), three
+//                can hold the tree for the costmap's answers (up to timeout_ms, 1.0 s), three
 //                transform waits (up to 0.5 s each) and the search.
 //                global_path: the whole path in the global costmap's frame, for Nav2's
 //                IsPathValid (planner_server does not transform the path it checks).
@@ -40,7 +40,7 @@
 //                costmap cannot be read or there is no way out. What BayParkingPath does not know of
 //                the costmap and how long its tick can take hold here too (two searches, and for a
 //                way out over the oncoming lane one more transform wait).
-// OncomingLaneFree reads the global costmap once (its get_costmap service) and looks at the cells
+// OncomingLaneFree looks at the global costmap once (its get_costmap service) and at the cells
 //                in area: SUCCESS when every one was seen and none is an obstacle; FAILURE (error
 //                94) with the reason otherwise: an obstacle (how many cells, where), cells never
 //                seen, or no answer in time. The costmap is what the camera has seen so far: it
@@ -52,6 +52,7 @@
 #ifndef ACKERMANN_NAV2_BRINGUP__PLUGINS__BAY_PARKING_NODES_HPP_
 #define ACKERMANN_NAV2_BRINGUP__PLUGINS__BAY_PARKING_NODES_HPP_
 
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -76,17 +77,36 @@ namespace ackermann_nav2_bringup
 constexpr uint16_t kBayNoPath = 94;      ///< no path into the bay (or no lane map, no hand-over)
 constexpr uint16_t kBayNotParked = 95;   ///< the rover stopped outside the bay's limits
 
-/// Reads a costmap once from its nav2_msgs/srv/GetCostmap, on an executor of its own.
+/// Reads a costmap from its nav2_msgs/srv/GetCostmap, on an executor of its own.
+///
+/// It asks twice. Nav2 (1.3.11, Costmap2DPublisher::costmap_service_callback) copies the cells
+/// without the costmap's mutex, and an update clears the changed window before the layers write it
+/// again (LayeredCostmap::updateMap): an answer can lack obstacles the costmap holds. Measured with
+/// the local costmap's parameters on a laptop: 1 of 29032 answers lacked a whole wall. So a cell is an
+/// obstacle when either answer has it there.
 class CostmapReader
 {
 public:
-  /// name: what the messages call it ("global costmap").
+  /// From the first answer to the second request: half the local costmap's update period (0.2 s,
+  /// nav2_params.yaml), as far as can be from that update and from the next one. One update shorter
+  /// than this spoils at most one answer, on the global costmap (1.0 s) too. Not covered: an update
+  /// that takes longer, and answers so slow that two updates fall on the two of them. It is what
+  /// each look at a costmap costs in time.
+  static constexpr std::chrono::milliseconds kReadsApart{100};
+
+  /// service: a relative name follows the node's namespace. name: what the messages call it
+  /// ("global costmap").
   CostmapReader(
     const rclcpp::Node::SharedPtr & node, const std::string & service, const std::string & name);
-  /// False (error says so) without an answer within timeout_ms.
+  /// The second answer with the first one's obstacles. False (error says so) without both within
+  /// timeout_ms, which the two answers and kReadsApart share. A first answer whose size does not
+  /// match its data is given back as it is.
   bool read(int timeout_ms, nav2_msgs::msg::Costmap & map, std::string & error);
 
 private:
+  /// One answer before `until`.
+  bool ask(std::chrono::steady_clock::time_point until, nav2_msgs::msg::Costmap & map);
+
   rclcpp::CallbackGroup::SharedPtr callback_group_;
   rclcpp::executors::SingleThreadedExecutor executor_;
   rclcpp::Client<nav2_msgs::srv::GetCostmap>::SharedPtr client_;
@@ -155,7 +175,7 @@ protected:
   {
     return {
       BT::InputPort<std::string>(
-        "costmap_service", std::string("/local_costmap/get_costmap"),
+        "costmap_service", std::string("local_costmap/get_costmap"),
         "nav2_msgs/srv/GetCostmap of the costmap the controller checks against (the local one)"),
       BT::InputPort<int>("timeout_ms", 1000, "Longest wait for the costmap (as IsPathValid's)"),
       BT::InputPort<double>("footprint_padding_m", 0.05, "The costmaps' footprint_padding"),
@@ -281,7 +301,7 @@ public:
       BT::InputPort<geometry_msgs::msg::PolygonStamped>("area", "BayExit's oncoming_area"),
       BT::InputPort<std::string>("bay_id", "The bay the rover leaves, for the message"),
       BT::InputPort<std::string>(
-        "costmap_service", std::string("/global_costmap/get_costmap"),
+        "costmap_service", std::string("global_costmap/get_costmap"),
         "The global costmap's nav2_msgs/srv/GetCostmap"),
       BT::InputPort<int>("timeout_ms", 1000, "Longest wait for the costmap (as IsPathValid's)"),
       BT::OutputPort<uint16_t>("error_code_id", "94 not free or not known, 0 else"),

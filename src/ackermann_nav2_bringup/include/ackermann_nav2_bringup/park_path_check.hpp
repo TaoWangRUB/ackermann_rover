@@ -12,7 +12,7 @@
 // ParkPathCheck is that check (Nav2 1.3.11: collision_checker.cpp isCollisionImminent,
 // footprint_collision_checker.cpp footprintCost, regulated_pure_pursuit_controller.cpp
 // getLookAheadPoint) on a costmap's cells. Which costmap matters: it has to be the controller's own
-// (/local_costmap/get_costmap). The global costmap holds the same obstacles on other cells: its grid
+// (local_costmap/get_costmap). The global costmap holds the same obstacles on other cells: its grid
 // starts where RTAB-Map's map starts, half a cell (0.025 m) off the local one's in both axes, and
 // the face of the box in A3 stood 0.025 m farther from the path there. Read from the global costmap
 // this check left the path 0.024 m of room and kept it; the controller's cells left it none and

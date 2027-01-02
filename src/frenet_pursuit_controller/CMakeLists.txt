@@ -111,9 +111,9 @@ if(BUILD_TESTING)
 
   # Lane borrowing in the closed-loop model; its cases at the simulator's speed profile only
   # with those files (then through the plugin's parameter code, as test_sim_speed).
-  # TIMEOUT: a time budget only. The test took 832-834 s after known-gaps gap 3 added the late-box
-  # sweep on the arc with the camera model (measured 2026-12-13).
-  ament_add_gtest(test_lane_borrow test/test_lane_borrow.cpp TIMEOUT 1500)
+  # TIMEOUT: a time budget only. Measured: 832-834 s on the laptop on 2026-12-13; 1051-1373 s on the
+  # laptop and 1361 s on the GitHub runner on 2027-01-02. A loaded laptop was cut twice at 1500 s.
+  ament_add_gtest(test_lane_borrow test/test_lane_borrow.cpp TIMEOUT 2400)
   if(TARGET test_lane_borrow)
     target_include_directories(test_lane_borrow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
     target_link_libraries(test_lane_borrow test_vehicle_model)

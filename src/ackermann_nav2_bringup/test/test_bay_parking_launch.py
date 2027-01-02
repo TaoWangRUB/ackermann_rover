@@ -159,7 +159,7 @@ def test_on_adds_the_parking_parts_only(course):
         ('Precondition', 'exit_uses_oncoming_lane', 'SUCCESS')
     assert [n.tag for n in first] == ['OncomingLaneFree']
     assert first[0].get('area') == '{exit_oncoming_area}'
-    assert first[0].get('costmap_service') == '/global_costmap/get_costmap'
+    assert first[0].get('costmap_service') == 'global_costmap/get_costmap'   # in Nav2's namespace
     assert first[0].get('error_code_id') == '{bay_parking_error_code}'
     assert len(list(root.iter('OncomingLaneFree'))) == 1
 
@@ -196,7 +196,7 @@ def test_the_check_before_the_drive_is_the_check_during_it(course):
         assert float(node.get('lookahead_m')) == controller['ParkPath.lookahead_dist']
         # The controller's own costmap, not the global one: the same box stands on other cells there
         # (park_beside_parked, 2026-12-28: kept by the rule, stopped by the check).
-        assert node.get('costmap_service') == '/local_costmap/get_costmap'
+        assert node.get('costmap_service') == 'local_costmap/get_costmap'   # in Nav2's namespace
         assert node.get('timeout_ms') == '1000'
     # The way in, then the way out: the largest error seen backing out, rounded up.
     assert [float(n.get('allowance_offset_m')) for n in nodes] == [0.010, 0.030]
@@ -204,6 +204,20 @@ def test_the_check_before_the_drive_is_the_check_during_it(course):
     assert controller['ParkPath.use_velocity_scaled_lookahead_dist'] is False
     assert default('speed_mps') == controller['ParkPath.desired_linear_vel']
     assert default('horizon_s') == controller['ParkPath.max_allowed_time_to_collision_up_to_carrot']
+
+
+def test_the_two_reads_of_a_costmap_are_half_an_update_apart():
+    # CostmapReader::kReadsApart: as far as can be from one update of the costmap and from the next
+    # is half the shorter update period.
+    with open(os.path.join(PKG_DIR, 'config', 'nav2_params.yaml')) as f:
+        base = yaml.safe_load(f)
+    periods = {n: 1.0 / base[n][n]['ros__parameters']['update_frequency']
+               for n in ('local_costmap', 'global_costmap')}
+    with open(os.path.join(PKG_DIR, 'include', 'ackermann_nav2_bringup', 'plugins',
+                           'bay_parking_nodes.hpp')) as f:
+        apart = int(re.search(r'milliseconds kReadsApart\{(\d+)\};', f.read()).group(1)) / 1000.0
+    assert apart == pytest.approx(periods['local_costmap'] / 2)
+    assert apart < periods['global_costmap'] / 2
 
 
 def test_park_path_reads_the_command_behind_the_collision_monitor(course):

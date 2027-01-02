@@ -34,7 +34,8 @@
   most room, else error 94. BayExit does the same for the way out, with the larger tracking error
   of backing out: 0.030 m and 6.0 deg, the largest seen in six recorded ways out of A2 rounded up
   (simulator, 2026-12-28; not measured on the rover). Parallel bays: no such rule, their paths are
-  as before.
+  as before. The costmaps' services (costmap_service) are relative names: with Nav2 in a namespace
+  the tree asks the costmaps of that namespace.
   Any other goal is a lane goal exactly as in the lane tree: BayGoal passes the goal through
   (lane_goal) and leaves bay_id empty, so the parking part is skipped (Precondition).
 
@@ -66,11 +67,11 @@
       <CoursePositionConfirmed status_topic="/course_localizer/status" max_age_s="3.0" error_code_id="{course_position_error_code}" error_msg="{course_position_error_msg}"/>
       <Sequence name="LanesThenBay">
         <HoldGoalInFrame input_goal="{goal}" frame="{route_frame}" output_goal="{start_goal}"/>
-        <BayExit goal="{start_goal}" lane_map="" leave="{leave_bay}" stay="{stay_in_bay}" start_bay_id="{start_bay_id}" bay_id="{bay_id}" path="{exit_path}" path_after_cusp="{exit_path_after_cusp}" has_cusp="{exit_has_cusp}" global_path="{exit_path_global}" uses_oncoming_lane="{exit_uses_oncoming_lane}" oncoming_area="{exit_oncoming_area}" exit_perpendicular_m="1.00" exit_parallel_m="0.90" costmap_service="/local_costmap/get_costmap" timeout_ms="1000" footprint_padding_m="0.05" lookahead_m="0.20" allowance_offset_m="0.030" allowance_heading_deg="6.0" topic_name="lane_plan" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
+        <BayExit goal="{start_goal}" lane_map="" leave="{leave_bay}" stay="{stay_in_bay}" start_bay_id="{start_bay_id}" bay_id="{bay_id}" path="{exit_path}" path_after_cusp="{exit_path_after_cusp}" has_cusp="{exit_has_cusp}" global_path="{exit_path_global}" uses_oncoming_lane="{exit_uses_oncoming_lane}" oncoming_area="{exit_oncoming_area}" exit_perpendicular_m="1.00" exit_parallel_m="0.90" costmap_service="local_costmap/get_costmap" timeout_ms="1000" footprint_padding_m="0.05" lookahead_m="0.20" allowance_offset_m="0.030" allowance_heading_deg="6.0" topic_name="lane_plan" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
         <Precondition if="leave_bay" else="SUCCESS">
           <Sequence name="OutOfTheBay">
             <Precondition if="exit_uses_oncoming_lane" else="SUCCESS">
-              <OncomingLaneFree area="{exit_oncoming_area}" bay_id="{start_bay_id}" costmap_service="/global_costmap/get_costmap" timeout_ms="1000" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
+              <OncomingLaneFree area="{exit_oncoming_area}" bay_id="{start_bay_id}" costmap_service="global_costmap/get_costmap" timeout_ms="1000" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
             </Precondition>
             <Fallback>
               <IsPathValid path="{exit_path_global}" server_timeout="1000"/>
@@ -128,7 +129,7 @@
             <Precondition if="!stay_in_bay" else="SUCCESS">
             <Sequence name="ParkDrive">
             <Wait wait_duration="1.0"/>
-            <BayParkingPath lane_map="" bay_id="{bay_id}" path="{park_path}" path_after_cusp="{park_path_after_cusp}" has_cusp="{park_has_cusp}" global_path="{park_path_global}" costmap_service="/local_costmap/get_costmap" timeout_ms="1000" footprint_padding_m="0.05" lookahead_m="0.20" allowance_offset_m="0.010" allowance_heading_deg="3.0" topic_name="lane_plan" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
+            <BayParkingPath lane_map="" bay_id="{bay_id}" path="{park_path}" path_after_cusp="{park_path_after_cusp}" has_cusp="{park_has_cusp}" global_path="{park_path_global}" costmap_service="local_costmap/get_costmap" timeout_ms="1000" footprint_padding_m="0.05" lookahead_m="0.20" allowance_offset_m="0.010" allowance_heading_deg="3.0" topic_name="lane_plan" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>
             <Fallback>
               <IsPathValid path="{park_path_global}" server_timeout="1000"/>
               <BayPathBlocked bay_id="{bay_id}" leaving="false" error_code_id="{bay_parking_error_code}" error_msg="{bay_parking_error_msg}"/>

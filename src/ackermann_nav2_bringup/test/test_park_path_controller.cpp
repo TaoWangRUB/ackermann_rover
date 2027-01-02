@@ -11,6 +11,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <thread>
@@ -200,10 +201,15 @@ protected:
     return here;
   }
 
-  geometry_msgs::msg::Twist ask(nav2_core::Controller & c, double speed)
+  /// pose_age_s: how old the pose is that the controller server hands over; none: without a time.
+  geometry_msgs::msg::Twist ask(
+    nav2_core::Controller & c, double speed, std::optional<double> pose_age_s = std::nullopt)
   {
     geometry_msgs::msg::PoseStamped here;
     here.header.frame_id = "map";
+    if (pose_age_s) {
+      here.header.stamp = node_->now() - rclcpp::Duration::from_seconds(*pose_age_s);
+    }
     here.pose.orientation.w = 1.0;
     geometry_msgs::msg::Twist v;
     v.linear.x = speed;
@@ -260,6 +266,45 @@ TEST_F(AgainstRegulatedPurePursuit, SlowedByTheMonitorTheYawRateMakesUpForItsRat
   std::this_thread::sleep_for(std::chrono::duration<double>(
       ackermann_nav2_bringup::ParkPathController::kDriveCommandTimeoutS + 0.1));
   EXPECT_NEAR(ask(*park_, 0.12).angular.z, 0.4 * own.angular.z, 1e-9);
+}
+
+TEST_F(AgainstRegulatedPurePursuit, ASpeedThatStaysZeroIsNotBelieved)
+{
+  // The start: the rover stands, the yaw rate is 0. Longer than a start takes: the odometry does
+  // not say what the rover does, and the command is the arc the collision check looks along.
+  const auto limit = std::chrono::duration<double>(
+    ackermann_nav2_bringup::ParkPathController::kStandstillLimitS);
+  setArc(1);
+  const auto own = ask(*rpp_, 0.0);
+  ASSERT_LT(own.angular.z, -0.5);
+  const auto start = std::chrono::steady_clock::now();
+  EXPECT_EQ(ask(*park_, 0.0).angular.z, 0.0);
+  std::this_thread::sleep_for(0.5 * limit);   // a busy machine can sleep past the limit
+  EXPECT_TRUE(ask(*park_, 0.0).angular.z == 0.0 || std::chrono::steady_clock::now() - start > limit);
+  std::this_thread::sleep_for(0.6 * limit);
+  const auto late = ask(*park_, 0.0);
+  EXPECT_DOUBLE_EQ(late.linear.x, own.linear.x);
+  EXPECT_DOUBLE_EQ(late.angular.z, own.angular.z);
+  // A speed again: the rule again, and the next standstill is a new one.
+  EXPECT_NEAR(ask(*park_, 0.15).angular.z, 0.5 * own.angular.z, 1e-9);
+  EXPECT_EQ(ask(*park_, 0.0).angular.z, 0.0);
+  // The time between two drives does not count (the controller server resets after each).
+  park_->reset();
+  std::this_thread::sleep_for(1.1 * limit);
+  EXPECT_EQ(ask(*park_, 0.0).angular.z, 0.0);
+}
+
+TEST_F(AgainstRegulatedPurePursuit, AnOldPoseEndsTheDrive)
+{
+  // The pose's time is the newest odometry's. Regulated Pure Pursuit drives on with any.
+  node_->set_parameter({"park.transform_tolerance", 1.0});   // nav2_params_bay_parking.yaml
+  for (const int dir : {1, -1}) {
+    setArc(dir);
+    EXPECT_NO_THROW(ask(*rpp_, 0.0, 1.5));
+    EXPECT_NO_THROW(ask(*park_, 0.0, 0.5)) << dir;
+    EXPECT_THROW(ask(*park_, 0.0, 1.5), nav2_core::ControllerTFError) << dir;
+    EXPECT_THROW(ask(*park_, dir * 0.15, 1.5), nav2_core::ControllerTFError) << dir;
+  }
 }
 
 TEST_F(AgainstRegulatedPurePursuit, InReverseTheCommandIsTheSame)

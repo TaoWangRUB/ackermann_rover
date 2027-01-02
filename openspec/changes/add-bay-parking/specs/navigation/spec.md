@@ -108,8 +108,9 @@ error code 94 and a message that names the bay and the cause.
   touch the box, and the goal SHALL be aborted with error code 94
 
 ### Requirement: A path into or out of a perpendicular bay has room on the controller's costmap
-For a perpendicular bay the stack SHALL read the controller's own (local) costmap once before the
-rover leaves the lane or the bay, and SHALL take a path only when the collision check of `ParkPath`
+For a perpendicular bay the stack SHALL look at the controller's own (local) costmap once before the
+rover leaves the lane or the bay, in two reads 0.1 s apart of which a cell is an obstacle when either
+has it, and SHALL take a path only when the collision check of `ParkPath`
 (its padded footprint, look-ahead distance, speed and time) stays free on that costmap from every
 pose of the path, with the rover on the path and moved off it by every combination of 0 and plus or
 minus the allowance across the path and in heading. The allowance SHALL be 0.010 m and 3 deg for the
@@ -183,6 +184,12 @@ controller's own, and otherwise the controller's own. The yaw rate SHALL never b
 Regulated Pure Pursuit's. In reverse the command SHALL be Regulated Pure Pursuit's unchanged, and so
 SHALL be the forward speed and the collision check.
 
+The rule is as good as the measured speed and the pose. While the measured speed has stayed at or
+below 0 for more than 0.5 s of forward commands, the yaw rate sent SHALL be Regulated Pure Pursuit's
+own, until a measured speed above 0 arrives. In either direction, a pose older than `ParkPath`'s
+`transform_tolerance` (1.0 s) SHALL end the drive with error code 102, and the rover SHALL be
+stopped.
+
 #### Scenario: Slower than asked on the arc
 - **WHEN** `ParkPath` asks for 0.30 m/s on a forward arc, no slower command is behind the collision
   monitor and the rover drives 0.15 m/s
@@ -196,6 +203,15 @@ SHALL be the forward speed and the collision check.
 #### Scenario: Reverse
 - **WHEN** a part of the manoeuvre is driven in reverse
 - **THEN** speed and yaw rate SHALL be those of Regulated Pure Pursuit
+
+#### Scenario: The measured speed stays 0
+- **WHEN** `ParkPath` has asked for a forward speed for more than 0.5 s and the measured speed has
+  been 0 all that time
+- **THEN** the yaw rate sent SHALL be Regulated Pure Pursuit's
+
+#### Scenario: The odometry has stopped
+- **WHEN** the newest pose of the rover is more than 1.0 s old during a parking drive
+- **THEN** the drive SHALL end with error code 102 and the rover SHALL be stopped
 
 ### Requirement: A parking goal succeeds only inside the bay's tolerances
 After the manoeuvre the stack SHALL compare its own pose of base_link in the course frame
