@@ -7,6 +7,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    # A hung test must not hold the runner for GitHub's 360 minutes. The job is
+    # estimated at 55 minutes with the tests; twice that, until runs are measured.
+    timeout-minutes: 120
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -41,6 +44,7 @@ jobs:
           rosdep install --from-paths src --ignore-src --rosdistro jazzy -y
 
       - name: Build
+        id: build
         shell: bash
         run: |
           set -eo pipefail
@@ -69,4 +73,133 @@ jobs:
             ackermann_nav2_bringup \
             rtabmap_bringup \
             cuvslam_bringup \
-            description_robot
+            description_robot \
+            rover_monitor \
+            driving_scenarios
+
+      - name: Install test tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The Control Center has its own Python packages, apart from the system's.
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/cc-venv"
+          "$RUNNER_TEMP/cc-venv/bin/pip" install -r control_center/requirements-dev.txt
+          # The broker image the bridge tests and the fake rover test run.
+          docker pull eclipse-mosquitto:2
+
+      # Every test step runs once the build has passed, also after another test
+      # step has failed, so one run shows every failure.
+      - name: Test the scripts
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        env:
+          CC_PYTHON: ${{ runner.temp }}/cc-venv/bin/python
+        run: |
+          set -eo pipefail
+          mkdir -p test-logs
+          failed=()
+          run() {  # run NAME COMMAND...: a failure is noted and the next suite still runs
+            local name="$1" log rc=0
+            log="test-logs/${1//\//_}.log"
+            shift
+            echo "::group::${name}"
+            "$@" > "${log}" 2>&1 || rc=$?
+            cat "${log}"
+            echo "::endgroup::"
+            if (( rc != 0 )); then failed+=("${name} (exit ${rc})"); fi
+          }
+          # Shell tests and rover unit tests run without a ROS environment.
+          for f in scripts/tests/*/test_*.sh; do run "$f" bash "$f"; done
+          # The nice limit docker/docker-compose.yml gives the rover's container.
+          # Without it the test of the depth camera's priority is skipped.
+          sudo prlimit --pid $$ --nice=30:30
+          run scripts/rover_units/tests python3 -m unittest discover -s scripts/rover_units/tests -v
+          # The pytest folders need the built workspace (course_map, driving_scenarios).
+          source /opt/ros/jazzy/setup.bash
+          source install/setup.bash
+          export ROS_DOMAIN_ID=75 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS=
+          for d in scripts/tests/*/; do
+            compgen -G "${d}test_*.py" > /dev/null || continue
+            run "${d%/}" python3 -m pytest -p no:cacheprovider -v "$d"
+          done
+          # Not run here:
+          # scripts/tests/rover_cc/sim_rover_proof.sh: needs the simulator.
+          # scripts/tests/rover_cc/page_proof.sh and relist_proof.sh (with their .mjs and .py helpers): proof runs that drive a headless Chrome against a built Control Center stack.
+          # scripts/tests/global_start/offline_proof.py: needs a recorded RTAB-Map database.
+          if (( ${#failed[@]} )); then
+            printf 'FAILED: %s\n' "${failed[@]}"
+            exit 1
+          fi
+
+      - name: Test the Control Center
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        env:
+          CC_PYTHON: ${{ runner.temp }}/cc-venv/bin/python
+        run: |
+          set -eo pipefail
+          mkdir -p test-logs
+          rc=0
+          (cd control_center && "$CC_PYTHON" -m pytest -p no:cacheprovider -v tests) 2>&1 \
+            | tee test-logs/control_center.log || rc=1
+          (cd control_center/ui && node --version && node --test) 2>&1 \
+            | tee test-logs/control_center_ui.log || rc=1
+          exit "$rc"
+
+      - name: Test the repository hooks
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p test-logs
+          rc=0
+          for f in .claude/hooks/tests/test_*.py; do
+            python3 "$f" 2>&1 | tee "test-logs/hooks_$(basename "$f" .py).log" || rc=1
+          done
+          exit "$rc"
+
+      - name: Test the packages
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -eo pipefail
+          source /opt/ros/jazzy/setup.bash
+          source install/setup.bash
+          # Tests that start ROS nodes stay on this machine. Tests that set a
+          # domain of their own keep it.
+          export ROS_DOMAIN_ID=75 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS=
+          rc=0
+          colcon test --event-handlers console_direct+ --return-code-on-test-failure \
+            --packages-select \
+              ackermann_nav2_bringup \
+              course_map \
+              driving_scenarios \
+              frenet_pursuit_controller \
+              px4_bringup \
+              realsense_camera_bringup \
+              robot_bringup \
+              rover_monitor || rc=1
+          # The PX4 interface library is patched here (patches/), so its unit
+          # tests run too.
+          colcon test --event-handlers console_direct+ --return-code-on-test-failure \
+            --packages-select px4_ros2_cpp --ctest-args -R px4_ros2_cpp_unit_tests || rc=1
+          # Not run here:
+          # robot_bringup test_bringup_launch: starts the simulator; it shows as skipped (scripts/run_bringup_test.sh).
+          # px4_ros2_cpp integration_tests: need PX4 SITL, a simulator.
+          # px4_ros2_cpp linters: third-party code.
+          # cuvslam_bringup smoke_test_cuvslam: needs the cuVSLAM library and a GPU.
+          # src/cuVSLAM (third party): its own tests need a GPU and CI does not check it out.
+          colcon test-result --verbose || rc=1
+          exit "$rc"
+
+      - name: Keep the test logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs
+          path: |
+            test-logs/
+            log/test_*/
+            build/*/test_results/
+            build/*/Testing/
+            build/*/pytest.xml
