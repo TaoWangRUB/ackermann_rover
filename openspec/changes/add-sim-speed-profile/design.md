@@ -307,6 +307,8 @@ Found while measuring:
   monitor (the lane controller's `yaw_rate` output with RoverManual turning yaw rate and speed
   into a steering angle, which changes the rover's drive mapping), or a steering-aware
   projection in front of the monitor.
+  (The first has since been built in another form: `add-sim-speed-rate-drive` sends a yaw rate to
+  the monitor and drives in PX4's speed and rate mode, not RoverManual.)
 
 ### S14. Control loop timing at 2 m/s (simulator, 2026-12-10, evening)
 
@@ -459,7 +461,8 @@ every variant, by up to 5.4 cm at 95 % (no dead time with a lag of 0.19 s, model
 the correction up to 3.0 cm (steering lag 0.19 s, both -30 %).
 
 Decision (lead, 2026-12-11): the predictor is dropped, as S12 was; nothing of it is merged, the
-plugin and the simulator file keep today's prediction. The branch `wip/steer-predict` is the record. Worth keeping on
+plugin and the simulator file keep today's prediction. The branch `wip/steer-predict` is not in the
+repository any more, so this section is the record. Worth keeping on
 their own, test-only: the closed-loop model's chain options (odometry rate and delay, monitor
 ticks, compute gate) and the reversal count, for the next attempt at the rate effect. Commands
 (test binary `test_sim_speed`, `--gtest_also_run_disabled_tests`):

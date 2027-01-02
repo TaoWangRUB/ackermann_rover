@@ -21,10 +21,11 @@ SHALL keep the rover's values with `--rover-speed`.
 
 ### Requirement: Simulated drive calibration
 With the simulator's speed profile, the simulated drive SHALL settle at 3.85 m/s at full throttle
-(`start_px4_sitl.sh --fast-wheels`, custom model only), and RoverManual SHALL be given that
-full-throttle speed and matching throttle limits from a calibration file, so that the commanded
-speed is the one the drive settles at from 0.30 to 3.85 m/s, slower commands above the dead band drive
-0.30 m/s, and reversing stays at 0.30 m/s. SITL wheel parameters SHALL be set on every start.
+(`start_px4_sitl.sh --fast-wheels`, custom model only). In a session that drives in RoverManual
+(`--drive-mode manual`), RoverManual SHALL be given that full-throttle speed and matching throttle
+limits from a calibration file, so that the commanded speed is the one the drive settles at from
+0.30 to 3.85 m/s, slower commands above the dead band drive 0.30 m/s, and reversing stays at 0.30
+m/s. SITL wheel parameters SHALL be set on every start.
 
 #### Scenario: Commanded speed is driven
 - **WHEN** RoverManual gets 2.0 m/s with the simulator's calibration
@@ -37,8 +38,9 @@ speed is the one the drive settles at from 0.30 to 3.85 m/s, slower commands abo
 ### Requirement: Rover values unchanged without a speed profile
 The launch files SHALL load the simulator's speed profile and drive calibration only when their
 arguments name them (`speed_params`, `nav2_speed_params`, `drive_calibration`, all empty by
-default). With the arguments empty every node SHALL get the parameters it had before, and the
-rover's boot units SHALL give none of them. Tests SHALL prove both.
+default). With the arguments empty and the rover's drive mode (`drive_mode` `manual`, the default)
+every node SHALL get the parameters it had before, and the rover's boot units SHALL give none of
+them. Tests SHALL prove both.
 
 #### Scenario: Rover launch
 - **WHEN** Nav2 and px4_bringup start as the rover's boot units start them
@@ -68,9 +70,9 @@ start the estimate over, and a standing clock SHALL not change it.
 ### Requirement: Obstacle stop held
 The lane controller SHALL keep its speed command at zero once it has commanded the stop for an
 obstacle, while the held plan still stops for an obstacle and its stop point lies less than
-`obstacle_restart_distance_m` beyond the stop point of the moment it stopped. It SHALL drive
-again when a plan finds the way free or when the stop point has moved on by at least that
-distance.
+`obstacle_restart_distance_m` beyond the stop point of the moment it stopped (at a wait point of
+lane borrowing 0.8 of a costmap cell, if that is less). It SHALL drive again when a plan finds the
+way free or when the stop point has moved on by at least that distance.
 
 #### Scenario: Stop from 2.0 m/s at a short control period
 - **WHEN** the rover brakes from 2.0 m/s for an obstacle at a control period of 0.025 s and comes

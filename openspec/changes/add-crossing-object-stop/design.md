@@ -312,8 +312,8 @@ and the braking phase: 0 of 6 (contact or about 0 m). No line in 3 laps, `follow
     with a line only as wide as the own band 12 of its 16 runs fail, and the other four cases do
     not notice that). With scans 0.2 s late, with the walker from the oncoming side, and with the
     default sight the rover waits and drives on after the walker (4 tests, nearest 0.136 m).
-  - **FINDING (task 4.7; settled in the closed loop 2026-12-28 by D7, the simulator check still to
-    run).** With no oncoming traffic assumed (`borrow_oncoming_speed_mps` 0)
+  - **FINDING (task 4.7; settled by D7 on 2026-12-28, in the closed loop and in the simulator,
+    tasks.md 4.7).** With no oncoming traffic assumed (`borrow_oncoming_speed_mps` 0)
     and scans without latency the rover touches the spec's walker from the right in 22 of 72 runs
     (starts 4.00 / 3.71 / 3.40 m before it: 12 / 8 / 2 of 12 each; nearer: none) and in 5 of 16
     with a box ahead. One run (period 0.05 s, start 3.71 m): line set 0.85 s after the walker

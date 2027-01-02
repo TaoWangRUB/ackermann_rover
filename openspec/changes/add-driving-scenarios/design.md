@@ -187,7 +187,7 @@ limit taken from a parameter that cannot be read gives NOT RUN. Each act and the
 story record their real-time factor (sim seconds per wall second).
 
 What stops the rover after a cancel (read from the configuration and Nav2
-1.3.11; to be confirmed by runs): controller_server sees the cancel at its next
+1.3.11; the onsets measured since are in tasks.md 5.11): controller_server sees the cancel at its next
 cycle; the Frenet plugin keeps `nav2_core`'s `cancel()` (ends at once), so the
 server publishes one zero command ("Cancellation was successful. Stopping the
 robot."); velocity_smoother (open loop, 20 Hz) ramps its output to it at
@@ -611,6 +611,11 @@ to the centimetre. Open for the lead, not changed:
 - `corner_offset` right 0.19 m in `crossing_box_behind_parked` (0.1943, valid run) and
   `crossing_box_nearside` (0.1913, indicative): 1 to 4 mm past the line's face, when the rover
   stopped hard for the walker with its heading swung 16 to 18 deg and drove on from there.
+
+2027-01-02: these two are not open any more, and the limits are as they were (5 deg, 0.19 m). With
+the run-out watch (`add-crossing-object-stop`) braking begins 1.2 to 1.4 m before the walker
+instead of 0.32 to 0.62 m, and both scenarios passed with it on 2026-12-28,
+`crossing_box_behind_parked` once more on 2026-12-29 (`add-sim-speed-rate-drive` tasks.md 5.3b).
 
 The laptop (lesson of the round, measured from the notes):
 - Closing the lid suspended it (logind "Lid closed", 08:37:48 to 09:23:11). The session froze;
