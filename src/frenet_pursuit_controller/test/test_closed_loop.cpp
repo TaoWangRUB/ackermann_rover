@@ -460,3 +460,345 @@ TEST(ClosedLoop, SpeedRateDriveBrakesGentlyForCurvesAndHardForObstacles)
     }
   }
 }
+
+// A standing rover that gets its path again (stop_run_on_s, the rule "not being driven yet" in
+// frenet_pursuit.hpp). Nav2's controller server resets its controllers after every goal, a failed
+// one included, and the lane tree then sends the path again.
+namespace
+{
+
+// A straight with the rover standing on it, and an obstacle the footprint meets from contact_x on
+// (base_link's station; infinity: none), over the whole width or only up to contact_y to the left.
+// borrow: lane borrowing with the hall's lanes, without oncoming traffic.
+struct Standing
+{
+  explicit Standing(double run_on, bool borrow = false)
+  : ctrl(params(run_on, borrow)) {}
+
+  static FrenetPursuitParams params(double run_on, bool borrow)
+  {
+    FrenetPursuitParams p = defaults().controller;
+    p.control_period_s = 0.05;
+    p.pursuit.stop_run_on_s = run_on;
+    p.borrow.enabled = borrow;
+    p.borrow.lane_width_m = 0.40;
+    p.borrow.line_width_m = 0.02;
+    p.borrow.oncoming_speed_mps = 0.0;
+    return p;
+  }
+
+  void path(double length) {
+    EXPECT_EQ(ctrl.setPath(hall::routePath({hall::straight(0.0, 0.0, 0.0, length)})), "");
+  }
+
+  StepResult step(const Pose2 & pose, double v, const ViewFn & in_view = {})
+  {
+    t += 0.05;
+    return ctrl.step(pose, v, 0.0,
+        [this](double px, double py, double) {return px >= contact_x && py < contact_y;}, t, {},
+        in_view);
+  }
+
+  double command(double x, double v) {return step({x, 0.0, 0.0}, v).v;}
+
+  FrenetPursuit ctrl;
+  double contact_x{std::numeric_limits<double>::infinity()};
+  double contact_y{std::numeric_limits<double>::infinity()};
+  double t{0.0};
+};
+
+}  // namespace
+
+TEST(StandingRover, StaysBeforeAnObstacleAfterAReset)
+{
+  Standing s(0.45);
+  s.path(6.0);
+  // The check finds the contact at 2.15 m (every 0.05 m from the rover), the stop is 0.10 m before
+  // it: 0.05 m ahead, less than the 0.135 m the rover would run on from v_min.
+  s.contact_x = 2.13;
+  for (int i = 0; i < 12; ++i) {   // over several re-plans
+    EXPECT_DOUBLE_EQ(s.command(2.0, 0.0), 0.0);
+  }
+  s.ctrl.reset();
+  s.path(6.0);
+  EXPECT_DOUBLE_EQ(s.command(2.0, 0.0), 0.0);
+  // Another path without a reset (a new goal while the rover stands): the same.
+  s.path(5.0);
+  EXPECT_DOUBLE_EQ(s.command(2.0, 0.0), 0.0);
+  // The obstacle moves on by more than obstacle_restart_distance_m: the rover drives again.
+  s.contact_x = 2.33;
+  double v = 0.0;
+  for (int i = 0; i < 6; ++i) {
+    v = std::max(v, s.command(2.0, 0.0));
+  }
+  EXPECT_GT(v, 0.0);
+}
+
+TEST(StandingRover, WithoutARunOnStartsAsBefore)
+{
+  // stop_run_on_s 0, the default and the rover's: 0.05 m to the stop is driven, also after a reset.
+  Standing s(0.0);
+  s.path(6.0);
+  s.contact_x = 2.13;
+  EXPECT_DOUBLE_EQ(s.command(2.0, 0.0), 0.30);
+  s.ctrl.reset();
+  s.path(6.0);
+  EXPECT_DOUBLE_EQ(s.command(2.0, 0.0), 0.30);
+}
+
+TEST(StandingRover, APathChangedWhileDrivingKeepsTheMeasuredSpeed)
+{
+  // Just started (0.02 m/s measured, v_min commanded) and given another path: still driven.
+  Standing s(0.45);
+  s.path(6.0);
+  s.contact_x = 2.43;
+  EXPECT_DOUBLE_EQ(s.command(2.0, 0.0), 0.30);
+  s.contact_x = 2.13;
+  s.path(5.0);
+  EXPECT_DOUBLE_EQ(s.command(2.0, 0.02), 0.30);
+}
+
+TEST(StandingRover, DrivesTheLastCentimetresToAGoalAfterAReset)
+{
+  // 0.12 m short of the goal, a little more than the lane goal checker's 0.10 m: no obstacle, so
+  // the rover starts; otherwise it would stand there and the goal could never be reached.
+  const double goal = 3.0;
+  Standing s(0.45);
+  VehicleModel veh(speedRateDrive().vehicle);
+  veh.reset({goal - 0.12, 0.0, 0.0});
+  s.path(goal);
+  EXPECT_DOUBLE_EQ(s.command(goal - 0.12, 0.0), 0.30);
+  s.ctrl.reset();
+  s.path(goal);
+  for (int i = 0; i < 100; ++i) {
+    veh.command(0.05 * i, s.command(veh.pose().x, veh.speed()), 0.0);
+    veh.advanceTo(0.05 * (i + 1));
+  }
+  std::printf("[standing] goal 0.12 m ahead after a reset: stood %+.3f m along\n",
+    veh.pose().x - goal);
+  EXPECT_LT(std::fabs(veh.pose().x - goal), 0.10);
+}
+
+TEST(StandingRover, DrivesTheLastCentimetresToAWaitPointAfterAReset)
+{
+  // Both lanes blocked: the stop is the wait point (D18), here 0.08 m ahead, nearer than the run-on
+  // from v_min (0.135 m). It keeps its rule: driven to.
+  Standing s(0.45, true);
+  s.contact_x = 2.08 + LaneBorrowParams{}.wait_gap_m;
+  for (int i = 0; i < 2; ++i) {
+    s.path(10.0);
+    const StepResult r = s.step({2.0, 0.0, 0.0}, 0.0);
+    EXPECT_TRUE(r.wait_point);
+    EXPECT_NEAR(r.remaining, 0.08, 0.005);
+    EXPECT_GT(r.v, 0.0);
+    s.ctrl.reset();
+  }
+}
+
+TEST(StandingRover, DrivesTheLastCentimetresToTheLaneEdgeForTheView)
+{
+  // A pass whose move out has not been seen stops at the lane edge (D17). That is an obstacle stop
+  // too once the move out is blocked with the body just outside its lane; and a cycle that gave no
+  // command (turned too far) makes the rover "not being driven" in the middle of it.
+  const ViewFn unseen = [](double, double, double) {return false;};
+  Standing s(0.45, true);
+  s.path(10.0);
+  s.contact_x = 3.1;
+  s.contact_y = 0.27;   // the own lane only
+  StepResult r;
+  for (int i = 0; i < 40 && std::isnan(r.s_commit); ++i) {   // confirm_s 1.0 s, then the pass
+    r = s.step({2.0, 0.0, 0.0}, 0.0, unseen);
+  }
+  ASSERT_FALSE(std::isnan(r.s_commit));
+  const double commit = r.s_commit;
+  s.contact_y = std::numeric_limits<double>::infinity();   // now the oncoming lane as well
+  const Pose2 near_edge{commit - 0.08, 0.07, 0.0};
+  bool held_stop = false;
+  for (int i = 0; i < 6; ++i) {   // over a re-plan
+    held_stop = s.step(near_edge, 0.0, unseen).held_stop || held_stop;
+  }
+  ASSERT_TRUE(held_stop);
+  ASSERT_EQ(s.step({near_edge.x, near_edge.y, 1.3}, 0.0, unseen).status,
+    StepStatus::kNeedsReversing);
+  r = s.step(near_edge, 0.0, unseen);
+  EXPECT_TRUE(r.stopping_for_obstacle);
+  EXPECT_NEAR(r.s_commit, commit, 1e-6);
+  EXPECT_NEAR(r.remaining, 0.08, 0.005);
+  EXPECT_GT(r.v, 0.0);
+}
+
+namespace
+{
+
+struct BoxRun
+{
+  double first_gap{0.0};        ///< box face less body front at the first stop
+  double least_gap{0.0};
+  double standing_move{0.0};    ///< farthest move in a retry that follows a wait (rover standing)
+  double after_backup{0.0};     ///< farthest ahead of the first stop in a retry after a back-up
+  double forward_after_stop{0.0};   ///< farthest ahead of the first stop, over everything
+};
+
+// stop_for_box_abort in one dimension: a box that stays; each FollowPath fails after 10 s standing
+// (Nav2's progress check), the server resets the controller, the lane tree waits 5 s or backs up
+// (in turns, six times) and sends the path again.
+// Modelled: the drive with the speed rise of the profile; the collision monitor's approach zone as
+// a ratio on the speed command (the time to contact at the commanded speed, in steps of 0.1 s, over
+// its 1.2 s: nav2_params.yaml FootprintApproach; its formula is taken from Nav2's documentation);
+// costmap cells (the lethal cell up to one cell, 0.05 m, nearer than the box). Not modelled: the
+// smoother, the scan's noise, the coasting after the back-up (the simulator backed up 0.34 m).
+BoxRun boxThatStays(const SimConfig & cfg, double backup_m, unsigned seed)
+{
+  const double body = 0.237, outline = 0.287;   // body front; footprint front (padding 0.05 m)
+  std::mt19937 rng(seed);
+  std::uniform_real_distribution<double> cell(0.0, 0.05);
+  std::normal_distribution<double> n01(0.0, 1.0);
+  const double contact = 3.0 + cell(rng);       // base_link where the footprint meets the cell
+  const double face = contact + outline + cell(rng);
+
+  FrenetPursuitParams cp = cfg.controller;
+  const double dt = 1.0 / cfg.control_rate_hz;
+  cp.control_period_s = dt;
+  FrenetPursuit ctrl(cp);
+  const auto path = hall::routePath({hall::straight(0.0, 0.0, 0.0, 6.0)});
+  VehicleModel veh(cfg.vehicle);
+  veh.reset({1.0 + cell(rng), 0.0, 0.0});
+  const CollisionFn collides = [contact](double x, double, double) {return x >= contact;};
+
+  double t = 0.0, x_max = 0.0;
+  const auto advance = [&](double v, double w) {
+      veh.command(t, v, w);
+      t += dt;
+      veh.advanceTo(t);
+      x_max = std::max(x_max, veh.pose().x);
+    };
+  const auto stand = [&](double duration) {
+      for (const double end = t + duration; t < end; ) {
+        advance(0.0, 0.0);
+      }
+    };
+  const auto followPath = [&]() {
+      EXPECT_EQ(ctrl.setPath(path), "");
+      double still_since = t, x_still = veh.pose().x;
+      while (t - still_since < 10.0) {
+        const Pose2 p = veh.pose();
+        const Pose2 meas{p.x + cfg.pose_noise_m * n01(rng), p.y, p.yaw};
+        const StepResult r = ctrl.step(meas, veh.speed() + cfg.speed_noise_mps * n01(rng),
+            veh.yawRate(), collides, t);
+        double ratio = 1.0;
+        for (double tc = 0.0; r.v > 0.0 && tc < 1.2; tc += 0.1) {
+          if (p.x + outline + r.v * tc >= face) {
+            ratio = tc / 1.2;
+            break;
+          }
+        }
+        advance(r.v * ratio, r.angular * ratio);
+        if (std::fabs(veh.pose().x - x_still) > 0.01) {
+          x_still = veh.pose().x;
+          still_since = t;
+        }
+      }
+      ctrl.reset();
+    };
+
+  BoxRun out;
+  followPath();
+  const double first = veh.pose().x;
+  out.first_gap = face - body - first;
+  for (int retry = 0; retry < 6; ++retry) {
+    const bool wait = retry % 2 == 0;
+    if (wait) {
+      stand(5.0);
+    } else {
+      veh.displace(-backup_m, 0.0);
+      stand(2.0);
+    }
+    const double before = veh.pose().x;
+    followPath();
+    if (wait) {
+      out.standing_move = std::max(out.standing_move, veh.pose().x - before);
+    } else {
+      out.after_backup = std::max(out.after_backup, veh.pose().x - first);
+    }
+  }
+  out.forward_after_stop = x_max - first;
+  out.least_gap = face - body - x_max;
+  return out;
+}
+
+// The drive at 0.30 m/s with the motor braking alone: PX4's RO_SPEED_P 0.1, the speed rises with
+// about 0.42 s (the simulator's run of 2026-12-29, the start after a back-up).
+SimConfig roverProfile(double run_on)
+{
+  SimConfig c = defaults();
+  c.vehicle = speedRateDrive().vehicle;
+  c.vehicle.speed_lag_s = 0.42;
+  c.controller.planner.speed.v_max = 0.30;
+  c.controller.pursuit.latency_s = 0.15;
+  c.controller.pursuit.speed_latency_s = 0.15;
+  c.controller.pursuit.stop_run_on_s = run_on;
+  return c;
+}
+
+// The 2 m/s profile with PX4's standstill brake (nav2_params_sim_speed.yaml).
+SimConfig simulatorProfile()
+{
+  SimConfig c = speedRateDrive();
+  c.vehicle.speed_lag_at_zero_s = 0.16;
+  c.controller.planner.obstacle_stop_margin_m = 0.15;
+  c.controller.planner.collision_check_length_m = 2.2;
+  c.controller.pursuit.latency_s = 0.05;
+  c.controller.pursuit.stop_run_on_s = 0.21;
+  return c;
+}
+
+// Prints what places runs give per controller rate, and returns the farthest move of a rover that
+// stood when it got its path again.
+double boxPlaces(const std::string & name, SimConfig c, double backup_m, int places)
+{
+  double worst = 0.0;
+  for (const double period : {0.03, 0.05, 0.10}) {   // sim time: real-time factors 0.3, 0.5, 1
+    c.control_rate_hz = 1.0 / period;
+    double gap_min = 9.0, gap_max = 0.0, least = 9.0, move = 0.0, after = 0.0, forward = 0.0;
+    int moved = 0, over = 0, over_standing = 0;
+    for (int i = 0; i < places; ++i) {
+      const BoxRun b = boxThatStays(c, backup_m, 1 + i);
+      gap_min = std::min(gap_min, b.first_gap);
+      gap_max = std::max(gap_max, b.first_gap);
+      least = std::min(least, b.least_gap);
+      move = std::max(move, b.standing_move);
+      after = std::max(after, b.after_backup);
+      forward = std::max(forward, b.forward_after_stop);
+      moved += b.standing_move > 0.01;
+      over += b.forward_after_stop > 0.05;
+      over_standing += b.forward_after_stop > 0.05 && b.after_backup <= 0.05;
+    }
+    std::printf("[box stays] %s, back-up %.2f m, period %.2f s, %d places: nose gap %.3f..%.3f m, "
+      "least %.3f; standing retries move in %d, by at most %.3f m; ahead of the first stop at "
+      "most %.3f m (after a back-up %.3f), above 0.05 m in %d, %d of them not after a back-up\n",
+      name.c_str(), backup_m, period, places, gap_min, gap_max, least, moved, move, forward, after,
+      over, over_standing);
+    worst = std::max(worst, move);
+  }
+  return worst;
+}
+
+}  // namespace
+
+TEST(StandingRover, DoesNotMoveOnTowardsABoxThatStays)
+{
+  // 20 places of the box: over one step of the collision check and one costmap cell.
+  EXPECT_LT(boxPlaces("rover profile, 0.45", roverProfile(0.45), 0.30, 20), 0.01);
+  EXPECT_LT(boxPlaces("simulator profile, 0.21", simulatorProfile(), 0.30, 20), 0.01);
+}
+
+// Numbers only: more places, both lengths of the back-up (asked for, and as driven), and the rover
+// profile without the run-on.
+TEST(StandingRover, DISABLED_BoxThatStaysSweep)
+{
+  for (const double backup : {0.30, 0.34}) {
+    boxPlaces("rover profile, 0", roverProfile(0.0), backup, 400);
+    boxPlaces("rover profile, 0.45", roverProfile(0.45), backup, 400);
+    boxPlaces("simulator profile, 0.21", simulatorProfile(), backup, 400);
+  }
+}

@@ -78,7 +78,9 @@ controller_server:
                                     # its half-cycle rule); 0: the speed at the predicted station
       stop_run_on_s: 0.0            # the drive's run-on after a zero speed command, as a time:
                                     # the stop is commanded v x stop_run_on_s earlier (v the
-                                    # measured speed, at most min_speed_mps); 0: half a cycle's
+                                    # measured speed, at most min_speed_mps; a rover not being
+                                    # driven yet takes min_speed_mps for an obstacle stop, so it
+                                    # does not start towards one that near); 0: half a cycle's
                                     # travel only
       # The pure pursuit and speed profile values above (look-ahead, latencies, speed hold,
       # stop_run_on_s, the accelerations and decelerations, stop_approach_m) can be changed at

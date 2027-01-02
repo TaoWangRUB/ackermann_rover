@@ -40,7 +40,8 @@ struct PurePursuitParams
   /// predicted station (speed_latency_s) is within half a cycle's travel plus v x stop_run_on_s
   /// of the stop (v the measured speed, at most the profile's v_min: every stop is approached at
   /// v_min), so a drive that coasts out after a zero command (PX4's speed loop is off at a zero
-  /// setpoint; the motor brakes with its own time constant) stands at the stop. 0: half a cycle's
+  /// setpoint; the motor brakes with its own time constant) stands at the stop. A rover not being
+  /// driven yet takes v_min for an obstacle stop (frenet_pursuit.hpp, the hold). 0: half a cycle's
   /// travel only.
   double stop_run_on_s{0.0};
 };

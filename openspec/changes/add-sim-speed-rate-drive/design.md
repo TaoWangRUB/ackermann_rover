@@ -490,6 +490,17 @@ controller's own zero therefore has to come more than 0.10 m early to matter: 0.
 stops by 0.01-0.03 m, 0.45 s (0.135 m at 0.30 m/s) by 0.06-0.09 m. The run-on is taken at the
 measured speed but at most `min_speed_mps`: in the model a rover still braking from speed near the
 stop got its zero 0.79 m early and stopped 0.11 m short.
+2027-01-02: `nav2_bringup.launch.py` gives FollowLane 0.45 also at the rover profile, in the
+simulator only (`drive_mode` speed_rate, `use_sim_time` true, no parameter file that sets it).
+2027-01-02, a standing rover: the measured speed is 0 there, so the run-on was 0 too. Nav2 resets the
+controller after every failed FollowPath, which ends the hold before an obstacle, and a retry then
+drove on to a stop point a little ahead (the check's 0.05 m grid starts at the rover). In the first
+cycle of a rover that is not being driven (no command since the reset or in the cycle before, or a
+zero one and now another path) an obstacle stop (or the lane corridor's edge, with lane borrowing)
+now counts as reached within the run-on from `min_speed_mps`. Farther ahead the rover still starts:
+in one run of the model the stop was 0.10 m ahead, with 0.21 (0.063 m). Goal stops do not count so: a
+rover just outside the goal tolerance would stay there. Model only (`StandingRover.*`,
+test_closed_loop.cpp).
 
 **Code (lane controller, defaults keep the earlier behaviour; the rover's files set neither).**
 `max_obstacle_decel_mps2` (0: `max_decel_mps2`), `stop_run_on_s` (0), the tracking and profile

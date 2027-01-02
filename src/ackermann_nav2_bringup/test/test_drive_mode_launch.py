@@ -5,7 +5,9 @@ and test_monitor_steering_launch.py) and the nodes it returns are read back. dri
 the default, is what the rover has always had: FollowLane sends RoverManual's steering commands
 and the collision monitor runs behind the steering adapter. drive_mode speed_rate (PX4's Rover
 Speed Rate, the simulator session) makes FollowLane send a yaw rate and runs the monitor without
-the adapter, which would read that yaw rate as a steering command; nothing else changes.
+the adapter, which would read that yaw rate as a steering command; without a speed file FollowLane
+also gets the stop run-on of the simulator's motor (on sim time, the launch file's default).
+Nothing else changes.
 """
 
 import importlib.util
@@ -100,7 +102,9 @@ def test_speed_rate_changes_nothing_else(arguments):
     for name in rate:
         if name == 'controller_server' and 'route_graph' in arguments:
             changed = {k for k in rate[name][1] if rate[name][1][k] != manual[name][1].get(k)}
-            assert changed == {'FollowLane.angular_output'}
+            # The stop run-on only where no speed file sets it (test_speed_params_launch.py).
+            run_on = set() if 'speed_params' in arguments else {'FollowLane.stop_run_on_s'}
+            assert changed == {'FollowLane.angular_output'} | run_on
             continue
         assert rate[name] == manual[name], name
 
