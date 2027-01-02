@@ -21,6 +21,7 @@
 
 #include "geometry_msgs/msg/transform_stamped.hpp"
 #include "nav2_core/controller.hpp"
+#include "nav2_core/controller_exceptions.hpp"
 #include "nav2_core/progress_checker.hpp"
 #include "frenet_pursuit_controller/frenet_pursuit_controller.hpp"
 #include "frenet_pursuit_controller/lane_wait_progress_checker.hpp"
@@ -35,17 +36,9 @@
 #include "rclcpp_lifecycle/lifecycle_node.hpp"
 #include "tf2_ros/buffer.h"
 
-#if __has_include("nav2_core/controller_exceptions.hpp")
-#include "nav2_core/controller_exceptions.hpp"
 using PathError = nav2_core::InvalidPath;
 using ControlError = nav2_core::NoValidControl;
 using TimedOutError = nav2_core::ControllerTimedOut;
-#else
-#include "nav2_core/exceptions.hpp"
-using PathError = nav2_core::PlannerException;
-using ControlError = nav2_core::PlannerException;
-using TimedOutError = nav2_core::PlannerException;
-#endif
 
 #include "camera_model.hpp"
 #include "frenet_pursuit_controller/candidate_markers.hpp"
