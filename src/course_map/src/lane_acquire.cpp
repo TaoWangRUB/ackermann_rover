@@ -133,6 +133,16 @@ std::vector<double> axis(double w, double step)
   return v;
 }
 
+// cov += d d^T: the covariance covers a pose d away too.
+void add_outer(std::array<double, 9> & cov, const std::array<double, 3> & d)
+{
+  for (std::size_t a = 0; a < 3; ++a) {
+    for (std::size_t b = 0; b < 3; ++b) {
+      cov[3 * a + b] += d[a] * d[b];
+    }
+  }
+}
+
 double fraction(const MatchResult & r)
 {
   return r.points > 0 ? static_cast<double>(r.inliers) / static_cast<double>(r.points) : 0.0;
@@ -483,6 +493,40 @@ void apply_support(
   out.support_top_share = sr.top_share;
 }
 
+// A fit refused for its correction alone, taken back along its weakest
+// direction to the prior. True when neither the fit nor the points contradict
+// the prior: the fit's own covariance explains the whole difference, the
+// points fit there nearly as well as at the fit (the robust cost's rise stays
+// within the end of a side of the cost profile), and the pose there passes
+// every check of a fit. Its covariance is then widened by w w^T (w: x, y,
+// yaw): w = the way back, at least the weak prior's sigma long, since the pose
+// says nothing in that direction.
+bool hold_at_prior(
+  const std::vector<FloorPoint> & points, const LineMap & map, const Pose2 & prior, const MatchParams & mp,
+  const AcquireParams & ap, const MatchResult & fit, MatchResult & held, std::array<double, 3> & w)
+{
+  double info[9], v[3];
+  if (!fit.only_correction || !inverse3(fit.cov.data(), info) ||
+    !(mahalanobis2(fit.pose, prior, fit.cov.data()) <= ap.same_chi2))
+  {
+    return false;
+  }
+  smallest_eigenvector(info, v);   // unit vector, yaw at 1 m per rad
+  const double t = -(v[0] * fit.dx + v[1] * fit.dy + v[2] * fit.dyaw);
+  const Pose2 back{fit.pose.x + t * v[0], fit.pose.y + t * v[1], wrap(fit.pose.yaw + t * v[2])};
+  const double rise = robust_cost(points, map, back, mp) - robust_cost(points, map, fit.pose, mp);
+  if (!(rise <= 2.0 * fit.cov_scale * ap.profile_stop_exponent)) {
+    return false;
+  }
+  MatchParams at = mp;
+  at.max_rounds = 0;
+  held = match_to_map_from(points, map, back, prior, at);
+  const double length = std::max(std::abs(t), mp.prior_sigma_xy_m);
+  w = {length * v[0], length * v[1], length * v[2]};
+  add_outer(held.cov, w);
+  return held.valid;
+}
+
 }  // namespace
 
 LocateResult locate(
@@ -671,34 +715,49 @@ LocateResult locate(
              std::abs(wrap(p.yaw - prior.yaw)) <= out.window_yaw + ap.step_yaw_rad;
     };
   std::vector<MatchResult> sols;
-  for (const auto & r : refined) {
-    if (!r.valid || !in_box(r.pose)) {
-      continue;
-    }
-    bool merged = false;
-    for (auto & s : sols) {
-      double C[9];
-      for (int i = 0; i < 9; ++i) {
-        C[i] = r.cov[static_cast<std::size_t>(i)] + s.cov[static_cast<std::size_t>(i)];
+  std::vector<std::array<double, 3>> widened;   // per solution: w of hold_at_prior (zero: none)
+  auto add_solution = [&](const MatchResult & r, const std::array<double, 3> & w) {
+      if (!r.valid || !in_box(r.pose)) {
+        return;
       }
-      const bool close = std::hypot(r.pose.x - s.pose.x, r.pose.y - s.pose.y) < 0.01 &&
-        std::abs(wrap(r.pose.yaw - s.pose.yaw)) < 0.3 * M_PI / 180.0;
-      if (close || mahalanobis2(r.pose, s.pose, C) <= ap.same_chi2) {
-        // One solution: keep the fit that reached the minimum (a fit that ran
-        // out of rounds stopped on the slope of a flat valley), then the
-        // lower cost.
-        if ((r.converged && !s.converged) ||
-          (r.converged == s.converged && r.mean_chi2 < s.mean_chi2))
-        {
-          s = r;
+      for (std::size_t k = 0; k < sols.size(); ++k) {
+        MatchResult & s = sols[k];
+        double C[9];
+        for (int i = 0; i < 9; ++i) {
+          C[i] = r.cov[static_cast<std::size_t>(i)] + s.cov[static_cast<std::size_t>(i)];
         }
-        merged = true;
-        break;
+        const bool close = std::hypot(r.pose.x - s.pose.x, r.pose.y - s.pose.y) < 0.01 &&
+          std::abs(wrap(r.pose.yaw - s.pose.yaw)) < 0.3 * M_PI / 180.0;
+        if (close || mahalanobis2(r.pose, s.pose, C) <= ap.same_chi2) {
+          // One solution: keep the fit that reached the minimum (a fit that ran
+          // out of rounds stopped on the slope of a flat valley), then the
+          // lower cost.
+          if ((r.converged && !s.converged) ||
+            (r.converged == s.converged && r.mean_chi2 < s.mean_chi2))
+          {
+            s = r;
+            widened[k] = w;
+          }
+          return;
+        }
+      }
+      sols.push_back(r);
+      widened.push_back(w);
+    };
+  for (const auto & r : refined) {
+    add_solution(r, {0.0, 0.0, 0.0});
+  }
+  if (sols.empty()) {
+    // No fit within the limits: those whose correction lies in a direction
+    // the points do not fix say nothing against the prior (header, Held).
+    for (const auto & r : refined) {
+      MatchResult held;
+      std::array<double, 3> w;
+      if (hold_at_prior(points, map, prior, rp, ap, r, held, w)) {
+        add_solution(held, w);
       }
     }
-    if (!merged) {
-      sols.push_back(r);
-    }
+    out.held = !sols.empty();
   }
   out.solutions = sols.size();
   if (sols.empty()) {
@@ -746,6 +805,9 @@ LocateResult locate(
   const double c = std::cos(best.pose.yaw), s = std::sin(best.pose.yaw);
   apply_support(points, map, mp, ap, best, out);
   std::array<double, 9> cov = best.cov;
+  if (out.held && out.support_left_out > 0) {
+    add_outer(cov, widened[ib]);   // apply_support made the covariance anew
+  }
   for (std::size_t i = 0; i < sols.size(); ++i) {
     if (i == ib || fraction(sols[i]) < out.best_fraction - ap.second_fraction) {
       continue;

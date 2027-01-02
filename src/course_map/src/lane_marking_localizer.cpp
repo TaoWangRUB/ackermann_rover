@@ -54,14 +54,16 @@
  * solution is unique (stricter: acquire_min_matched_fraction,
  * acquire_min_points). The status then also has, before detail:
  * mode=tracking|acquisition;candidates=..;refined=..;best_fraction=..;
- * second_fraction=..;acquire=ok|ambiguous|no_fit (empty while tracking).
+ * second_fraction=..;acquire=ok|ambiguous|no_fit (empty while tracking);
+ * held=0|1 (1: no fit was within the limits and one was taken back to the
+ * prior along its weakest direction; the lines say nothing in it).
  *
  * Diagnosis: frame_dump_file (default empty = off) appends every processed
  * frame to that file (text, for the offline replay of real frames in
  * test/study_lane_start.cpp, mode real): a line
  *   F frame stamp_s now_s prior_x prior_y prior_yaw u_known u_along u_across
  *     u_yaw u_age_s n_points valid acquisition acquire pose_x pose_y pose_yaw
- *     cov[9] matched inliers rms_m ms
+ *     cov[9] matched inliers rms_m ms held
  * then n_points lines "p x y paint pixels cxx cxy cyy occluded" (all
  * detected points in base_frame; occluded 1 = not given to the matcher).
  */
@@ -172,7 +174,7 @@ public:
     m.gate_m = declare_parameter<double>("gate_m", 0.12);
     m.huber_k = declare_parameter<double>("huber_k", 2.0);
     m.inlier_k = declare_parameter<double>("inlier_k", 3.0);
-    m.max_rounds = static_cast<int>(declare_parameter<int64_t>("max_rounds", 5));
+    m.max_rounds = static_cast<int>(std::max<int64_t>(1, declare_parameter<int64_t>("max_rounds", 5)));
     m.sigma_floor_m = declare_parameter<double>("sigma_floor_m", 0.005);
     m.prior_sigma_xy_m = declare_parameter<double>("prior_sigma_xy_m", 0.5);
     m.prior_sigma_yaw_rad = declare_parameter<double>("prior_sigma_yaw_deg", 10.0) * kDeg;
@@ -468,7 +470,7 @@ private:
     for (const double c : r.cov) {
       std::fprintf(dump_, " %.6e", c);
     }
-    std::fprintf(dump_, " %zu %zu %.5f %.3f\n", r.matched, r.inliers, r.rms_m, match_ms);
+    std::fprintf(dump_, " %zu %zu %.5f %.3f %d\n", r.matched, r.inliers, r.rms_m, match_ms, lr.held ? 1 : 0);
     for (std::size_t i = 0; i < pts.size(); ++i) {
       const auto & q = pts[i];
       std::fprintf(dump_, "p %.6f %.6f %u %u %.6e %.6e %.6e %u\n", q.x, q.y, static_cast<unsigned>(q.paint),
@@ -614,7 +616,7 @@ private:
       << ";refined=" << L.refined << ";best_fraction=" << (L.acquisition ? fixed(L.best_fraction, 2) : std::string())
       << ";second_fraction=" << (L.acquisition && L.second_fraction >= 0.0 ? fixed(L.second_fraction, 2) :
       std::string())
-      << ";acquire=" << L.acquire
+      << ";acquire=" << L.acquire << ";held=" << (L.held ? 1 : 0)
       << ";detail=" << detail_;
     const std::string text = s.str();
     if (!always && text == last_status_) {

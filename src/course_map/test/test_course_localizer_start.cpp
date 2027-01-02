@@ -244,7 +244,7 @@ protected:
     m.data = "state=lost;frames=" + std::to_string(frames) + ";published=" +
       std::to_string(published >= 0 ? published : published_) + ";" +
       (points >= 0 ? "points=" + std::to_string(points) + ";" : std::string()) + "mode=acquisition;acquire=" +
-      acquire + ";detail=test";
+      acquire + ";held=0;detail=test";
     lane_status_pub_->publish(m);
   }
 

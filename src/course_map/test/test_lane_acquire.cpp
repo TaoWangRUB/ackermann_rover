@@ -3,7 +3,8 @@
 // fit, a wide prior is recovered, a ridge is one solution, two places are
 // an ambiguity; along needs support (one far point does not carry it) and
 // far points are left out; a real frame (fixture) where one far point gave a
-// wrong along at a small sigma. The study on the hall
+// wrong along at a small sigma; frames that hardly fix along, at a stop and
+// through the position states. The study on the hall
 // (test/study_lane_start.cpp) measures it on the real course with a noise
 // model and on real frames.
 #include <gtest/gtest.h>
@@ -14,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "course_map/course_position_tracker.hpp"
 #include "course_map/lane_acquire.hpp"
 #include "course_map/lane_marking.hpp"
 
@@ -443,6 +445,216 @@ TEST(LaneAcquire, RealFrameOneFarPointOnAnArcChord)
   ASSERT_TRUE(near.fit.valid) << near.fit.reason;
   EXPECT_EQ(near.fit.points, fx.pts.size() - 3);
   EXPECT_LT(std::abs(along_error(near.fit.pose, fx.truth)) / along_sigma(near.fit.cov, fx.truth.yaw), 2.0);
+}
+
+// --- frames that hardly fix along, with the position states ------------------------
+
+// The node's settings (lane_marking_localizer: support 3 / 3 %, range 2.3 m).
+LocateResult node_locate(const Fixture & fx, const Pose2 & prior, const Uncertainty & u)
+{
+  return locate(fx.pts, fx.s.map, fx.s.field, prior, u, MatchParams{}, with_support(2.3));
+}
+
+// A rover confirmed at fx.prior, its odometry origin there, that then gets
+// the frame fx.pts every 0.2 s (5 Hz) through the search and the tracker, as
+// lane_marking_localizer and course_localizer do. speed: what its odometry
+// says it drives (m/s).
+struct Confirmed
+{
+  CoursePositionTracker tracker;
+  double t{0.0};
+  double driven{0.0};
+
+  explicit Confirmed(const Fixture & fx)
+  {
+    const Transform2 at{fx.prior.x, fx.prior.y, fx.prior.yaw};
+    tracker.set_prior(
+      at, cov_from_rover_sigmas(0.10, 0.10, 10.0 * kDeg, at.yaw), Transform2{}, t, Source::kPlace);
+    for (int i = 0; i < 20; ++i) {
+      t += 0.2;
+      tracker.odometry(Transform2{}, t);
+      // Along as the mapping drive had it at the stop (3.5 cm).
+      tracker.lane_pose(at, cov_from_rover_sigmas(0.035, 0.005, 0.2 * kDeg, at.yaw), Transform2{}, t);
+      tracker.lane_frame(true, false, t);
+    }
+  }
+
+  // Frames until the position is no longer confirmed (at most n).
+  int frames(const Fixture & fx, int n, double speed = 0.0)
+  {
+    for (int i = 1; i <= n; ++i) {
+      t += 0.2;
+      driven += 0.2 * speed;
+      const Transform2 q{driven, 0.0, 0.0};
+      tracker.odometry(q, t);
+      const Transform2 b = tracker.base();
+      const RoverSigmas s = tracker.sigmas();
+      const LocateResult r = node_locate(fx, Pose2{b.x, b.y, b.yaw}, Uncertainty{true, s.along, s.across, s.yaw});
+      if (r.fit.valid) {
+        Mat3 R;
+        for (std::size_t k = 0; k < 9; ++k) {
+          R[k] = r.fit.cov[k];
+        }
+        tracker.lane_pose(Transform2{r.fit.pose.x, r.fit.pose.y, r.fit.pose.yaw}, R, q, t);
+      }
+      tracker.lane_frame(r.fit.valid, r.ambiguous, t, r.fit.points >= 40);
+      if (!tracker.confirmed()) {
+        return i;
+      }
+    }
+    return 0;
+  }
+};
+
+TEST(LaneAcquire, AStopWhereTheLinesHardlyFixAlongKeepsTheConfirmation)
+{
+  // A mapping drive lost its confirmation standing here: every fit ended
+  // 0.15 to 0.46 m behind (sigma along 0.5 m, every point on a line), past
+  // the correction limit, and five such frames in a row took it back. The
+  // estimate was 8 mm off. This is one rendered view, chosen because the fit
+  // alone is refused on it, shown 150 times: a standing rover's camera gives
+  // nearly the same view again. It says nothing of other views; 140 views
+  // round this stop are measured in openspec hold-lane-fit-along-weak-direction.
+  Fixture fx;
+  ASSERT_TRUE(load_fixture(std::string(COURSE_MAP_SOURCE_DIR) + "/test/fixtures/lane_frame_hall_stop.txt", fx));
+  Confirmed rover(fx);
+  ASSERT_TRUE(rover.tracker.confirmed()) << rover.tracker.detail();
+  EXPECT_EQ(rover.frames(fx, 150), 0) << rover.tracker.detail();
+  const Transform2 b = rover.tracker.base();
+  EXPECT_LT(std::hypot(b.x - fx.truth.x, b.y - fx.truth.y), 0.02);
+  // The frame itself: across and yaw from the lines, along next to nothing.
+  const LocateResult r = node_locate(fx, fx.prior, fx.u);
+  ASSERT_TRUE(r.acquisition);
+  ASSERT_TRUE(r.fit.valid) << r.fit.reason;
+  EXPECT_TRUE(r.held);
+  EXPECT_LT(std::abs(along_error(r.fit.pose, fx.prior)), 0.01);
+  EXPECT_LT(std::abs(r.fit.pose.y - fx.truth.y), 0.005);
+  EXPECT_GE(along_sigma(r.fit.cov, fx.truth.yaw), MatchParams{}.prior_sigma_xy_m);   // along: no more than the weak prior
+}
+
+TEST(LaneAcquire, AnEstimateAheadAtTheSameStopIsNotHeld)
+{
+  // The same view with the estimate 0.25 m ahead of the rover (pushed back
+  // along the lane, its odometry stands). The fit has the weak prior's sigma
+  // along, so its covariance explains the 0.25 m too; the points fit much
+  // worse at the estimate, and that is what refuses the frame. 0.30 m is
+  // refused without that condition too.
+  Fixture fx;
+  ASSERT_TRUE(load_fixture(std::string(COURSE_MAP_SOURCE_DIR) + "/test/fixtures/lane_frame_hall_stop.txt", fx));
+  for (const double ahead : {0.25, 0.30}) {
+    Fixture pushed = fx;
+    pushed.prior = offset(fx.truth, ahead, 0.0, 0.0);
+    const LocateResult r = node_locate(pushed, pushed.prior, fx.u);
+    EXPECT_FALSE(r.fit.valid) << ahead;
+    EXPECT_FALSE(r.held) << ahead;
+    Confirmed rover(pushed);
+    ASSERT_TRUE(rover.tracker.confirmed());
+    EXPECT_EQ(rover.frames(pushed, 150), static_cast<int>(TrackerOptions{}.support_streak)) << ahead;
+    EXPECT_NE(rover.tracker.detail().find("the last 5 lane frames gave no accepted lane pose"), std::string::npos)
+      << rover.tracker.detail();
+  }
+}
+
+TEST(LaneAcquire, AnEstimateOffAcrossAtTheSameStopIsNotHeld)
+{
+  // The same view, the estimate right along and 0.05 m off across, the search
+  // wide enough across to find the lane. The fit is refused for its
+  // correction and its points fit nearly as well after the step back along
+  // the lane, so the cost condition lets it pass. But the lines fix across to
+  // a few millimetres: the fit's covariance does not explain the 0.05 m, and
+  // that alone refuses the frame.
+  Fixture fx;
+  ASSERT_TRUE(load_fixture(std::string(COURSE_MAP_SOURCE_DIR) + "/test/fixtures/lane_frame_hall_stop.txt", fx));
+  const LocateResult r = node_locate(fx, offset(fx.truth, 0.0, 0.05, 0.0), Uncertainty{true, 0.05, 0.02, 0.02});
+  ASSERT_TRUE(r.acquisition);
+  EXPECT_TRUE(r.fit.only_correction) << r.fit.reason;   // the held rule was asked
+  EXPECT_FALSE(r.held);
+  EXPECT_FALSE(r.fit.valid);
+}
+
+TEST(LaneAcquire, OnlyTheCorrectionIsWhatTheHeldRuleTakes)
+{
+  // A fit past the correction limit whose points also fail the share of
+  // points on lines is not refused for its correction alone.
+  const Scene s = lane_with_stop_line(true);
+  const Pose2 truth{0.0, 0.0, 0.0};
+  auto pts = view(s, truth);
+  MatchParams mp;
+  mp.max_correction_m = 0.02;
+  const Pose2 prior = offset(truth, 0.05, 0.0, 0.0);
+  const MatchResult far = match_to_map(pts, s.map, prior, mp);
+  EXPECT_FALSE(far.valid);
+  EXPECT_TRUE(far.only_correction) << far.reason;
+  // Four times as many points on no line: a share of one in five.
+  const std::size_t n = pts.size();
+  for (std::size_t i = 0; i < 4 * n; ++i) {
+    FloorPoint p = pts[i % n];
+    p.x = 0.5f + 0.0005f * static_cast<float>(i);
+    p.y = 0.0f;
+    p.paint = kWhite;
+    pts.push_back(p);
+  }
+  const MatchResult bad = match_to_map(pts, s.map, prior, mp);
+  EXPECT_GT(std::hypot(bad.dx, bad.dy), mp.max_correction_m);
+  EXPECT_FALSE(bad.valid);
+  EXPECT_FALSE(bad.only_correction) << bad.reason;
+  mp.max_correction_m = 0.15;
+  EXPECT_FALSE(match_to_map(view(s, truth), s.map, prior, mp).only_correction);   // valid
+}
+
+TEST(LaneAcquire, ACarriedRoverThatStandsByItsOdometryIsCaught)
+{
+  // The turn is in view and fixes along: the fit is sure of its 0.30 m and
+  // the streak of refused frames takes it back. What this does not prove: the
+  // held rule's conditions. Without them the pose at the estimate would fail
+  // the yaw limit here; AnEstimateAheadAtTheSameStopIsNotHeld tests them.
+  Fixture fx;
+  ASSERT_TRUE(load_fixture(std::string(COURSE_MAP_SOURCE_DIR) + "/test/fixtures/lane_frame_hall_carried.txt", fx));
+  const LocateResult r = node_locate(fx, fx.prior, fx.u);
+  EXPECT_FALSE(r.fit.valid);
+  EXPECT_FALSE(r.held);
+  EXPECT_NEAR(r.fit.dx, 0.30, 0.01);
+  Confirmed rover(fx);
+  ASSERT_TRUE(rover.tracker.confirmed());
+  EXPECT_EQ(rover.frames(fx, 20), static_cast<int>(TrackerOptions{}.support_streak));
+  EXPECT_NE(rover.tracker.detail().find("the last 5 lane frames gave no accepted lane pose"), std::string::npos)
+    << rover.tracker.detail();
+  // Carried sideways or turned at the stop itself. The search finds no seed
+  // there, so no fit is run and the held rule is not reached: this proves the
+  // search and the streak rule, not the held rule.
+  Fixture stop;
+  ASSERT_TRUE(load_fixture(std::string(COURSE_MAP_SOURCE_DIR) + "/test/fixtures/lane_frame_hall_stop.txt", stop));
+  for (const Pose2 & p : {offset(stop.prior, 0.0, 0.20, 0.0), offset(stop.prior, 0.0, -0.20, 0.0),
+      offset(stop.prior, 0.0, 0.0, 10.0 * kDeg), offset(stop.prior, 0.0, 0.0, -10.0 * kDeg)})
+  {
+    Fixture moved = stop;
+    moved.prior = p;
+    Confirmed c(moved);
+    ASSERT_TRUE(c.tracker.confirmed());
+    EXPECT_EQ(c.frames(moved, 20), 5) << p.y << " " << p.yaw << " " << c.tracker.detail();
+  }
+}
+
+TEST(LaneAcquire, AMovingRoverWithoutAcceptedFramesIsCaught)
+{
+  Fixture fx;
+  ASSERT_TRUE(load_fixture(std::string(COURSE_MAP_SOURCE_DIR) + "/test/fixtures/lane_frame_hall_stop.txt", fx));
+  // Lines that do not fit where the rover says it is, driving at 0.3 m/s. No
+  // seed and no fit here either, and no point at all below: both cases prove
+  // the streak and the distance rule, and do not reach the held rule.
+  Fixture moved = fx;
+  moved.prior = offset(fx.prior, 0.0, 0.20, 0.0);
+  Confirmed rover(moved);
+  ASSERT_TRUE(rover.tracker.confirmed());
+  EXPECT_EQ(rover.frames(moved, 20, 0.3), 5) << rover.tracker.detail();
+  EXPECT_NEAR(rover.driven, 0.30, 1e-9);
+  // No line in view at all: taken back after unconfirm_distance_m.
+  Fixture blank = fx;
+  blank.pts.clear();
+  Confirmed blind(blank);
+  ASSERT_TRUE(blind.tracker.confirmed());
+  EXPECT_GT(blind.frames(blank, 100, 0.3), 0);
+  EXPECT_NEAR(blind.driven, TrackerOptions{}.unconfirm_distance_m, 0.1) << blind.tracker.detail();
 }
 
 TEST(LaneAcquire, DistanceField)
