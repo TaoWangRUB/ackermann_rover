@@ -150,7 +150,7 @@ if(BUILD_TESTING)
   # The search as wide as the uncertainty, on small made-up maps.
   ament_add_gtest(test_lane_acquire test/test_lane_acquire.cpp TIMEOUT 120)
   if(TARGET test_lane_acquire)
-    target_link_libraries(test_lane_acquire ${PROJECT_NAME}_lane)
+    target_link_libraries(test_lane_acquire ${PROJECT_NAME}_lane ${PROJECT_NAME}_filter)
     target_compile_definitions(test_lane_acquire PRIVATE COURSE_MAP_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   endif()
   # course_localizer's start without markers (real node, own topics).

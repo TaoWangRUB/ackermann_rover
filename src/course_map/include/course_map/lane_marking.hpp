@@ -239,7 +239,7 @@ struct MatchParams
   double gate_m{0.12};
   double huber_k{2.0};             // in units of a point's sigma
   double inlier_k{3.0};            // an inlier is within this many sigma of its line
-  int max_rounds{5};
+  int max_rounds{5};               // 0: no step, the points matched at the start pose as it is
   double sigma_floor_m{0.005};     // paint and model error added to every point
   double prior_sigma_xy_m{0.5};    // weak prior on the first position
   double prior_sigma_yaw_rad{0.1745};
@@ -255,6 +255,7 @@ struct MatchResult
 {
   bool valid{false};
   std::string reason;              // why not valid (empty when valid)
+  bool only_correction{false};     // not valid for its correction in x, y; points, share and RMS pass, yaw not looked at
   Pose2 pose;                      // base_link in the course frame
   std::array<double, 9> cov{};     // (x, y, yaw), row-major
   std::size_t points{0};

@@ -651,7 +651,7 @@ MatchResult match_to_map_from(
 
   double g[3];
   int rounds = 0;
-  for (; rounds < std::max(1, P.max_rounds); ) {
+  for (; rounds < P.max_rounds; ) {
     if (evaluate(g) < 3) {
       break;
     }
@@ -708,6 +708,7 @@ MatchResult match_to_map_from(
     std::snprintf(buf, sizeof(buf), "correction %.3f m above %.3f m", std::hypot(res.dx, res.dy),
       P.max_correction_m);
     res.reason = buf;
+    res.only_correction = true;
   } else if (std::abs(res.dyaw) > P.max_correction_yaw_rad) {
     char buf[96];
     std::snprintf(buf, sizeof(buf), "correction %.2f deg above %.2f deg", res.dyaw * 180.0 / M_PI,

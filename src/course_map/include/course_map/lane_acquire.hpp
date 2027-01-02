@@ -32,6 +32,35 @@
 //    ridge (on_one_ridge): no pose (acquire = ambiguous). Otherwise the best
 //    is published with its covariance inflated by d d^T (d = the
 //    difference), so that it covers both.
+//    Held: when no refined fit passes, one refused for its correction in
+//    x, y (points, share and RMS pass; its yaw may be over its limit too) may
+//    still say nothing against the prior. Where the points hardly fix a
+//    direction (along a lane, with only the first decimetres of a curve at
+//    the edge of the view) the fit ends decimetres off in it, or jumps to and
+//    fro between two such poses until its rounds are used up. So the fit is
+//    taken back along its weakest direction to the prior when
+//     - its own covariance explains its whole difference from the prior
+//       (chi-square as above; in one direction alone that is 3.4 sigma), and
+//     - the robust cost rises by no more than 2 x profile_stop_exponent x
+//       cov_scale (25) from the fit to the pose there: the point where a side
+//       of the cost profile ends. The covariance is local and a fit that
+//       jumps has the weak prior's, so it alone would also explain an
+//       estimate that is off.
+//    If the pose there passes every check, it is a solution, its covariance
+//    widened by w w^T (w along the weakest direction, as long as the step
+//    back and at least prior_sigma_xy_m): it gives the other directions. In
+//    the direction itself it is no stronger than the weak prior. Any other
+//    correction stands and the frame is refused: one beyond 3.4 sigma of the
+//    fit, or one the points ask for. Measured at a stop before a curve (140
+//    rendered views, the estimate exact across and in yaw): a right estimate
+//    is refused on 3 views instead of 25; one 0.20 m or more ahead as often as
+//    without this, within 2 views; at 0.05 to 0.15 m, within the correction
+//    limit, about a third to nine in ten of the refusals stay.
+//    It acts only when the prior is almost exact across and in yaw: the
+//    chi-square is that of the whole difference, and the lines fix these two
+//    to about 2 mm and 0.1 deg. At that stop an estimate 3 mm off across or
+//    0.2 deg off in yaw is refused, as without this.
+//    Tracking has no such step: its single fit is refused there as before.
 //    Cost profile (profile_rule, both branches): along the weakest direction
 //    of the covariance (yaw at 1 m per rad), steps of the nominal size or
 //    half the fit's sigma there, the robust cost of the points relative to
@@ -177,6 +206,7 @@ struct LocateResult
   std::string acquire;               // acquisition: ok, ambiguous, no_fit; tracking: empty
   bool ambiguous{false};
   bool ridge{false};                 // a second solution far away on the same ridge widened the covariance
+  bool held{false};                  // the pose was taken back to the prior in the direction the points do not fix
   int profile_steps{0};              // how far the cost profile went (steps)
   bool profile_widened{false};
   double profile_lambda{0.0};        // the fit's variance in the weakest direction (m^2, yaw at 1 m/rad)

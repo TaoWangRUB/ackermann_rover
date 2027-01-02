@@ -281,6 +281,26 @@ TEST(CoursePositionTracker, AStreakOfRefusedFramesUnconfirmsAndWidens)
   EXPECT_EQ(tr.position(), Position::kConfirmed) << tr.detail();
 }
 
+TEST(CoursePositionTracker, TheRecordedStopLosesTheConfirmationOnTheStreak)
+{
+  // The lane frames of a mapping drive that stopped where the lines hardly
+  // fix along (1 = a pose was accepted), 5 Hz, the rover standing at the end:
+  // the five refused frames take it back; the share is at its limit, 10 of 20.
+  // The search no longer refuses such frames (test_lane_acquire); the rule
+  // that acts on refused frames stays.
+  auto tr = with_prior();
+  double t = frames(tr, 0.0, 20, true);
+  ASSERT_TRUE(tr.confirmed());
+  const std::string recorded = "11111111000010100000";
+  for (std::size_t i = 0; i < recorded.size(); ++i) {
+    EXPECT_TRUE(tr.confirmed()) << i;
+    t = frames(tr, t, 1, recorded[i] == '1');
+  }
+  EXPECT_EQ(tr.position(), Position::kUnconfirmed);
+  EXPECT_NEAR(tr.support_share(), 0.5, 1e-9);
+  EXPECT_NE(tr.detail().find("no longer backed: the last 5 lane frames"), std::string::npos) << tr.detail();
+}
+
 // R1's event: confirmed at standstill, then at the first motion (0.3 m/s,
 // 5 Hz) one lane pose 0.27 m ahead of the truth with sigma along 0.043 m is
 // accepted, and the good lane poses after it (sigma along 1 cm) are refused
