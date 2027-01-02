@@ -30,25 +30,18 @@ InfluxDB SHALL be initialized with org `rover`, bucket `rover_telemetry`, and an
 - **THEN** it SHALL create the `rover_telemetry` bucket in the `rover` org using init environment variables
 
 ### Requirement: Control center package structure
-The control_center SHALL be structured as a Python package with: `main.py` (entrypoint), `cc/` module directory (mqtt_receiver, telemetry_cache, influxdb_writer, alert_notifier, dashboard_server, cmd_gateway, safety_gate, ack_tracker, event_bus), `config/` (control_center.yaml, notifier.yaml), `proto/` (rover_health_pb2.py generated), `ui/dist/` (built React SPA static files), and `requirements.txt`.
+The control_center SHALL be structured as a Python package with: `main.py` (entrypoint), `cc/` module directory (mqtt_receiver, telemetry_cache, influxdb_writer, alert_notifier, dashboard_server, cmd_gateway, safety_gate, ack_tracker, event_bus), `config/` (control_center.yaml, mosquitto.conf), `proto/` (rover_health_pb2.py generated), `ui/dist/` (built React SPA static files), and `requirements.txt`.
 
 #### Scenario: Control center starts
 - **WHEN** `python main.py` is invoked
 - **THEN** it SHALL load `control_center.yaml`, start all components, connect to MQTT and InfluxDB, and begin serving the dashboard on the configured port
 
 ### Requirement: Master configuration (control_center.yaml)
-The control_center SHALL be configured via `control_center.yaml` with sections for: `mqtt` (host, port, client_id, reconnect delays), `telemetry_cache` (stale_threshold_s), `dashboard` (host, port, cors_origins), `influxdb` (url, org, bucket, batch settings), `cmd_gateway` (ack_timeout_s, estop_topic, default_goal_tolerance_m), and `notifier` (cooldown_s).
+The control_center SHALL be configured via `control_center.yaml` with sections for: `mqtt` (host, port, client_id, reconnect delays), `telemetry_cache` (stale_threshold_s), `dashboard` (host, port, cors_origins), `influxdb` (url, org, bucket, batch settings), `cmd_gateway` (ack_timeout_s, estop_topic, default_goal_tolerance_m), and `notifier` (default_cooldown_s, channels).
 
 #### Scenario: Config loaded at startup
 - **WHEN** the control_center starts
 - **THEN** it SHALL read all settings from `control_center.yaml` and apply them to each component
-
-### Requirement: Notifier configuration (notifier.yaml)
-Alert notification channels SHALL be configured via `notifier.yaml` with per-channel settings: `id`, `enabled`, `min_severity`, and channel-specific fields (terminal format string, sound file path, desktop backend, Slack webhook URL, email SMTP host and recipients).
-
-#### Scenario: Slack channel configured
-- **WHEN** `notifier.yaml` has a Slack channel with `enabled: true` and a `webhook_url`
-- **THEN** the alert_notifier SHALL POST to that webhook when an alert meets the `min_severity` threshold
 
 ### Requirement: React SPA build
 The dashboard UI SHALL be built from the `ui/src/` React+TypeScript source via `npm run build`, producing static assets in `ui/dist/`. The Docker image SHALL use a multi-stage build to avoid shipping Node.js in the production image.

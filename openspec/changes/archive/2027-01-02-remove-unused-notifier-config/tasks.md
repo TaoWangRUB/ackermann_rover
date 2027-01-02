@@ -27,8 +27,11 @@
 
 ## 4. Archive
 
-- [ ] 4.1 Archived after review, with the main specs still valid, and before `add-appliance-mode`
+- [x] 4.1 Archived after review, with the main specs still valid, and before `add-appliance-mode`
   is archived. Both changes modify the requirement "Master configuration (control_center.yaml)",
   and archiving replaces a requirement whole: this change's text was written against today's
   main spec, so archived after `add-appliance-mode` it would take that change's `dashboard.hosts`,
   `rovers`, `ekf_origin` and two scenarios out again. `openspec validate` does not notice this.
+  2027-01-02: archived with `openspec archive`, after the review of pull request 55 and with
+  `add-appliance-mode` still active; the deltas changed four requirements and removed one, and
+  `openspec validate --all --strict` passes after it (24 items).
