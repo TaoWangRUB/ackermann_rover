@@ -35,8 +35,28 @@
 - [x] 5.8 S-B7: `stop_for_box` PASS once after the fix (once NOT RUN before it), `stop_for_box_abort` PASS once with every retry's clearance and the largest forward and backward movement; the box gone after each run.
 - [x] 5.10 Three runs in all of every scenario. Reached with the lead's runs: lane_keep_lap 3, drive_and_stop 3, goal_refused_unconfirmed 3, stop_on_cancel 4 PASS. Open: stop_for_box 2 PASS (+1 NOT RUN F7, +1 FAIL in the PX4 SITL stall), stop_for_box_abort 2 PASS. (Closed 2026-12-28, note below.)
   - 2026-12-28, the two missing runs, tree 4d62646, PX4's speed and rate mode, rover profile, one run each, the doctor after each without FAIL: `stop_for_box` PASS (stopped 0.092 m before the box, real-time factor 0.47), `stop_for_box_abort` PASS (aborted with 105, 0.085 m, 0.342 m backward, 0.46). Three PASS each now. A further `stop_for_box_abort` PASS of the same day (0.090 m, 0.50) is not counted: its session was stopped before the doctor ran. Evidence: `artifacts/ai/open-tasks-sim/s1/`, `s2/` (not in git).
-- [ ] 5.11 Set `stop_on_cancel`'s `latency_s` from runs at a real-time factor near 1.
+- [x] 5.11 Set `stop_on_cancel`'s `latency_s` from runs at a real-time factor near 1.
   - 2026-12-28, not possible on the laptop as it is: every session of the day ran at a real-time factor of 0.24 to 0.70 (the doctor's `real_time_factor` and `laptop` lines: 65 W charger, swap full), none near 1. `latency_s` stays 0.34. Open until a session reaches about 0.9 (the 130 W charger, or a lighter session).
+  2027-01-02, closed by decision: `latency_s` stays 0.34 s, as an upper estimate of the time from
+  the cancel to the start of the ramp at the wheels (design D5 reckons it for a factor of 1).
+  Why: in the three runs on record in PX4's speed and rate mode at the rover profile the speed
+  began to fall 0.10, 0.21 and 0.15 s after the cancel, at real-time factors of 0.43, 0.37 and
+  0.34 (the first 20 Hz sample of `samples.csv` with the speed 0.005 m/s or more under the speed
+  at the cancel; `log/scenario_checks/suite6/res_b1_soc/`, `res_b1_soc2/` beside it and
+  `artifacts/ai/open-tasks-sim/sf/results/stop_on_cancel_20261229_203408/`; not in git). For a
+  factor of 1, computed and not measured: only the waits for the controller's cycle (0.1 s) and
+  the smoother's step (0.05 s) grow, being paced on wall time. With 0.15 s x (1 - factor) added,
+  the three onsets are 0.19, 0.30 and 0.25 s. With all of 0.15 s added, as if the measured run
+  had not waited at all, they are 0.25, 0.36 and 0.30 s: one is 0.02 s over 0.34, 6 mm of path
+  at 0.31 m/s. The distance over the limit in these runs comes from the wheels coasting after
+  the zero command, not from this delay, so `latency_used_s` (0.48 to 0.57 s, computed from the
+  same distances) is not a latency and the value is not set from it.
+  Not built: a value set from runs at a real-time factor near 1. No run of this scenario at the
+  rover profile on record was above 0.43. The highest factor on record over a driving act of any
+  scenario is 0.89, in one act of a mapping drive whose other acts ran from 0.55
+  (`artifacts/ai/add-global-course-start/map_hall_c_20261229_182526/mapping/result/result.json`,
+  not in git). Reopen when the drive gets a standstill brake at this profile: the coast then
+  goes, and the latency starts to decide the result.
 
 ## 6. PX4 watches (after the lead's run of 2026-12-10, F8)
 - [x] 6.1 Health while armed (`px4_watch.health_failures`, `rover.py` failsafe_flags and vehicle_status): `vehicle_status.failsafe`, a disarm by PX4, `battery_unhealthy`, `fd_motor_failure`, `fd_esc_arming_failure`, `fd_critical_failure` end the run: ABORTED "PX4 health failure while armed: FLAGS", then cancel and disarm.

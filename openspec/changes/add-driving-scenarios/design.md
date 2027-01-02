@@ -196,7 +196,7 @@ RoverManual maps speed to throttle without a ramp (PX4's `RO_DECEL_LIM` is off
 in SITL); the wheel joints follow (velocity control; longitudinal friction 1.0
 allows about 9.8 m/s^2). So the smoother's deceleration governs, and the
 limit is v^2 / (2 max_decel) + v latency with v the true speed at the event.
-Latency 0.34 s is an upper estimate until runs give the value: about 0.02 s for
+Latency 0.34 s is an upper estimate (kept, tasks.md 5.11): about 0.02 s for
 bt_navigator to pass the cancel on; up to one control cycle until the controller
 server sees it, which paces its loop on wall time at 10 Hz, so a cycle is 0.1 s
 times the real-time factor in sim time (0.10 s at a factor of 1, 0.025 to 0.04 s
@@ -204,7 +204,13 @@ at today's 0.25 to 0.4); 0.175 s dead time and 0.04 s lag from the controller's
 output to the wheel speed (`add-frenet-pursuit-controller`); 0.335 s in all,
 rounded up. The smoother runs on wall time too; at a real-time factor below 1 it
 acts sooner in sim time, so the limit errs long. The result keeps v, the limit and the latency the
-stop needed (`latency_used_s`), to set the value from runs.
+stop needed (`latency_used_s`).
+
+2027-01-02: the chain above is RoverManual on the drive of 2026-12-10. In PX4's speed and rate
+mode, on the drive since 2026-12-11, the wheels coast after the zero command
+(add-sim-speed-rate-drive D9 and D14), so the smoother's deceleration no longer governs and
+`latency_used_s` then holds the coast as well as the latency. The value 0.34 s is kept and not set
+from it (tasks.md 5.11, with the measured onsets).
 
 Sampling: 20 Hz of sim time is enough for every verdict here. At 2 m/s a sample
 is 0.10 m of path, fine for lane deviation; stop errors and `moved_m` are taken
@@ -835,8 +841,8 @@ a65e570 with the change (`artifacts/ai/close-open-tasks/bay/sim/`, not in git):
   above); most of their limits are still design values and geometry, the lead's
   own rules marked in the files.
 
-- `latency_s` 0.34 of `stop_on_cancel` is an estimate; set it from the
-  `latency_used_s` of runs.
+- `latency_s` 0.34 of `stop_on_cancel` is an upper estimate and is kept (2027-01-02, tasks.md
+  5.11). Open it again when the drive gets a standstill brake at the rover profile.
 - D9 is tested with fakes only: the watches on a live session (that they stay
   silent through every scenario, the flags as the bridge delivers them, the
   evidence commands against the running PX4) need a simulator run. (Done since: tasks.md 6.7

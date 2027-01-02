@@ -108,7 +108,7 @@ On `main`. See
 - [x] 2.12 Control loop timing at 2 m/s (S14): planner time, intervals per stage, laps quiet and
   under load, the rover's and the proposed rates in sim time, reaction to a box that appears 1.4
   and 2.0 m ahead (18 runs, no hit). Rates unchanged (lead).
-- [ ] 2.13 Why more controller cycles per metre track worse in the simulator (S14: cause open).
+- [x] 2.13 Why more controller cycles per metre track worse in the simulator (S14: cause open).
   Tried in the model (S15, 2026-12-11): the effect does not reproduce with the chain options
   taken from the measurements; a pose prediction from the steering commands in flight does not
   widen the delay window and is not kept; the lane controller computing every 0.1 s of model time
@@ -122,3 +122,17 @@ On `main`. See
   limit (3.2 rad/s^2) acts on wall time, so a slow session is allowed faster steering changes per
   simulated second. That makes a slow session track better, not worse, so it does not explain
   S14's laps. Open until laps at a held factor are possible.
+  2027-01-02, closed by decision: the effect is not seen on the present drive.
+  Why: S14's laps of 2026-12-10 had 5.7 to 6.7 cm at about 50 ms of simulated time per cycle and
+  3.6 and 4.5 cm at the rover's 100 ms (design S14; its session notes are not in the repository),
+  12 to 31 mm apart (computed). Since 2026-12-12 the laps at the two timings are close. With
+  `add-sim-speed-rate-drive` D12: 0.022 to 0.026 m in five laps at the simulator's own timing,
+  0.023 and 0.024 m at the rover's (`log/scenario_checks/fffb_sim/summary.md`, not in git). With
+  D13's `RO_YAW_RATE_P` 0.02: 0.023 to 0.026 m in five laps at its own timing, 0.020 to 0.023 m
+  in four at the rover's (`log/scenario_checks/servo/NOTES.md`, not in git). About 3 mm is left
+  (computed), in the same direction and within the scatter of the laps. The factor that holds,
+  asked for on 2026-12-29, these runs had in effect: the rover's timing was made with the factor
+  capped at 0.20.
+  Not built: the cause on the old drive. It stays unknown and can no longer be looked for, since
+  that drive, its mode and its yaw-rate loop have been replaced (`add-sim-speed-rate-drive` D8,
+  D9, D11). Reopen when a lap's deviation depends on the real-time factor again.

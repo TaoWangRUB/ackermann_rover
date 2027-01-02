@@ -356,6 +356,9 @@ stack, rates V0, laptop on a 45 W source; add-driving-scenarios, Simulator resul
 0.34 and 0.36; the largest deviations again in the junction turns. The cause stays open (being
 measured).
 
+2027-01-02: closed without a cause (tasks.md 2.13): on the present drive, mode and PX4 loops the
+laps at the two timings are about 3 mm apart (computed; add-sim-speed-rate-drive D12 and D13).
+
 Decisions (lead):
 
 - The rates stay as they are: controller 10 Hz, smoother 20 Hz, local costmap 5 Hz, relay 30 Hz.
@@ -374,6 +377,9 @@ Decisions (lead):
   effect at all, so the cause stays open.
 
 ### S15. Pure pursuit predicting from the steering commands in flight (model only; not kept)
+
+2027-01-02: the rate effect this section looks for is not seen on the present drive, and the search
+for its cause has ended (tasks.md 2.13).
 
 Tried on branch `wip/steer-predict` (lead's gates of 2026-12-11). Built: a ROS-free predictor
 (`frenet_pursuit_controller/steer_prediction.hpp`) that keeps the steering commands sent and a
