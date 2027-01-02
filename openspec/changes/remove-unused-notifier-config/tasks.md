@@ -15,8 +15,15 @@
 - [x] 3.1 The Control Center's Python tests and page tests pass with the file deleted.
   - 2027-01-02: 538 Python tests and 409 page tests pass, with the same Python test names and
     outcomes as with the file there. Run on the laptop (Python 3.12), not in the image.
-- [ ] 3.2 The Control Center image is rebuilt and the page is loaded from it, with a screenshot. No
+- [x] 3.2 The Control Center image is rebuilt and the page is loaded from it, with a screenshot. No
   command is sent from the page.
+  - 2027-01-02: the image was rebuilt on the laptop from this branch's `control_center/` (its
+    `config/` holds `control_center.yaml` and `mosquitto.conf`), the container was started from
+    it and the page answered 200. The screenshot, taken with headless Chrome, shows the Control
+    Center page with its panels (drive readiness, ego view, alerts, vehicle, cameras, drive
+    modes) waiting for a rover, since no simulator session ran. The container's start log has no
+    line with "notifier", no traceback and no error; its one 404 is the favicon. Nothing was
+    clicked. Evidence: `artifacts/ai/all-open-0102/sim1/2_cc_*`.
 
 ## 4. Archive
 
