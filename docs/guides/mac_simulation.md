@@ -24,7 +24,7 @@ Not available on the Mac: cuVSLAM, VINS GPU mode, real cameras. Available: Gazeb
 
 Files: [Dockerfile.mac](../../docker/Dockerfile.mac), [docker-compose.mac.yml](../../docker/docker-compose.mac.yml), [dc.sh](../../scripts/lib/dc.sh), [start_ros2_nodes.sh](../../scripts/start_ros2_nodes.sh), [start_foxglove_bridge.sh](../../scripts/start_foxglove_bridge.sh).
 
-Note for Linux users: the base image's `rosdep install` failure shows up as the log line `rosdep install encountered errors`. Then `gz_ros2_control`, `behaviortree_cpp_v3`, `imu_transformer`, `irobot_create_nodes` and `turtlebot4_simulator` are never installed unless you add them by hand. [Dockerfile.mac](../../docker/Dockerfile.mac) shows the fix.
+Note for Linux users: a Linux image built before 2026-11-08 has the same failure, which shows up as the log line `rosdep install encountered errors` when the container starts. Then `irobot_create_nodes` and `turtlebot4_simulator` are never installed unless you add them by hand. Since then [Dockerfile](../../docker/Dockerfile) runs `rosdep update` as the container user, as [Dockerfile.mac](../../docker/Dockerfile.mac) does; rebuild the image to get it.
 
 ## Prerequisites
 

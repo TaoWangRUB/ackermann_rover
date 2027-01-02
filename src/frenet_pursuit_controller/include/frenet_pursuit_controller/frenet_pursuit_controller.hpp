@@ -102,9 +102,8 @@ public:
 
   void setSpeedLimit(const double & speed_limit, const bool & percentage) override;
 
-  /// Forgets path and trajectory. Overrides nav2_core::Controller::reset() on
-  /// Iron and later; on Humble, which has no reset(), it is a plain method.
-  void reset();
+  /// Forgets path and trajectory.
+  void reset() override;
 
   /// The parameters as read in configure, with the run-time changes (for tests).
   const FrenetPursuitParams & params() const {return params_;}

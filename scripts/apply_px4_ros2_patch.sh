@@ -28,7 +28,11 @@ apply_one() {
     fi
 
     if git -C "${SUBMODULE_DIR}" apply --check "${patch_file}" >/dev/null 2>&1; then
-        git -C "${SUBMODULE_DIR}" apply "${patch_file}"
+        # Checked here: "apply_one ... || exit 1" below switches set -e off in this function.
+        if ! git -C "${SUBMODULE_DIR}" apply "${patch_file}"; then
+            echo "${label} fits, but could not be written. ${SUBMODULE_DIR} may be partly changed: look at git status there." >&2
+            return 1
+        fi
         echo "Applied ${label}."
         return 0
     fi

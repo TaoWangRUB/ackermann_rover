@@ -336,22 +336,7 @@ bool LaneCorridor::corners(
 bool LaneCorridor::contains(
   const ReferenceLine & ref, double s, double d, double dd, bool allow_borrow) const
 {
-  if (!active_) {
-    return false;
-  }
-  CornerOffset c[4];
-  if (!corners(ref, s, d, dd, c)) {
-    return false;
-  }
-  for (int i = 0; i < 4; ++i) {
-    const bool borrow = allow_borrow && borrowAllowed(c[i].s);
-    const double lo = (!params_.oncoming_left && borrow) ? -inner_far_ : -inner_own_;
-    const double hi = (params_.oncoming_left && borrow) ? inner_far_ : inner_own_;
-    if (c[i].d < lo || c[i].d > hi) {
-      return false;
-    }
-  }
-  return true;
+  return excess(ref, s, d, dd, allow_borrow) == 0.0;
 }
 
 double LaneCorridor::excess(
@@ -363,9 +348,8 @@ double LaneCorridor::excess(
   }
   double out = 0.0;
   for (int i = 0; i < 4; ++i) {
-    const bool borrow = allow_borrow && borrowAllowed(c[i].s);
-    const double lo = (!params_.oncoming_left && borrow) ? -inner_far_ : -inner_own_;
-    const double hi = (params_.oncoming_left && borrow) ? inner_far_ : inner_own_;
+    const double lo = outlineMin(c[i].s, allow_borrow);
+    const double hi = outlineMax(c[i].s, allow_borrow);
     out = std::max(out, std::max(lo - c[i].d, c[i].d - hi));
   }
   return out;
