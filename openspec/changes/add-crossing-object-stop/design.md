@@ -147,7 +147,10 @@ Limits, what the watch cannot see or does not do:
   `min_drop_m`), or comes in below 0.06 m/s: not followed.
 - Hidden or beyond the scan's reach (2.5 m) or view it is carried on at its last speed: turning back or
   stopping out of sight is not noticed.
-- Its hits can merge with a neighbouring object's group; its place is then that group's.
+- Its hits can merge with a neighbouring object's group; its place is then that group's. Beyond the
+  reference's end the group's front gives the line (2027-01-02, below): merged with something that stands
+  along the lane, the line can come to lie right before or under the rover, well before the goal, for as
+  long as the track qualifies and `hold_s` after (towards stopping; read, not run).
 - The gaps of D3's scan-edge rule and of NaN rays (4.8) are gaps here too.
 - A pass already begun, or waiting at its commit point, is not stopped by it; the collision check and the
   stop lines act there.
