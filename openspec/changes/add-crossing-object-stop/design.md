@@ -126,7 +126,8 @@ waits; a pass may start once the object has left the road or is behind the rover
 A stop line ends 0.6 s (`hold_s`) after its object enters the band, a walker at 0.15 m/s needs about 4 s
 to cross it. So a track that passed D3's approach test, whether or not it set a line, is followed on over
 the road, the band included: in each scan the group of hits nearest to its expected place (within
-`match_m`) carries it on; the slope of the group's middle over `window_s` is its speed across the lane;
+`match_m`) carries it on; the slope of the group's middle over `window_s` is its speed across the lane
+(since 2027-01-02 the slope of one end alone while the scan cuts the other end off, see the limits below);
 unseen, it moves on at its last speed. It holds a pass while its far end is beyond the band on the oncoming
 side (the padded footprint's half width from the lane centre, 0.158 m; the oncoming lane's edge is at
 0.20 m) or it moves towards that lane. It is dropped when its rear is beyond the oncoming lane's outer edge, when it
@@ -171,18 +172,26 @@ Limits, what the watch cannot see or does not do:
   followed object the watch notes which end the scan cut off, by D3's scan-edge rule, and with one end
   cut off within `window_s` the other end alone gives the speed (with both or none the middle, as
   before); time out of sight for longer than `window_s` no longer counts as standing. Test
-  `SlowWalkerWithoutASideIsHeldUntilItHasLeftTheRoad` passes as it was written: no hold ends early,
-  some end late, up to `horizon_s` (where the road's edge cuts the leading end off: hits beyond the road
-  are dropped, and that cut is not noted). The scenarios' walker (a 0.10 m box at 0.15 m/s) was held
-  until it is off the road before that already: its side is seen last and moves at its true speed
-  (`SlowWalkerWithASideIsHeldUntilItHasLeftTheRoad`). What stays, towards starting a pass: something
-  wholly hidden is carried on at its last speed and forgotten `horizon_s` after its last scan, so a
-  walker that stops or turns while hidden is not held for (the limit above), and "something went behind
-  the box and has not come out" still needs a design of its own. Measured on the watch alone, in 4000
-  random scenes (walker size and speed, stops, a box, noise, rover speed; unit level, no simulator): the
-  time in which a pass should have been held and was not fell from 1149 s to 378 s of 16102 s; against
-  the code before, it got shorter in 490 scenes and longer in 8, by up to 2.05 s (evidence
-  `artifacts/ai/open-tasks-0101/j/`, not in git).
+  `SlowWalkerWithoutASideIsHeldUntilItHasLeftTheRoad` passes as it was written: no hold ends early.
+  Holds still end late, as before the change: in that test up to `horizon_s` (where the road's edge cuts
+  the leading end off: hits beyond the road are dropped, and neither that cut nor one at the range limit
+  is noted); behind an off-centre box 5.1 s at 0.15 m/s (once less than `edge_tolerance_m`, 0.01 m, of
+  the object is seen, both ends count as cut off, the middle's half speed is carried on while it is
+  hidden, and it comes out too far from where it is expected to be found again). The scenarios' walker
+  (a 0.10 m box at 0.15 m/s) was held until it is off the road before that already: its side is seen
+  last and moves at its true speed (`SlowWalkerWithASideIsHeldUntilItHasLeftTheRoad`). What stays,
+  towards starting a pass: something wholly hidden is carried on at its last speed until by that speed
+  it has left the road or base_link has passed it (one that stood when last seen is forgotten
+  `horizon_s` after its last scan), so a walker that stops or turns while hidden is not held for (the
+  limit above), and "something went behind the box and has not come out" still needs a design of its
+  own. And an object seen on both sides of a narrow box at once: the follower takes one piece, then
+  the other, and with one end alone giving the speed that jump reads as a fast motion (one of 4000
+  random scenes: the hold ended 0.35 s early; before the change the same jump erred towards waiting).
+  Measured on the watch alone, in those 4000 scenes (walker size and speed, stops, a box, noise, rover
+  speed; unit level, no simulator): the time in which a pass should have been held and was not fell
+  from 1149 s to 378 s of 16102 s; against the code before, it got shorter by more than 0.2 s in 490
+  scenes and longer by more than 0.2 s in 8, by up to 2.05 s (evidence `artifacts/ai/open-tasks-0101/j/`
+  and `review_r4.md` beside it, not in git).
 - The first thing known of a followed object is a point, the place of the track it came from; its width
   comes with the next scan. Until 2027-01-02 that point was in the speed's fit, and the step from it to
   the middle of the width read as a motion away: an object 0.30 m wide at 0.15 m/s, or 0.20 m wide at
@@ -196,6 +205,20 @@ Limits, what the watch cannot see or does not do:
   beyond the end of the cycle's reference are taken on its last segment, carried on straight (test
   `WalkerBeyondThePathsEndDoesNotStopTheRoverShortOfIt`). The same holds where the path goes on beyond
   the reference: what lies there is placed on that straight line until the reference reaches it.
+  A line beyond the reference's end lies at the object's front towards the rover, the nearest of the
+  fronts kept over `window_s`, not at its hit nearest to the lane as on the path: that hit can be
+  anywhere along the object's side, and behind the goal the rover has no further way on which it would
+  still meet the line (found in the review of the change: with the line at that hit an object 0.30 m
+  deep, its near face 0.15 m beyond the end, left the footprint at the goal free in 23 of 23 cycles;
+  tests `DeepObjectBeyondThePathsEndGetsItsLineAtItsFront`,
+  `LineBeyondThePathsEndStaysAtTheFrontWhenThatLeavesTheView`). What it does not settle: near the goal
+  the rover now stops as close to such an object as anywhere on the path (before, at least 0.05 m plus
+  the stop margin before the path's end), its camera can lose the object there, and the line goes
+  `hold_s` after the track last qualified; from then on the costmap's stop and the collision monitor
+  act, as on the path. No closed-loop run has a crossing object at the goal. And in 4 of 3000 random
+  scenes the stop that the old line gave is missing for 0.1 to 0.2 s: the place jumps along a side
+  parallel to the lane and the track starts anew, as it can anywhere on the path (unit level, evidence
+  `artifacts/ai/open-tasks-0101/j2/`, not in git).
 
 ### As built (2026-12-12, deviations found in the simulator and the review)
 
