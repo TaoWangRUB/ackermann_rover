@@ -271,12 +271,30 @@ and the braking phase: 0 of 6 (contact or about 0 m). No line in 3 laps, `follow
     1.34 m/s the line comes 0.89 m ahead, with the rule on or off: the camera's field, not the
     rule. Whether 0.89 m is too late rests on the Budget's arithmetic, not on a measured stop
     (test `DISABLED_WalkerInsideTheTighterCurveGetsALineInTime`).
+    - Since 2026-12-28 (footprint's half width 0.108 m, so the walker starts 0.02 m farther inside
+      the curve) there is no line at all there, not a late one: the field's edge lies on the walker
+      in every scan that shows it, and the rule drops it. Without the rule the line comes 0.86 to
+      0.89 m ahead, too late as well; with a field of +-43.5 deg it comes 1.15 to 1.22 m ahead. A
+      limit of the camera's field (+-40 deg; the rover's raw depth measured 80.24 deg on 2026-12-18,
+      the same).
   - Rays without a return given as NaN instead of infinity: the spec's walker gets no line at
     all, 1.99 m ahead with the rule off (scratch run only, `f5_curve_and_other_scratch.txt`; no
     test). This is the open-background case above; the simulated hall's walls give a return.
+    - Since 2026-12-28 one NaN ray alone is looked past; two or more in a row still count as
+      something that hides, and open space given as NaN still gives no line. The numbers on record
+      for the rover's NaN rays (about 38 % of the rays) are from scans made from the depth aligned to
+      colour. The rover has made `/scan` from the camera's raw depth since 2026-12-17: a median of
+      544 of 640 rays had a value (2026-12-18, `log/scan_raw_depth/rover/report_r2_r3.txt`, not in
+      git). How long its runs of NaN rays are is not on record, so this is open before the watch is
+      used on a rover.
 - **Scan rate and latency:** the watch needs 6 scans within 0.35 s (about 17 Hz or more) and drops
   a track whose newest place is older than 0.35 s; the session's `/scan` runs at 17-23 per
   simulated second. Neither is checked or logged.
+  - The rover's `/scan` ran at 14.3 to 14.6 Hz (measured 2026-12-18 on the Xavier, disarmed,
+    `log/scan_raw_depth/rover/report_r2_r3.txt`, not in git). 6 places within 0.35 s need a mean
+    scan period of 70 ms or less, which is 14.3 Hz with no jitter at all. So on the rover the watch
+    would rarely set a line with the default window: read from the code from the measured rate, not
+    run. `run_out_window_s` has to be set to the rover's rate before the watch is used there.
 - **During a pass** the watched strip follows the lane centre, not the trajectory being driven.
 - **Scans retried after a TF failure** go back to the front of the queue, so a track's places can
   be out of time order: a line can be missed or late (review, read from code; not seen in a run).
