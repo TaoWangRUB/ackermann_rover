@@ -1,5 +1,7 @@
 # Global course start: task tracker
 
+**Stopped 2027-01-02 at task 3.1: tasks 4 to 6 are not done and not built.**
+
 Order: probes (1, 2), the user's decision (3), then the build (4 to 6). Nothing in 4 to 6 starts before
 3.1. No probe arms or moves the real rover. Results go to `artifacts/ai/add-global-course-start/`, each
 with the command, the drive mode and the speed profile.
@@ -81,8 +83,19 @@ with the command, the drive mode and the speed profile.
     - 2.3 again, `cold hall_drift3 --trials 1` (22:47, the probe's light simulator; `artifacts/ai/add-global-course-start/cold_hall_drift3_cold_20261229_224719/`): the same 11 of 12 poses found at the second update (1.0 to 1.1 s after the first; start-up 6.4 to 12.2 s of wall time), along at most 0.033 m, across at most 0.029 m, yaw at most 0.7 deg, 23 to 339 inliers; `bay_nose_in` not found; 0 false places, 0 trials not counted; INCONCLUSIVE for the bar of 60 as in 2.3.
     - Two tries before it did not run and are no samples: `hall_drift` (the doctor read a real-time factor of 0.39 right after 2.7's three sessions) and `hall_drift2` (Nav2's lifecycle manager did not report its nodes active within 300 s, its last line "Configuring controller_server"; cause not looked for). Their databases are kept without a `.json`, no probe takes them.
     - One drive with one drift setting. Not shown: a larger drift, a drift that changes during the drive, a longer drive.
-- [ ] 2.10 Real recordings, offline, no rover (added in the lead's review): if the recordings of `docs/architecture/rtabmap_tuning.md:734` or newer ones of the hall are still on the laptop, a database from one and localization on another with the notes' recipe (auto-exposure on both, `RGBD/OptimizeMaxError` 5). Report matches out of updates, the time to the first, and how far consecutive matches disagree with the odometry between them (there is no true pose). If no recording is left: "not run", and 6.1 and 6.2 carry this question.
+- [x] 2.10 Real recordings, offline, no rover (added in the lead's review): if the recordings of `docs/architecture/rtabmap_tuning.md:734` or newer ones of the hall are still on the laptop, a database from one and localization on another with the notes' recipe (auto-exposure on both, `RGBD/OptimizeMaxError` 5). Report matches out of updates, the time to the first, and how far consecutive matches disagree with the odometry between them (there is no true pose). If no recording is left: "not run", and 6.1 and 6.2 carry this question.
   - 2026-12-29: not measured. Two recordings of the rover of 2026-12-17 are on the laptop (`run_20261217_1627_seg2`, 34 s, and `seg3`, 36 s); `scripts/replay_rover_bag.sh --slam --keep` built a database from each, of 3 nodes each (`log/replay/run_20261217_1627_seg2_20261229_221216/work/` and `..._seg3_20261229_221327/work/`). `run.py recording`, in both directions and once more each, ended NOT RUN: `rtabmap-reprocess` stops in `Memory::createSignature` because those databases hold the colour image at 320 x 240 and the depth image at 640 x 480, and it takes no depth image larger than the colour image (`artifacts/ai/add-global-course-start/recording_20261229_221447/reprocess.log`). Missing: a way to localize the second recording in the first one's database that takes the data as the rover stores it (the replay itself in localization mode on the first database, or databases written with both images at one size). Not built: the two recordings are half a minute each, from the same minutes of one day, and give databases of 3 nodes, so what they could say is little. 6.1 and 6.2 carry the question.
+      2027-01-02, measured once, offline, on two databases of the real rover instead of the 12-17 recordings.
+      "Too short" holds for the recordings (drives of about 1.2 m or none, and one without depth), not for
+      `.rtabmap/rover.db.from_1209_seg1_base` (294 nodes, 71 m) and
+      `.rtabmap/jetson_sync/rover_cuvslam_20260427_1044.db` (89 nodes, 28.5 m): one room, 2026-04-27, 1.5 h
+      apart, colour and depth both 640 x 480. The second localized in the first with `RGBD/OptimizeMaxError`
+      5: 0 of 89 with the recipe as it is; 14 of 89 with `Reg/Strategy` 0 (the second file has no scans); 18
+      of 89 with that and the first file's vocabulary built again from its images (both files have none:
+      `Word` has 0 rows), 11 of them recognised (loop), 7 near the estimate (proximity), the first at the
+      fourth frame after 0.8 m. Neighbouring matches against the recorded odometry between them (17 steps):
+      median 0.083 m and 1.1 deg, largest 0.45 m and 8.0 deg, none beyond 0.5 m or 25 deg. No true pose, not
+      the hall, camera exposure unknown. Files: `artifacts/ai/all-open-0102/wp8/offline_2_10/`.
 - [x] 2.11 Carried cases without a global source, as the baseline this change is measured against (from the carried study, `artifacts/ai/marker-free-start/carried_study/`, which was synthetic): start with `--course-start pose:` at X and the rover at Y for start / check_one_a (2.40 m along), start / check_blind (turned round), park_P1 / park_P2 (next bay), route node 214 / 169 (opposite heading), stop_J2 / goal_cross (0.50 m along, driven off after 3 s); one run each (3 until 2026-12-29, the lead's count, cut as in 2.3). Report the time to a confirmation, the metres to its take-back, and how far a lane goal sent meanwhile drives before it stops.
   - 2026-12-29, `carried <case> --runs 1`, five sessions (21:30 to 21:43, PX4's speed and rate mode, rover profile, markers and plates off, each scenario PASS, real-time factors 0.50 to 0.86, tree bc40371 with uncommitted records; `artifacts/ai/add-global-course-start/carried_<case>_20261229_21*/`). Without a global source the lane lines confirm a wrong position wherever the lines look the same:
 
@@ -98,31 +111,63 @@ with the command, the drive mode and the speed profile.
 - [ ] 2.12 (added 2026-12-29, from 2.1) A rover that stops where the lane fit cannot fix its place along the lane loses "position confirmed" for about a second, and a lane goal under way then is aborted with 91: the cause in the lane localizer (why the fit lies 0.15 to 0.46 m off along the lane there, from a frame dump and its replay), whether other stopping places do the same, and what follows for a start from a global position. The lane localizer is the real rover's: a change to it is its own decision. Evidence so far under 2.1; add-sim-speed-rate-drive 5.3d may be the same loss.
   - 2026-12-29, a second place where refused lane frames take the state back: both race laps of the suite and one recorded lap (add-bay-parking 8.1 has the numbers; `artifacts/ai/open-tasks-sim/night/R1.*`, bag `night/bag_race`). There 22 of the 29 refused frames had too few points on a line (43 to 59 % against 60 %) and 7 a correction above the limit, all while driving, and the lap lost the state at the same place in both runs of `race_lap_original` (within 0.03 m). A frame dump of such a lap belongs to this task.
   - 2026-12-29, later the same night: the race laps lost the state because their sessions ran without the course markers (the runner's start; fixed in `run_scenario.sh`, add-bay-parking 8.1 has the comparison). With the markers one lap of `race_lap_original` passed with 924 of 924 samples confirmed, although the lane localizer refused 47 of its 868 frames, all for a correction above its limit (`artifacts/ai/open-tasks-sim/night/R2.*`, bag `night/bag_race_markers`; PX4's speed and rate mode, race profile, real-time factor 0.28). Read from the code: the start mode decides this, not where the position came from. In a session that starts from the markers the course localizer does not count refused lane frames (`robot_bringup.launch.py` sets `lane_status_topic` for the other start modes only), so five refused frames in a row do not take the state back; it is still taken back after 4 m of driving without an accepted lane pose or a marker fit, at sigma across above 0.08 m, or after 2 s without a lane frame or a marker fit, and seven laps with markers in December ended that way (list in add-bay-parking 8.1). So the race laps no longer wait for this task. What stays here: why the lane localizer refuses frames while the rover drives a race lap, and that a start from a place or a pose (the hall, and a start from a global position) counts every refused frame.
-- [ ] 2.9 Only if O1 asks for it, or 2.3 or 2.4 miss the bar: the same poses with AMCL on the simulated `/rplidar/scan` and a grid from 2.1, same report.
+- [x] 2.9 Only if O1 asks for it, or 2.3 or 2.4 miss the bar: the same poses with AMCL on the simulated `/rplidar/scan` and a grid from 2.1, same report.
+      2027-01-02, closed, not run: its condition is not met. O1 was not decided (the change stops), and 2.3
+      and 2.4 gave no false place (for the draft bar of 60 trials they are inconclusive, not missed).
 
 ## 3. Decision
 
-- [ ] 3.1 The results in design.md, with what they do not show. The user decides O1 to O6, or stops the change here. "Not good enough" is a valid end.
+- [x] 3.1 The results in design.md, with what they do not show. The user decides O1 to O6, or stops the change here. "Not good enough" is a valid end.
   - 2026-12-29: the results and what they do not show are in design.md, "Probe results". Open: the user's decision on O1 to O6. 2.9 (AMCL) was not started: it waits for O1, and 2.3 and 2.4 gave no false place.
-- [ ] 3.2 N, the sigmas and the limits taken from 2.2 to 2.4 with the reasoning; the `slam` delta and the changed "Course position states" requirement written; `openspec validate add-global-course-start --strict` passes.
+      2027-01-02: the results are in design.md and the decision is to stop the change here: parked, not
+      ready (design.md, "Stopped 2027-01-02"). It was taken on 2027-01-02 under the owner's instruction of
+      that day to settle the open decisions; the owner can reverse it. O1 to O6 stay as starting points.
+- [x] 3.2 N, the sigmas and the limits taken from 2.2 to 2.4 with the reasoning; the `slam` delta and the changed "Course position states" requirement written; `openspec validate add-global-course-start --strict` passes.
+      2027-01-02, closed by decision: not done, the change is stopped.
+      Not written: N, the sigmas and limits (the probes give no N: a standing rover gives one match), the
+      `slam` delta and the changed "Course position states" requirement.
 
 ## 4. Build
 
-- [ ] 4.1 Alignment file: write, read, checks (course, lane map hash, database identity). Proof: gtests, a mismatch of each kind refused; package tests in the container.
-- [ ] 4.2 The gate (design D1), its logic without ROS types. Proof: gtests for each row of its table, one false position among good ones, a carried rover, a source that falls silent.
-- [ ] 4.3 RTAB-Map as O2 says; a saved map has its own path that no default wipes. Proof: a launch test, and a session that ends without `FAILED` with no FAIL in the doctor.
-- [ ] 4.4 Launch argument, off by default. Proof: a launch test that the default gives the same nodes and parameters as before.
+- [x] 4.1 Alignment file: write, read, checks (course, lane map hash, database identity). Proof: gtests, a mismatch of each kind refused; package tests in the container.
+      2027-01-02, closed by decision: not done, the change is stopped.
+      Not built: the alignment file, its reader and its checks (the probe tool fits one in Python only).
+- [x] 4.2 The gate (design D1), its logic without ROS types. Proof: gtests for each row of its table, one false position among good ones, a carried rover, a source that falls silent.
+      2027-01-02, closed by decision: not done, the change is stopped.
+      Not built: the gate and its tests.
+- [x] 4.3 RTAB-Map as O2 says; a saved map has its own path that no default wipes. Proof: a launch test, and a session that ends without `FAILED` with no FAIL in the doctor.
+      2027-01-02, closed by decision: not done, the change is stopped.
+      Not built: RTAB-Map localizing on a course and a saved map path of its own in the bringup and the units.
+- [x] 4.4 Launch argument, off by default. Proof: a launch test that the default gives the same nodes and parameters as before.
+      2027-01-02, closed by decision: not done, the change is stopped.
+      Not built: the launch argument for the global course start.
 
 ## 5. Proof in the simulator (PX4's speed and rate mode)
 
-- [ ] 5.1 Cold start: no pose file, no place, at the poses of 2.3: ends confirmed at the right place, or not confirmed. Never confirmed at a wrong place. Counts per pose.
-- [ ] 5.2 Carried: spawned at one straight, `--course-start place:` on the other, standing: the wrong confirmation is taken back; time and what the status said.
-- [ ] 5.3 Not disturbed: `scripts/run_scenario.sh lane_keep_lap` (speed profile rover) and `pass_box_on_arc` (speed profile sim) with the option on: PASS, and no confirmation taken back.
-- [ ] 5.4 Option off: the same two scenarios PASS, the doctor shows no FAIL.
-- [ ] 5.5 An agent that has not seen the work reviews the diff against this list.
+- [x] 5.1 Cold start: no pose file, no place, at the poses of 2.3: ends confirmed at the right place, or not confirmed. Never confirmed at a wrong place. Counts per pose.
+      2027-01-02, closed by decision: not done, the change is stopped.
+      Not built: a cold start through the gate, so nothing to run.
+- [x] 5.2 Carried: spawned at one straight, `--course-start place:` on the other, standing: the wrong confirmation is taken back; time and what the status said.
+      2027-01-02, closed by decision: not done, the change is stopped.
+      Not built: the gate that would take a wrong confirmation back, so nothing to run.
+- [x] 5.3 Not disturbed: `scripts/run_scenario.sh lane_keep_lap` (speed profile rover) and `pass_box_on_arc` (speed profile sim) with the option on: PASS, and no confirmation taken back.
+      2027-01-02, closed by decision: not done, the change is stopped.
+      Not built: the option, so no run with it on.
+- [x] 5.4 Option off: the same two scenarios PASS, the doctor shows no FAIL.
+      2027-01-02, closed by decision: not done, the change is stopped.
+      Not built: the option, so there is no change of the default to prove.
+- [x] 5.5 An agent that has not seen the work reviews the diff against this list.
+      2027-01-02, closed by decision: not done, the change is stopped.
+      Not built: there is no build to review.
 
 ## 6. The real rover (ask first, every time; not tested on the rover)
 
-- [ ] 6.1 Ask first. A mapping drive in the real hall, by hand, database kept under its own path.
-- [ ] 6.2 Ask first. Standing, not armed (`--no-activate`): 2.3 at taped places, on the same day and on another day. CPU, memory and temperature of the Jetson with the choice of O2.
-- [ ] 6.3 Ask first. Carried while switched off, to a look-alike place.
+- [x] 6.1 Ask first. A mapping drive in the real hall, by hand, database kept under its own path.
+      2027-01-02, closed by decision, not done: nothing was built that owes a check on the rover.
+      The mapping drive in the real room is a condition for reopening (design.md).
+- [x] 6.2 Ask first. Standing, not armed (`--no-activate`): 2.3 at taped places, on the same day and on another day. CPU, memory and temperature of the Jetson with the choice of O2.
+      2027-01-02, closed by decision, not done: nothing was built that owes a check on the rover.
+      A standing match in the real room on another day is a condition for reopening (design.md).
+- [x] 6.3 Ask first. Carried while switched off, to a look-alike place.
+      2027-01-02, closed by decision, not done: nothing was built that owes a check on the rover.
+      It needs the gate, which is not built.

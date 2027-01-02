@@ -1,3 +1,10 @@
+**2027-01-02: this change is stopped and is not built** ("parked, not ready"; design.md, "Stopped
+2027-01-02", has the reasons and the conditions to reopen). The text below is the proposal as it was.
+What exists of it: the probe scripts (`scripts/global_start/`, tests in `scripts/tests/global_start/`)
+and options off by default for them: `--rtabmap-db`, `--rtabmap-localization` and `--marker-plates`
+of `scripts/start_sim_session.sh`, with the launch argument `course_marker_plates`. No global position
+enters the course localizer, and there is no alignment reader, no gate and no launch switch.
+
 ## Why
 
 Without markers the rover finds its place on the course only near a position it is given. The line

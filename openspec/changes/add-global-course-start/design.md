@@ -66,7 +66,7 @@ to 0.08 % and 0.06 % with the same correct shares (start design, phase G, "Synth
 | **Accuracy against 0.5 m / 25 deg** | hypothesis: inside, from the map's bend above | hypothesis: inside once converged | not measured; the search grid is as fine as the settings ask | millimetres to centimetres where the solution is unique |
 | **Look-alike places** | sees walls and objects, not only the road; hypothesis: tells the straights apart in the textured simulated hall; a bare real hall is harder | the hall is a rectangle with three pillars and four crates (`src/course_map/config/courses/hall.yaml:25-40`); half a turn about the hall's centre maps the walls onto themselves and only pillars and crates differ | at risk (code): the matching place nearest to the guess wins, not the best match in the map (see below) | **fails**: parallel straights, bays and dashes repeat |
 | **180 deg heading error** | an opposite view shows other walls: no match rather than a wrong one (hypothesis). The map then needs both directions | see the half turn above; the lidar sees all round | every heading is tried, 0 to 360 deg (`async_localizer.cpp:559`); whether an opposite view matches: as RTAB-Map (hypothesis) | **cannot tell** |
-| **Standing cold start** | open: needs a match from one view; the notes say several matches must agree before `map -> odom` is sent (`rtabmap_tuning.md:563-566`) | global start spreads particles and normally needs motion to converge (general) | **not as it is**: `LocalizeInMap` needs a guess pose (`cuvslam2.h:857`); a hall-wide radius round any guess is about 10 million probes with the settings of its own test (estimate below), time not measured | needs motion past a junction |
+| **Standing cold start** | open: needs a match from one view; the notes say several matches must agree before `map -> odom` is sent (`rtabmap_tuning.md:563-566`). Measured otherwise, 2027-01-02: `map -> odom` was corrected after one match ("Probe results") | global start spreads particles and normally needs motion to converge (general) | **not as it is**: `LocalizeInMap` needs a guess pose (`cuvslam2.h:857`); a hall-wide radius round any guess is about 10 million probes with the settings of its own test (estimate below), time not measured | needs motion past a junction |
 | **Work here** | alignment, gate node, database path and its protection | lidar on the rover, static map and its server, AMCL configuration, one owner for `map -> odom`, alignment, gate node | `cuvslam::Slam` in the wrapper (`SaveMap` `cuvslam2.h:840`, `LocalizeInMap` `:857`), a guess from elsewhere, alignment, gate node | a search over the course, several hypotheses carried while driving |
 | **Wired already** | localization mode, start script option | driver unit, robot frame, simulated scan (`gazebo_bringup.launch.py:129`); no AMCL configuration found, `nav2_map_server` is a dependency, `nav2_amcl` is not (`ackermann_nav2_bringup/package.xml`) | odometry only: the design says so (`archive/2026-04-12-add-cuvslam-vio/design.md:15`), and the wrapper uses `cuvslam::Odometry` (`cuvslam_odom_node.cpp:414`, `:488`) | search, matcher, tracker for a small window |
 
@@ -184,7 +184,7 @@ and stay confirmed all the way.
 | Global costmap: static layer on `/map` (`nav2_params.yaml:263`, `:290-292`) | The whole hall from the start, but as it was when mapped: a box moved since stays in it. The obstacle layer still marks what `/scan` sees (`:264-277`) |
 | Local costmap: frame `odom`, no static layer in use (`nav2_params.yaml:190`, `:208`) | Unchanged |
 | `map -> odom` | Jumps at a relocalization instead of drifting. The course position does not move: the filter holds `course -> odom` (`openspec/specs/course-localization/spec.md`, scenario "RTAB-Map corrects map -> odom"). Goals and plans held in `map` do move; lane goals are held in the route's frame (`navigate_to_pose_on_lanes_reversible.xml:84`) |
-| `map -> odom` before the first relocalization | **Measured 2026-12-29 (tasks.md 2.5): it is sent from the start, as if the rover stood where the last session ended; off by metres for a rover put elsewhere.** Before that, open: the notes say it comes only after matches agree (`rtabmap_tuning.md:563-566`) and that the last localization is stored for the next start (`:544-545`, `:577`). Either is a trap: none means no `course -> map`, also for a place start the lines have confirmed; one from the last session looks like a position and is not. The gate may only use an actual match, never TF |
+| `map -> odom` before the first relocalization | **Measured 2026-12-29 (tasks.md 2.5): it is sent from the start, as if the rover stood where the last session ended; off by metres for a rover put elsewhere.** Before that, open: the notes say it comes only after matches agree (`rtabmap_tuning.md:563-566`; not so in the probe, where it was corrected after one match, "Probe results") and that the last localization is stored for the next start (`:544-545`, `:577`). Either is a trap: none means no `course -> map`, also for a place start the lines have confirmed; one from the last session looks like a position and is not. The gate may only use an actual match, never TF |
 | Marker landmarks on `/labels` | Hypothesis: those stored in the database are reported without being seen, so with markers in use the localizer could take a fit from them. With `course_markers:=false` it has no subscription |
 | The rover's units | wait for `/map` after the start (`rover-slam.service.in:37`) and move the database away at the first start after power-on (`:35`, `slam_map.sh prepare`): both to be looked at |
 | New places | Not mapped. A second mapping drive extends the database |
@@ -283,6 +283,52 @@ What follows for the design:
   that stops where the lane fit cannot fix its place along the lane loses "confirmed" for about a
   second (tasks.md 2.1, 2.12). A drive that maps has to stay confirmed, so its route avoids that stop.
 
+### One match, then none while the rover stands (read from the probe records 2027-01-02)
+
+- In the 22 cold trials and the 3 moving trials that matched, no second match came in the updates that
+  followed, 4 or 5 of them, with the rover standing (`records.jsonl` in
+  `artifacts/ai/add-global-course-start/cold_*/` and `moving_*/`). In the run before the first match
+  with matches allowed, one match came at 1.0 s and none in the 13 updates after it
+  (`before_hall_c_20261229_214345/records.jsonl`).
+- `map -> odom` was corrected at 1.21 s, right after that one match (same file, `tf_map_odom`; one
+  case). So RTAB-Map does not wait for a second match before it sends the corrected transform.
+- It does call that match tentative: "Localization was good, but waiting for another one to be more
+  accurate" (11 times in the 11 trials that matched, `cold_hall_c_cold_20261229_210240/rtabmap.log`).
+- Why no second match comes is a hypothesis: RTAB-Map skips matching while the rover has moved less
+  than `RGBD/LinearUpdate` and `RGBD/AngularUpdate` (0.2 in the probes). A run with both at 0 was not
+  made.
+- What it means for D1: the gate waits for N positions in a row. With N of 2 or more it never fires
+  for a standing rover, neither at a cold start nor after a carry. With N of 1, one false match moves
+  the position, against the spec scenario "One false match".
+
+### The map file changes while RTAB-Map localizes
+
+In localization mode RTAB-Map still writes into its database (statistics, the last localization;
+`docs/architecture/rtabmap_tuning.md`, "What gets written in localization mode"; read, not measured
+here). So the "identity of the database" of D2 cannot be a hash of the file. The probes did not meet
+this: every trial ran on a fresh copy.
+
+### Real recordings, offline (tasks.md 2.10, 2027-01-02)
+
+One room, real camera, 2026-04-27: the frames of the 10:30 database (89, 28.5 m) localized in the
+12:11 database (294, 71 m), `rtabmap-reprocess` with `RGBD/OptimizeMaxError` 5, on the laptop. Not the
+hall, no painted lines, no true pose, camera exposure unknown. Files:
+`artifacts/ai/all-open-0102/wp8/offline_2_10/`.
+
+| Run | Localized | Recognised (loop) / near the estimate (proximity) |
+|---|---|---|
+| the recipe, the map file as it is | 0 of 89 | - |
+| with `Reg/Strategy` 0 (vision only) | 14 of 89 | 1 / 13 |
+| with `Reg/Strategy` 0, the map's vocabulary built again from its images | 18 of 89 | 11 / 7 |
+
+Both database files have no vocabulary (table `Word`: 0 rows), so the first run says nothing about
+RTAB-Map. In the last run the first match was the fourth frame, after 0.8 m. Between neighbouring
+matches, the motion in the map and the motion of the recorded odometry differ by 0.083 m and 1.1 deg
+in the median and by 0.45 m and 8.0 deg at most, over 0.53 m of driving in the median (2.8 m at
+most); none of the 17 steps is beyond 0.5 m or 25 deg. This is agreement with the odometry, not
+correctness. It shows that frames of another drive of a real room can be matched; it gives no rate of
+false places, nothing about a standing start and nothing about another day.
+
 What the results do not show:
 
 - The bar of O3. The 39 trials are of four kinds. For a standing start on a full map they are 24
@@ -295,23 +341,58 @@ What the results do not show:
 - A camera off the mapped line. Every pose stands on a lane the mapping drive drove, within the
   simulator's exact images and unchanged light. The simulated walls carry coloured shapes that are
   easy to recognise (above, "A trap in the simulator").
-- Another day, other light, moved objects, the real hall, the Jetson's load. The one offline
-  measurement on two real recordings did not run (tasks.md 2.10): the tool cannot reprocess
-  databases whose depth image is larger than the colour image, as the replay writes them.
+- Another day, other light, moved objects, the real hall, the Jetson's load. Of real data there is
+  one offline run in one room ("Real recordings, offline" above).
 - A map bent by more than the simulator's odometry bends it without the drift option, a map of
   several sessions, and D2's refusal of a map that does not belong to the course.
 - AMCL (2.9): not probed; it waits for O1.
 - Rates for the carried cases: one run each.
 
-## Open decisions (for the user)
+## Stopped 2027-01-02
+
+The change stops at tasks.md 3.1: nothing of tasks 4 to 6 is built. It is parked because it is not
+ready, not because RTAB-Map did badly: in the simulator it did well ("Probe results"). The decision was
+taken under the owner's instruction of 2027-01-02 to settle the open decisions; the owner can reverse
+it.
+
+Why:
+
+1. The real rover has no course. Neither the start scripts nor the units can give it one, and no lane
+   course has run on it (`openspec/rover-validation.md`). The change would give the operator nothing
+   today.
+2. The gate of D1 does not work as drawn for a standing rover: one match, then none.
+3. The bar of O3 is not met: 24 standing trials on a full map with 0 false places bound the rate at
+   about one in eight at 95 %; the draft asks for 0 false in 60.
+4. The evidence from a real room is weak: one room, offline, a minority of frames localized, no true
+   pose ("Real recordings, offline"; `rtabmap_tuning.md:734-741`).
+5. A wrong place that the lines confirm while the rover stands is caught by nothing before it drives.
+
+To reopen, all three:
+
+1. A real course exists and the rover confirms its place on it (`openspec/rover-validation.md`,
+   make-marker-free-start-default 6.1).
+2. A probe shows how a standing rover gets a second match (for example `RGBD/LinearUpdate` and
+   `RGBD/AngularUpdate` at 0), or the gate is redesigned for N of 1 and 60 standing trials give no
+   false place.
+3. A mapping drive and a standing match in the real room, on another day (ask first; it needs no new
+   code).
+
+## O1 to O6: starting points if reopened, not decisions
 
 - **O1. Source.** RTAB-Map first (draft); AMCL, which means fitting and running the lidar; or both probed
   side by side.
+  Start from: RTAB-Map, which needs no new sensor. AMCL was not probed.
 - **O2. RTAB-Map's role on a course.** (a) Localization replaces mapping. (b) A second instance beside
   the mapping one. (c) Mapping stays and only a start phase localizes, then switches.
+  Start from: (a), the fewest parts. (b) cost 858 MB more on the laptop; (c) was not probed.
 - **O3. The bar.** How many trials, how many false places (draft: 0 of 60 before anything is built), and
   how long a cold start may take.
+  Start from: 0 of 60 and 60 s, unchanged.
 - **O4. In `auto` or only when asked.** And if a valid pose file and the global position disagree: which
   one wins.
+  Start from: only when asked; on a disagreement the match is a prior (unconfirmed) and both places are
+  logged. Nothing was probed.
 - **O5. Carried while confirmed.** Take the confirmation back and stop (draft), or only warn.
+  Start from: take it back and stop. A standing rover gives one match only.
 - **O6. If a standing rover is not found.** Let it be driven by hand until it is, or name a place.
+  Start from: driven by hand.
