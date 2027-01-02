@@ -85,4 +85,6 @@ refused is held, and the two later losses come in the same frames.
 - **A rover carried along a straight stays confirmed**, before and after: nothing in view tells.
 - **The loss of add-sim-speed-rate-drive 5.3d is at another stop** (the place `start`), and its cause is open.
   The search is not refused there in 300 rendered views, before and after; the single fit was not tried.
-- Not run in the simulator yet, not tested on the rover.
+- **The simulator runs (tasks 4.1 to 4.4, 2027-01-02) show no loss that the rule cured.** The rule acted in
+  the mapping drive and nothing was lost, but the fits at the stop lay inside the limit that time.
+- Not tested on the rover.
