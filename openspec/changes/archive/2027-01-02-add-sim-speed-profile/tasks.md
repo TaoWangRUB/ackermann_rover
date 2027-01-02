@@ -127,7 +127,9 @@ On `main`. See
   3.6 and 4.5 cm at the rover's 100 ms (design S14; its session notes are not in the repository),
   12 to 31 mm apart (computed). Since 2026-12-12 the laps at the two timings are close. With
   `add-sim-speed-rate-drive` D12: 0.022 to 0.026 m in five laps at the simulator's own timing,
-  0.023 and 0.024 m at the rover's (`log/scenario_checks/fffb_sim/summary.md`, not in git). With
+  0.023 and 0.024 m at the rover's (`log/scenario_checks/fffb_sim/summary.md`, not in git; these
+  laps and the next: `lane_keep_lap` at the simulator's speed profile, PX4's speed and rate
+  mode). With
   D13's `RO_YAW_RATE_P` 0.02: 0.023 to 0.026 m in five laps at its own timing, 0.020 to 0.023 m
   in four at the rover's (`log/scenario_checks/servo/NOTES.md`, not in git). About 3 mm is left
   (computed), in the same direction and within the scatter of the laps. The factor that holds,

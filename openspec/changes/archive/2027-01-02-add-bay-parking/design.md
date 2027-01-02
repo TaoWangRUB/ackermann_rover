@@ -198,8 +198,9 @@ factor is the run's own; `artifacts/ai/close-open-tasks/bay/sim/`):
 So the change is not done: items 4 (the perpendicular bay) and 5 fail, item 6 is not run. The open
 choices are in tasks.md 7.1.
 (As of 2026-12-26. Since then: `park_and_leave` 3 of 3 PASS (tasks.md 7.1), `park_beside_parked`
-asks for the refusal (the user's decision, 2026-12-29), `--all` was run (8.1). tasks.md 2.1 and
-2.2 were closed by decision on 2027-01-02; open are 1.4, 8.1 and 8.4.)
+asks for the refusal (the user's decision, 2026-12-29), `--all` was run (8.1). On 2027-01-02
+tasks.md 1.4, 2.1, 2.2 and 8.1 were closed by decision and 8.4 with its three fixes; no box is
+open.)
 
 As built (2026-12-28; unit tests and desk checks at that date, the simulator runs since are in
 tasks.md 6.4 and 7.1; numbers and scripts in
@@ -827,9 +828,15 @@ requires, when the files are written.
   steering angle on two separated front wheels (0.500 m with both wheels on the centre line,
   one probe, 2027-01-02); the rest is not explained. Measured on six recorded ways out: the
   outline stayed inside the own lane and the bay out of A2, by 0.9 mm at least, and crossed the
-  edge on the forward part out of P1 in four, by up to 3.6 mm. The model is left as it is. This
-  is a limit of the simulator and says nothing about the rover, whose steering linkage is not
-  measured.
+  edge on the forward part out of P1 in four, by up to 3.6 mm. The probe and the six runs were
+  driven in PX4's speed and rate mode at the simulator's speed profile. The model is left as it
+  is. This is a limit of the simulator and says nothing about the rover, whose steering linkage
+  is not measured.
+- **The planned path has a little less room than the requirement's 0.01 m.** The generator
+  checks the outline at points 0.03 m apart. Sampled every 1 mm, the five recorded plans out of
+  A2 have 1.0 to 1.4 mm less room between two points, 9.6 mm at the least; the five out of P1
+  show no difference. The plan's log line says up to 4.5 mm more than that sampling finds, and
+  the rest of the difference is not traced (tasks.md 1.4).
 
 ## Open points (for the lead)
 

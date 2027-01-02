@@ -266,6 +266,9 @@ and the braking phase: 0 of 6 (contact or about 0 m). No line in 3 laps, `follow
     each time. With the rule off on the same scans: 1.58 to 2.08 m ahead, with the approach speed
     off (0.13 to 0.25 m/s for 0.15). Test `DISABLED_WalkerBehindAPoleNearerTheLaneGetsALineInTime`
     (bound 1.5 m, that of the parked-van test); the rule and its constants are unchanged.
+  - Measured again 2026-12-28 (`artifacts/ai/open-tasks-sim/wp1d/3_4_options.log`, window 0.35,
+    period 0.05): the pole 0.8 / 0.7 / 0.6 / 0.5 m before the walker: the line 1.30 / 1.22 /
+    1.02 / 0.76 m ahead, late; 0.4 m before: 1.99 m ahead, as without the pole.
   - Inside of the r 2.2 m curve at 2.0 m/s: the rule does not hide the walker, line 1.54 m ahead
     or more (test `WalkerInsideTheCurveGetsALineInTime`, margin 0.04 m). In the r 1.8 m curve at
     1.34 m/s the line comes 0.89 m ahead, with the rule on or off: the camera's field, not the

@@ -949,7 +949,9 @@ From where the rover stands after the hand-over the stack SHALL plan one path to
 pose with a geometric generator of straights and arcs of 0.45 m radius: forward into a
 perpendicular bay, with at most one reverse arc before the forward part; in reverse into a
 parallel bay, with a forward straight of at most 0.30 m after it. The rover's outline SHALL stay at
-least 0.01 m inside the region made of the own lane and the bay along the whole path. Before the
+least 0.01 m inside the region made of the own lane and the bay along the whole path; the generator
+checks this at outline points 0.03 m apart, and between two points the outline was up to 1.4 mm
+nearer in ten recorded plans (9.6 mm at the least). Before the
 rover leaves the lane the whole path SHALL be checked against the global costmap (Nav2's
 `IsPathValid`). The plan SHALL NOT be computed again while it is being driven. Without such a path,
 or with an obstacle on it, the rover SHALL NOT leave the lane, and the goal's result SHALL carry

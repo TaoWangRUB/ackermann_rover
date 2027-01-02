@@ -103,14 +103,15 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       0.099 m. The other half is there with a single line of front wheels too and is not
       explained (`artifacts/ai/all-open-0102/wp15/run_probe.md`, `R_y0_r2.probe.txt`).
       What the wide arc costs, measured on the recorded ways out of six `park_and_leave` runs
-      (Gazebo's pose of base_link, the outline sampled every 1 mm,
-      `artifacts/ai/all-open-0102/wp15/outline_excursion.out`): backing out of A2 the driven
+      (PX4's speed and rate mode, the simulator's speed profile; Gazebo's pose of base_link, the
+      outline sampled every 1 mm, `artifacts/ai/all-open-0102/wp15/outline_excursion.out`): backing out of A2 the driven
       outline stayed inside the own lane and the bay in 6 of 6, by 0.9 mm at least; on the
       forward part out of P1 it crossed the edge in 4 of 6, by up to 3.6 mm and for about
       0.07 s. Found beside it: along the planned path the outline has less room than the plan's
-      log line says, by up to 4.4 mm out of A2 (9.6 mm where the line says 14, which is 0.4 mm
-      under the 10 mm the requirement asks of the path). 1 mm of that is the generator's outline
-      sampling of 0.03 m; the rest is not traced.
+      log line says, by up to 4.5 mm out of A2 (10.5 mm where the line says 15). The least is
+      9.6 mm where the line says 14, which is 0.4 mm under the 10 mm the requirement asks of the
+      path. 1.0 to 1.4 mm of that is the generator's outline sampling of 0.03 m
+      (`artifacts/ai/all-open-0102/wp15/sampling_check.out`); the rest is not traced.
       2027-01-02, closed by decision: the model stays as it is, and the wide reverse arc is a
       recorded limit of the simulator's model (design.md, Risks). Why: two wheel angles in the
       model would move the measured numbers of every scenario for a linkage that is not
