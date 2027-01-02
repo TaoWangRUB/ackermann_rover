@@ -571,3 +571,29 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       manual only when the lead says so.
       Done 2026-12-26: add-driving-scenarios design, "Bay parking scenarios (2026-12-26)"; the
       README table has the four new rows. The user manual is not touched.
+- [ ] 8.4 Three findings of the review of pull request 45 (2027-01-01), recorded here so that they
+      are settled before `bay_parking` is switched on on a rover. None is fixed: bay parking is
+      off unless a start asks for it, and no rover start does.
+      - The costmap read (`bay_parking_nodes.cpp`, `BayParkingBase::pathCheck`; the same reader
+        serves `OncomingLaneFree`). The grid comes through Nav2's `get_costmap` service. The
+        review read in the source of Nav2 1.3.11 that its callback
+        (`Costmap2DPublisher::costmap_service_callback`) copies the cells without the costmap's
+        mutex, while an update holds the mutex, clears the window and lets the layers write
+        again (not read again for this note). A read in between can miss obstacles, so the
+        room rule can pass a path it should refuse. `IsPathValid` and ParkPath's own collision
+        check still run, so the result would be a stop in the bay's mouth, not a contact. How
+        often a read falls into an update is not measured. Ways out: read twice, a few tens of
+        milliseconds apart, and take a cell as an obstacle when either read has it; or accept
+        it and name the cause at the read.
+      - The yaw rate of the park path controller (`park_path_controller.hpp`,
+        `yawRateAtSpeed`) follows the measured speed, and a measured speed of 0 gives a yaw
+        rate of 0 (read from the code). If odometry stopped coming while the rover stood, the
+        command would be `desired_linear_vel` (0.30 m/s) straight ahead, while the collision
+        check looked along the arc. The controller server should abort on the old transform,
+        and the collision monitor is behind it; neither is shown for this case. One way: use
+        the commanded speed when the measured one stays 0 for about a second of forward
+        commands.
+      - The costmap services are named absolutely in the parking tree and in the nodes'
+        defaults (`/local_costmap/get_costmap`, `/global_costmap/get_costmap`). With a
+        namespace on Nav2 every perpendicular parking goal would be refused with 94 after the
+        1 s wait. It fails safe, and no session uses a namespace today.

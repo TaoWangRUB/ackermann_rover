@@ -91,22 +91,23 @@ bool RunOutWatch::project(double x, double y, double * s, double * d) const
       continue;
     }
     const double u = ((x - r[i].x) * vx + (y - r[i].y) * vy) / l2;
-    // Beyond the ends of the reference the end segment is left out. With three stations or more
-    // the segment beside it then takes the point, held at its end: a point behind base_link gets
-    // the second station, one beyond the path's end the last but one (its distance is still that
-    // from the line). Only a reference of two stations returns false. evaluate() uses no track
-    // whose last place is at most the footprint's front ahead; the crossing objects ask
-    // behindBase().
-    if ((i == 0 && u < 0.0) || (i + 2 == r.size() && u > 1.0)) {
+    // Before the reference's start the first segment is left out. With three stations or more the
+    // segment after it then takes the point, held at its start: a point behind base_link gets the
+    // second station (its distance is still that from the line). Only a reference of two stations
+    // returns false. evaluate() uses no track whose last place is at most the footprint's front
+    // ahead; the crossing objects ask behindBase(). Beyond the reference's end the last segment is
+    // carried on: the point is as near to it as to its end, its station lies past the end.
+    if (i == 0 && u < 0.0) {
       continue;
     }
+    const bool beyond = i + 2 == r.size() && u > 1.0;
     const double uc = std::clamp(u, 0.0, 1.0);
     const double px = r[i].x + uc * vx;
     const double py = r[i].y + uc * vy;
     const double dist2 = (x - px) * (x - px) + (y - py) * (y - py);
     if (dist2 < best) {
       best = dist2;
-      *s = r[i].s + uc * (r[i + 1].s - r[i].s);
+      *s = r[i].s + (beyond ? u : uc) * (r[i + 1].s - r[i].s);
       *d = cross(vx, vy, x - r[i].x, y - r[i].y) / std::sqrt(l2);
       found = true;
     }
@@ -135,7 +136,8 @@ void RunOutWatch::pointAt(double s, Point2 * p, Point2 * n) const
     ++i;
   }
   const double ds = r[i + 1].s - r[i].s;
-  const double u = ds > 1e-12 ? std::clamp((s - r[i].s) / ds, 0.0, 1.0) : 0.0;
+  // Above 1 only past the last station: the last segment carried on, as in project().
+  const double u = ds > 1e-12 ? std::max(0.0, (s - r[i].s) / ds) : 0.0;
   const double vx = r[i + 1].x - r[i].x;
   const double vy = r[i + 1].y - r[i].y;
   const double l = std::max(1e-12, std::hypot(vx, vy));
@@ -228,7 +230,7 @@ void RunOutWatch::addScan(double t, double sx, double sy, double syaw, const Sca
     }
     const double ad = std::fabs(d);
     if (follow && ad <= c_.road_half_width) {
-      road_hits.push_back(RoadHit{{x, y}, d});
+      road_hits.push_back(RoadHit{{x, y}, d, k, r});
     }
     if (s <= s_front) {
       continue;
@@ -261,7 +263,7 @@ void RunOutWatch::addScan(double t, double sx, double sy, double syaw, const Sca
   }
   finish();
   if (follow) {
-    followCrossers(t, road_hits);
+    followCrossers(t, road_hits, hides);
   }
 
   // Each group continues the nearest track not yet continued by this scan, or starts one.
@@ -388,13 +390,28 @@ RunOutEvents RunOutWatch::evaluate(double t_now)
         it->track = tr.id;
         it->t_set = t_now;
       }
+      // The line lies at the place, the hit nearest to the lane, which can be anywhere along the
+      // object's side; the stop margin and the rover's further way cover that. Beyond the
+      // reference's end there is no further way: there it lies at the object's front towards the
+      // rover, the nearest of the kept ones (close to the object the camera's field loses the front
+      // before the rest). The tests above keep the place's station: with the front's, an object
+      // could fail them (ahead, passing) and set no line.
+      double s_line = s_obj;
+      if (s_obj > c_.reference.back().s) {
+        for (const auto & q : tr.places) {
+          double s = 0.0, d = 0.0;
+          if (project(q.fx, q.fy, &s, &d)) {
+            s_line = std::min(s_line, s);
+          }
+        }
+      }
       Point2 p, nrm;
-      pointAt(s_obj, &p, &nrm);
+      pointAt(s_line, &p, &nrm);
       const double w = c_.road_half_width;
       it->a = {p.x + w * nrm.x, p.y + w * nrm.y};
       it->b = {p.x - w * nrm.x, p.y - w * nrm.y};
-      it->s = s_obj;
-      it->ahead_m = ahead;
+      it->s = s_line;
+      it->ahead_m = s_line - c_.s_base;
       it->gap_m = gap_now;
       it->approach_mps = approach;
       it->entry_s = entry;
@@ -448,10 +465,12 @@ void RunOutWatch::startCrosser(const Place & at, double speed_mps)
   x.speed_mps = speed_mps;
   x.t_seen = x.t_moving = at.t;
   crossers_.push_back(x);
-  crosser_extents_.push_back({Extent{at.t, {at.x, at.y}, {at.x, at.y}}});
+  crosser_extents_.push_back({Extent{at.t, {at.x, at.y}, {at.x, at.y}, true}});
 }
 
-void RunOutWatch::followCrossers(double t, const std::vector<RoadHit> & hits)
+void RunOutWatch::followCrossers(
+  double t, const std::vector<RoadHit> & hits,
+  const std::function<bool(std::size_t, bool, double)> & hides)
 {
   for (std::size_t i = 0; i < crossers_.size(); ++i) {
     auto & extents = crosser_extents_[i];
@@ -492,11 +511,25 @@ void RunOutWatch::followCrossers(double t, const std::vector<RoadHit> & hits)
           best = dist;
           seen = Extent{t, hits[right].p, hits[left].p};
           found = true;
+          // An end is cut off where the group's first or last hit in the scan is (about) that end
+          // and something hides what is beside it (the rule of the tracks' groups in addScan).
+          const double tol = p_.edge_tolerance_m;
+          for (const bool first : {true, false}) {
+            const RoadHit & end = hits[first ? a : b - 1];
+            if (hides(end.k, first, end.r)) {
+              seen.right_cut = seen.right_cut || end.d < hits[right].d + tol;
+              seen.left_cut = seen.left_cut || end.d > hits[left].d - tol;
+            }
+          }
         }
       }
       a = b;
     }
     if (found) {
+      // Out of sight for longer than the window it was not seen to stand: that time does not count.
+      if (t - last.t > p_.window_s + 1e-9) {
+        crossers_[i].t_moving += t - last.t;
+      }
       extents.push_back(seen);
       while (extents.front().t < t - p_.window_s - 1e-9) {
         extents.pop_front();
@@ -521,6 +554,12 @@ void RunOutWatch::evaluateCrossers(double t_now)
     std::vector<std::pair<double, double>> td;
     td.reserve(extents.size());
     bool on_reference = false;
+    // An end that the scan cut off moves with the cut, not with the object: when that happened to
+    // one of them within the window, the other one alone gives the speed.
+    const bool right_cut = std::any_of(extents.begin(), extents.end(),
+        [](const Extent & e) {return e.right_cut;});
+    const bool left_cut = std::any_of(extents.begin(), extents.end(),
+        [](const Extent & e) {return e.left_cut;});
     for (const auto & e : extents) {
       double s0 = 0.0, d0 = 0.0, s1 = 0.0, d1 = 0.0;
       on_reference = project(e.right.x, e.right.y, &s0, &d0) &&
@@ -528,10 +567,14 @@ void RunOutWatch::evaluateCrossers(double t_now)
       if (!on_reference) {
         continue;
       }
-      td.push_back({e.t, 0.5 * (d0 + d1)});
-      n += 1.0;
-      st += e.t;
-      sd += td.back().second;
+      // The seed is a point, not its width: in the fit, the step to the middle of the first width
+      // seen would read as a motion.
+      if (!e.seed) {
+        td.push_back({e.t, left_cut == right_cut ? 0.5 * (d0 + d1) : left_cut ? d0 : d1});
+        n += 1.0;
+        st += e.t;
+        sd += td.back().second;
+      }
       x.s = 0.5 * (s0 + s1);
       x.d_right = std::min(d0, d1);
       x.d_left = std::max(d0, d1);

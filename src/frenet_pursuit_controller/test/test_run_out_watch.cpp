@@ -648,7 +648,13 @@ struct ByHand
     {
       const auto q = ref.at(station(ts));
       cam.scan(ts, Pose2{q.x, q.y, q.theta}, boxes(ts));
-      watch.addScan(ts, cam.sensor().x, cam.sensor().y, cam.sensor().yaw, cam.rays());
+      auto rays = cam.rays();
+      if (range_noise_m > 0.0) {
+        for (auto & r : rays.ranges) {
+          r += std::isfinite(r) ? static_cast<float>(range_noise_m * noise(rng)) : 0.0f;
+        }
+      }
+      watch.addScan(ts, cam.sensor().x, cam.sensor().y, cam.sensor().yaw, rays);
       t_newest_scan = ts;
     }
   }
@@ -664,6 +670,7 @@ struct ByHand
   bool oncoming{false};   ///< the cycle names the oncoming lane's side (left), as Case::oncoming
   double v{0.0};          ///< the rover's speed from t_go on
   double t_go{0.0};
+  double range_noise_m{0.0};   ///< as Case::range_noise_m
   double t_newest_scan{-1.0};
 
 private:
@@ -671,6 +678,8 @@ private:
   std::function<std::vector<obstacles::Rect>(double)> boxes;
   ReferenceLine ref;
   camera::CameraModel cam;
+  std::mt19937 rng{7};
+  std::normal_distribution<double> noise{0.0, 1.0};
   int next_scan{0};
 };
 
@@ -748,6 +757,40 @@ TEST(RunOutWatch, LineStaysForTheHoldAfterItsTrackLastQualified)
     EXPECT_GE(t_qualified, t_stop - period - 1e-9);
     EXPECT_TRUE(probed_before);
     EXPECT_TRUE(probed_after);
+  }
+}
+
+// Both ends of a stop line lie road_half_width from the lane centre, one on each side, at the
+// object's station: for the width without the oncoming lane (RunOutCycle's own) and for the hall's
+// with it, and with the walker on either side.
+TEST(RunOutWatch, StopLineReachesTheRoadsHalfWidthOnBothSides)
+{
+  for (const bool oncoming : {false, true}) {
+    for (const double side : {1.0, -1.0}) {
+      SCOPED_TRACE(testing::Message() << "oncoming " << oncoming << " side " << side);
+      const auto w = walker(5.0, 0.233, 0.15);
+      ByHand h(3.0, [w, side](double t) {
+          auto b = w(t);
+          b[0].cy *= side;
+          return b;
+        });
+      h.oncoming = oncoming;
+      const double half = oncoming ? 1.5 * 0.40 + 0.02 : RunOutCycle{}.road_half_width;
+      int lines = 0;
+      for (int n = 0; n * 0.05 <= 1.0; ++n) {
+        h.cycle(n * 0.05);
+        for (const auto & l : h.watch.lines()) {
+          ++lines;
+          // The lane runs along x at y 0.
+          EXPECT_NEAR(l.a.y, half, 1e-9);
+          EXPECT_NEAR(l.b.y, -half, 1e-9);
+          EXPECT_NEAR(l.a.x, l.s, 1e-9);
+          EXPECT_NEAR(l.b.x, l.s, 1e-9);
+          EXPECT_NEAR(l.s, 5.0, 0.06);
+        }
+      }
+      EXPECT_GE(lines, 1);
+    }
   }
 }
 
@@ -1175,13 +1218,13 @@ namespace
 {
 
 /// A walker's 0.10 m box at x, its centre from y0 at u (left positive) until t_stop, then from
-/// t_on on.
+/// t_on on; wide: its size across the lane.
 std::function<std::vector<obstacles::Rect>(double)> crossingWalker(
-  double x, double y0, double u, double t_stop = 1e9, double t_on = 1e9)
+  double x, double y0, double u, double t_stop = 1e9, double t_on = 1e9, double wide = 0.10)
 {
   return [=](double t) {
            const double moved = u * (std::min(t, t_stop) + std::max(0.0, t - t_on));
-           return std::vector<obstacles::Rect>{obstacles::box(x, y0 + moved, 0.0, 0.10, 0.10)};
+           return std::vector<obstacles::Rect>{obstacles::box(x, y0 + moved, 0.0, 0.10, wide)};
          };
 }
 
@@ -1219,21 +1262,41 @@ void printHeld(const std::string & what, const std::vector<std::pair<double, dou
 // From the right, 0.15 m/s: held without a break from before it is in the band until its rear has
 // left the road on the far side (y 0.67), 1.2 m ahead (in the camera's view all the way) and 0.6 m
 // ahead (it leaves the view on the left with the rear still in the oncoming lane: carried on at
-// its speed).
+// its speed). Also 0.20 and 0.30 m wide, the near face from the same place (0.37 m right of the
+// lane centre): the first thing known of a crossing object is a point, the track's place, and its
+// visible width comes with the next scan. Taken into the speed, that step of its middle by half the
+// width read as moving away, and the object was dropped for a cycle or more again and again in its
+// first 1.3 to 2.2 s (until 2027-01-01: the two cases 1.2 m ahead marked "gaps"). At 0.10 m/s the
+// hold may end up to horizon_s late: while the road's edge cuts the far side off, the middle of the
+// rest moves at half the speed and counts as standing.
 TEST(RunOutWatchCrossing, WalkerFromTheRightHoldsAPassUntilItHasLeftTheRoad)
 {
-  for (const double ahead : {1.2, 0.6}) {
-    ByHand h(3.0, crossingWalker(3.0 + ahead, -0.42, 0.15));
+  struct S
+  {
+    double wide;
+    double u;
+    double ahead;
+    double late;   ///< the hold ends at most this long after it has left the road
+  };
+  const double horizon = RunOutWatch().params().horizon_s;
+  for (const S & sc : {S{0.10, 0.15, 1.2, 1.0}, S{0.10, 0.15, 0.6, 1.0},
+      S{0.20, 0.15, 1.2, 1.0}, S{0.20, 0.15, 0.6, 1.0}, S{0.20, 0.10, 1.2, horizon + 0.1},   // gaps
+      S{0.30, 0.15, 1.2, 1.0}, S{0.30, 0.15, 0.6, 1.0}})   // gaps at 1.2 m
+  {
+    ByHand h(3.0, crossingWalker(3.0 + sc.ahead, -0.37 - 0.5 * sc.wide, sc.u, 1e9, 1e9, sc.wide));
     h.oncoming = true;
-    const auto held = heldStretches(h, 12.0);
-    printHeld("walker from the right, " + std::to_string(ahead) + " m ahead", held);
-    SCOPED_TRACE(ahead);
+    const double t_band = (0.37 - kFp.half_width) / sc.u;
+    const double t_left = (0.37 + 0.62 + sc.wide) / sc.u;
+    const auto held = heldStretches(h, std::max(12.0, t_left + 4.0));
+    char label[96];
+    std::snprintf(label, sizeof(label), "walker from the right, %.2f m wide, %.2f m/s, %.1f m "
+      "ahead", sc.wide, sc.u, sc.ahead);
+    printHeld(label, held);
+    SCOPED_TRACE(label);
     ASSERT_EQ(held.size(), 1u);
-    const double t_band = (0.42 - 0.05 - kFp.half_width) / 0.15;
-    const double t_left = (0.42 + 0.62 + 0.05) / 0.15;
     EXPECT_LT(held[0].first, t_band);
     EXPECT_GE(held[0].second, t_left - 0.10);
-    EXPECT_LE(held[0].second, t_left + 1.0);
+    EXPECT_LE(held[0].second, t_left + sc.late);
   }
 }
 
@@ -1386,14 +1449,13 @@ TEST(RunOutWatch, PassedObjectSetsNoLineOrStrip)
   }
 }
 
-// FINDING (2026-12-28, DISABLED, not built): an object beyond the path's end. project() puts it on
-// the last station but one, so a walker that comes in beyond the end gets its stop line 0.05 m
-// before the end, wherever it is (seen up to about 0.5 m beyond: the box of beginCycle). The rover
-// then stops short of its goal for a walker the footprint at the goal would not reach, until the
-// line is gone. Asked for here: the footprint at the path's end is free of the line when the
-// walker's near face lies beyond it, and touches it when the walker comes in before its front. A
-// fix: carry the last segment on in project() and in pointAt().
-TEST(RunOutWatch, DISABLED_WalkerBeyondThePathsEndDoesNotStopTheRoverShortOfIt)
+// An object beyond the path's end (seen up to about 0.5 m beyond: the box of beginCycle): project()
+// and pointAt() carry the last segment on, so a walker that comes in there gets its stop line where
+// it is. The footprint at the path's end is free of the line when the walker's near face lies
+// beyond it, and touches it when the walker comes in before its front. Until 2027-01-01 the line
+// lay on the last station but one, 0.05 m before the end, wherever the walker was, and the rover
+// stopped short of its goal (the finding of 2026-12-28).
+TEST(RunOutWatch, WalkerBeyondThePathsEndDoesNotStopTheRoverShortOfIt)
 {
   const double s_end = 12.0;
   for (const double beyond : {0.10, 0.25, 0.35, 0.45}) {
@@ -1412,6 +1474,96 @@ TEST(RunOutWatch, DISABLED_WalkerBeyondThePathsEndDoesNotStopTheRoverShortOfIt)
       "set %d, at s %.2f; the footprint at the path's end (front %.3f m) touches it: %d\n", beyond,
       s_end, lines, line_s, kFp.front, touches);
     EXPECT_EQ(touches, beyond < kFp.front);
+  }
+}
+
+// Beyond the path's end the line lies at the object's front towards the rover, not at its hit
+// nearest to the lane, which can be anywhere along its side up to the far corner: behind the goal
+// there is no further way on which the rover would still meet the line. Objects 0.10 to 0.30 m deep
+// come in with the near face before the front of the footprint at the path's end: that footprint
+// touches the line in every cycle with a line. With the near face beyond it: in none. Seen from 1.6
+// and 0.8 m before the end, without and with depth noise. (A line at the nearest hit left the goal
+// free in 23 of 23 cycles for an object 0.30 m deep, its near face 0.15 m beyond the end, seen from
+// 0.8 m: the review of 2027-01-02.)
+TEST(RunOutWatch, DeepObjectBeyondThePathsEndGetsItsLineAtItsFront)
+{
+  const double s_end = 12.0;
+  for (const double noise : {0.0, 0.005}) {
+    for (const double base : {10.4, 11.2}) {
+      for (const double deep : {0.10, 0.20, 0.30}) {
+        for (const double beyond : {0.10, 0.15, 0.25, 0.35, 0.45}) {
+          ByHand h(base, [&](double t) {
+              return std::vector<obstacles::Rect>{obstacles::box(s_end + beyond + 0.5 * deep,
+                -0.42 + 0.15 * t, 0.0, deep, 0.10)};
+            });
+          h.range_noise_m = noise;
+          int with_line = 0;
+          int touched = 0;
+          double s_min = std::numeric_limits<double>::infinity();
+          double s_max = -std::numeric_limits<double>::infinity();
+          for (int n = 0; n * 0.05 <= 3.0; ++n) {
+            h.cycle(n * 0.05);
+            if (h.watch.lines().empty()) {
+              continue;
+            }
+            ++with_line;
+            touched += h.watch.touches(camera::footprintPolygon(s_end, 0.0, 0.0)) ? 1 : 0;
+            for (const auto & l : h.watch.lines()) {
+              s_min = std::min(s_min, l.s);
+              s_max = std::max(s_max, l.s);
+            }
+          }
+          char label[128];
+          std::snprintf(label, sizeof(label), "%.2f m deep, near face %.2f m beyond the end, seen "
+            "from %.1f m before it, noise %.3f m", deep, beyond, s_end - base, noise);
+          std::printf("[run-out watch] %s: a line in %d cycles, the footprint at the end touches "
+            "it in %d, s %.2f-%.2f\n", label, with_line, touched, s_min, s_max);
+          SCOPED_TRACE(label);
+          EXPECT_GE(with_line, 10);
+          EXPECT_EQ(touched, beyond < kFp.front ? with_line : 0);
+          // The nearest of its noisy returns: at most 4 standard deviations before the face.
+          EXPECT_GE(s_min, s_end + beyond - 0.001 - 4.0 * noise);
+          EXPECT_LE(s_max, s_end + beyond + 0.01);
+        }
+      }
+    }
+  }
+}
+
+// The same while the rover drives up to it: the object's front (0.20 m beyond the end, 0.16 m deep)
+// leaves the camera's field before its far side does, which is then all that is seen of it. The
+// line stays at the front, where the footprint at the path's end touches it. With 5 mm of noise on
+// the ranges, without which the last scan's front alone would do here.
+TEST(RunOutWatch, LineBeyondThePathsEndStaysAtTheFrontWhenThatLeavesTheView)
+{
+  const double s_end = 12.0;
+  for (const double side : {1.0, -1.0}) {
+    for (const double y0 : {0.58, 0.62, 0.64, 0.66}) {
+      SCOPED_TRACE(testing::Message() << "side " << side << ", from " << y0 << " m");
+      ByHand h(10.40, [&](double t) {
+          return std::vector<obstacles::Rect>{obstacles::box(s_end + 0.28, side * (y0 - 0.30 * t),
+            0.0, 0.16, 0.06)};
+        });
+      h.v = 1.55;
+      h.range_noise_m = 0.005;
+      int with_line = 0;
+      int touched = 0;
+      double s_max = 0.0;
+      for (int n = 0; h.station(n * 0.05) < s_end - 0.1; ++n) {
+        h.cycle(n * 0.05);
+        for (const auto & l : h.watch.lines()) {
+          ++with_line;
+          touched += h.watch.touches(camera::footprintPolygon(s_end, 0.0, 0.0)) ? 1 : 0;
+          s_max = std::max(s_max, l.s);
+        }
+      }
+      std::printf("[run-out watch] driving up to an object beyond the end, %+.2f m from the lane "
+        "centre: a line in %d cycles, touched in %d, up to s %.2f\n", side * y0, with_line, touched,
+        s_max);
+      EXPECT_GE(with_line, 5);
+      EXPECT_EQ(touched, with_line);
+      EXPECT_LE(s_max, s_end + 0.22);
+    }
   }
 }
 
@@ -1525,10 +1677,8 @@ void expectHeldUntilOffTheRoad(
 }  // namespace
 
 // Slow walkers (0.07 to 0.15 m/s) that leave the camera's view on the far side with their rear
-// still on the road. While the field's edge cuts the front face off, the speed (the slope of the
-// middle of what is seen) is half the walker's, and below about 0.12 m/s it counts as standing; but
-// the scenarios' walker, a 0.10 m box, shows its side after that, all of which moves at the
-// walker's speed, and is carried on at that: held until it has left the road.
+// still on the road. The scenarios' walker, a 0.10 m box, shows its side last, all of which moves
+// at the walker's speed, and is carried on at that: held until it has left the road.
 TEST(RunOutWatchCrossing, SlowWalkerWithASideIsHeldUntilItHasLeftTheRoad)
 {
   for (const double ahead : {0.6, 0.9}) {
@@ -1540,16 +1690,16 @@ TEST(RunOutWatchCrossing, SlowWalkerWithASideIsHeldUntilItHasLeftTheRoad)
   }
 }
 
-// FINDING (2026-12-28, DISABLED, not built): the same without a side to see. A thin walker (0.02 m
-// deep) at the field's edge, or the 0.10 m walker behind a box in the own lane (0.20 m deep, its
-// edges 0.10 m either side of the lane centre): what is last seen of it is the front face being cut
-// off, so a walker below about 0.12 m/s counts as standing. Beyond the band it is dropped horizon_s
-// after its last scan, with its rear still on the road (thin, 0.07 m/s, 0.45 m ahead: 2.7 s early,
-// its rear at 0.43 m). Behind the box it has not reached the band's far side yet and holds nothing
-// from then on: at 0.07 to 0.10 m/s the hold ends with it at the band's near edge, 7.7 to 11.5 s
-// before it has left the road. At 0.12 and 0.15 m/s the hold never ends early, but up to 1.9 s
-// late.
-TEST(RunOutWatchCrossing, DISABLED_SlowWalkerWithoutASideIsHeldUntilItHasLeftTheRoad)
+// The same without a side to see: a thin walker (0.02 m deep) at the field's edge, or the 0.10 m
+// walker behind a box in the own lane (0.20 m deep, its edges 0.10 m either side of the lane
+// centre). What is last seen of it is the front face being cut off: its leading end stays at the
+// cut, and only the other end moves at the walker's speed. Until 2027-01-02 the middle of the two
+// gave the speed, half the walker's, and a walker below about 0.12 m/s counted as standing (the
+// finding of 2026-12-28): thin, the hold ended up to 2.7 s before it had left the road, behind the
+// box 7.7 to 11.5 s. Hidden for longer than hold_s it must not count as standing when it comes out
+// again either. The hold may end up to horizon_s late: where the road's edge cuts the leading end
+// off, the middle still gives the speed.
+TEST(RunOutWatchCrossing, SlowWalkerWithoutASideIsHeldUntilItHasLeftTheRoad)
 {
   for (const double ahead : {0.45, 0.6, 0.9}) {
     for (const double v : {0.0, 0.1}) {

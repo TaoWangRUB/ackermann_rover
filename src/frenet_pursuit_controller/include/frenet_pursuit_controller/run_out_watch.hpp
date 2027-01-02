@@ -49,8 +49,10 @@
 // - Entry time = the fitted gap now / approach speed; passing time = (the object's station - the
 //   rover's + the footprint's rear + pass_extra_m) / max(measured speed, v_min) (D4). A stop line
 //   is set when the entry time is at most the passing time plus time_margin_s and at most
-//   horizon_s. It crosses the road at the object's station, perpendicular to the reference, out
-//   to road_half_width on both sides, and stays hold_s after its track last qualified (D5).
+//   horizon_s. It crosses the road at the object's station (the group's place; beyond the
+//   reference's end, where no further way would bring the rover to it, the group's front towards
+//   the rover, the nearest of window_s), perpendicular to the reference, out to road_half_width on
+//   both sides, and stays hold_s after its track last qualified (D5).
 // - Oncoming traffic (add-lane-borrow-pass D20, design A; only when the cycle says the oncoming
 //   lane's side, i.e. with lane borrowing): each kept place also holds the group's hit with the
 //   smallest station (the object's front towards the rover). A track whose place lies on the
@@ -67,7 +69,10 @@
 //   whether or not it set a line) is followed on over the whole road, the band included: in each
 //   scan the group of hits on the road nearest to where it should be by now (within match_m)
 //   carries its place on, and the slope of that place's middle over window_s is its speed across
-//   the lane. While no hit shows it, it is carried on at its last speed. It holds a pass
+//   the lane. An end that the scan cuts off (something in front of it, the field's edge: the rule
+//   of the scan's cuts above) moves with the cut: with one end cut off within window_s the other
+//   end alone gives the speed, with both the middle. While no hit shows it, it is carried on at its
+//   last speed, and longer than window_s without one does not count as standing. It holds a pass
 //   (crossingAhead()) while it moves towards the oncoming lane or its far end is beyond the band
 //   on that side (the footprint's half width from the lane centre, so already a little before the
 //   oncoming lane's edge: 0.158 m against 0.20 m here), until its rear has left the road on the far
@@ -79,6 +84,7 @@
 #define FRENET_PURSUIT_CONTROLLER__RUN_OUT_WATCH_HPP_
 
 #include <deque>
+#include <functional>
 #include <limits>
 #include <vector>
 
@@ -157,7 +163,7 @@ struct RunOutLine
   int track{0};
   Point2 a;
   Point2 b;
-  double s{0.0};              ///< the object's station
+  double s{0.0};              ///< the line's station: the object's (beyond the end: its front's)
   double ahead_m{0.0};        ///< from base_link, when last qualified
   double gap_m{0.0};          ///< to the band, fitted, now
   double approach_mps{0.0};
@@ -246,27 +252,37 @@ private:
     double t;
     Point2 right;
     Point2 left;
+    bool seed{false};   // the track's place it started from: a point, no width seen yet
+    bool right_cut{false};   // something hid what lies beside that end
+    bool left_cut{false};
   };
   /// A hit on the road ahead of base_link.
   struct RoadHit
   {
     Point2 p;
     double d;
+    std::size_t k;   // its ray and range
+    double r;
   };
   /// Station and signed lateral offset (left positive) of (x, y) on the cycle's reference. Beyond
-  /// its ends the station is that of the second or the last but one station (false only with a
-  /// reference of two stations): behindBase() tells what base_link has passed.
+  /// its end the last segment is carried on; before its start the station is that of the second
+  /// station (false with a reference of two stations): behindBase() tells what base_link has
+  /// passed.
   bool project(double x, double y, double * s, double * d) const;
   /// (x, y) lies behind base_link, along the reference's first segment.
   bool behindBase(const Point2 & q) const;
-  /// The reference's point and unit normal (left) at s.
+  /// The reference's point and unit normal (left) at s (past its end: on the last segment carried
+  /// on).
   void pointAt(double s, Point2 * p, Point2 * n) const;
   /// D20: the strip of a track that closes on the rover in the oncoming lane (set or refreshed).
   void oncomingStrip(const Track & tr, double t_now, RunOutEvents * ev);
   /// A track that comes in at speed_mps (left positive) is a crossing object from now on.
   void startCrosser(const Place & at, double speed_mps);
   /// The scan's hits on the road (in the order of its rays) carry the crossing objects' places on.
-  void followCrossers(double t, const std::vector<RoadHit> & hits);
+  /// hides(k, before, r): something hides what is beside ray k's hit at range r (addScan).
+  void followCrossers(
+    double t, const std::vector<RoadHit> & hits,
+    const std::function<bool(std::size_t, bool, double)> & hides);
   /// The crossing objects now: speed, place, whether they hold a pass; the ones that are gone go.
   void evaluateCrossers(double t_now);
 
