@@ -1,20 +1,29 @@
 name: build
 
+# A branch is tested through its pull request, so a push runs it for main only.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-24.04
-    # A hung test must not hold the runner for GitHub's 360 minutes. The job is
-    # estimated at 55 minutes with the tests; twice that, until runs are measured.
+    # A hung step must not hold the runner for GitHub's 360 minutes. The job took
+    # 61 minutes in run 53283532027; this is twice that.
     timeout-minutes: 120
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           submodules: false
+          # The tests run the branch's code: leave no token in .git/config. The
+          # submodules are public (scripts/prepare_ci_submodules.sh).
+          persist-credentials: false
 
       - name: Install the ROS 2 apt source
         uses: ./.github/actions/ros-apt-source
@@ -45,6 +54,8 @@ jobs:
 
       - name: Build
         id: build
+        # 19 min in run 53283532027.
+        timeout-minutes: 40
         shell: bash
         run: |
           set -eo pipefail
@@ -77,6 +88,19 @@ jobs:
             rover_monitor \
             driving_scenarios
 
+      # The repository is mounted at /workspace in the rover's and the laptop's
+      # container, and the launch file keeps RTAB-Map's database there:
+      # src/rtabmap_bringup/launch/rtabmap_slam.launch.py, RTABMAP_DB_PATH
+      # (line 23) and its os.makedirs (line 548). robot_bringup's tests build
+      # that launch file. An empty folder, not the checkout: a test must not
+      # write into the sources.
+      - name: Create /workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /workspace
+          sudo chown "$(id -u):$(id -g)" /workspace
+
       - name: Install test tools
         shell: bash
         run: |
@@ -91,6 +115,8 @@ jobs:
       # step has failed, so one run shows every failure.
       - name: Test the scripts
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        # 4 min 22 s in run 53283532027.
+        timeout-minutes: 10
         shell: bash
         env:
           CC_PYTHON: ${{ runner.temp }}/cc-venv/bin/python
@@ -103,8 +129,7 @@ jobs:
             log="test-logs/${1//\//_}.log"
             shift
             echo "::group::${name}"
-            "$@" > "${log}" 2>&1 || rc=$?
-            cat "${log}"
+            "$@" 2>&1 | tee "${log}" || rc=$?
             echo "::endgroup::"
             if (( rc != 0 )); then failed+=("${name} (exit ${rc})"); fi
           }
@@ -118,14 +143,21 @@ jobs:
           source /opt/ros/jazzy/setup.bash
           source install/setup.bash
           export ROS_DOMAIN_ID=75 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS=
+          folders=0
           for d in scripts/tests/*/; do
             compgen -G "${d}test_*.py" > /dev/null || continue
+            folders=$((folders + 1))
             run "${d%/}" python3 -m pytest -p no:cacheprovider -v "$d"
           done
+          # Without this, test files that moved would leave the step green with no pytest run.
+          if (( folders == 0 )); then failed+=("pytest: no folder under scripts/tests/ holds a test_*.py"); fi
           # Not run here:
-          # scripts/tests/rover_cc/sim_rover_proof.sh: needs the simulator.
-          # scripts/tests/rover_cc/page_proof.sh and relist_proof.sh (with their .mjs and .py helpers): proof runs that drive a headless Chrome against a built Control Center stack.
+          # scripts/tests/rover_cc/sim_rover_proof.sh (with sim_page_proof.mjs and sim_page_verdicts.py): needs the simulator.
+          # scripts/run_bringup_test.sh, check_course_sim.sh, run_scenario.sh: need the simulator.
+          # scripts/tests/rover_cc/page_proof.sh and relist_proof.sh (with their .mjs and .py helpers): proof runs of one change each. They need Docker, Chrome and a built Control Center stack, but no GPU, simulator or rover; left out for their cost and scope.
+          # scripts/tests/rover_cc/multi_rover_matrix.py and ws_traffic.py: judge a running proof stack, not tests that run by themselves.
           # scripts/tests/global_start/offline_proof.py: needs a recorded RTAB-Map database.
+          # scripts/test_actuators.sh, motion_test.py, esc_bench_test.py, test_control_center.sh and the start_*_test_session.sh scripts: hand tools for a rover, a simulator or a running Control Center.
           if (( ${#failed[@]} )); then
             printf 'FAILED: %s\n' "${failed[@]}"
             exit 1
@@ -133,6 +165,8 @@ jobs:
 
       - name: Test the Control Center
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        # 14 s in run 53283532027.
+        timeout-minutes: 5
         shell: bash
         env:
           CC_PYTHON: ${{ runner.temp }}/cc-venv/bin/python
@@ -142,12 +176,17 @@ jobs:
           rc=0
           (cd control_center && "$CC_PYTHON" -m pytest -p no:cacheprovider -v tests) 2>&1 \
             | tee test-logs/control_center.log || rc=1
-          (cd control_center/ui && node --version && node --test) 2>&1 \
+          (cd control_center/ui && node --version && node --test --test-reporter=tap) 2>&1 \
             | tee test-logs/control_center_ui.log || rc=1
+          # node --test ends with 0 when it finds no test file.
+          grep -qE '^# tests [1-9]' test-logs/control_center_ui.log \
+            || { echo "FAILED: node --test ran no test"; rc=1; }
           exit "$rc"
 
       - name: Test the repository hooks
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        # 3 s in run 53283532027.
+        timeout-minutes: 5
         shell: bash
         run: |
           set -eo pipefail
@@ -160,6 +199,9 @@ jobs:
 
       - name: Test the packages
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        # 31 min in run 53283532027, 23 of them test_lane_borrow. That test may
+        # take 40 min (2400 s), which would make the step about 49 min.
+        timeout-minutes: 65
         shell: bash
         run: |
           set -eo pipefail
@@ -169,16 +211,18 @@ jobs:
           # domain of their own keep it.
           export ROS_DOMAIN_ID=75 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS=
           rc=0
+          packages=(
+            ackermann_nav2_bringup
+            course_map
+            driving_scenarios
+            frenet_pursuit_controller
+            px4_bringup
+            realsense_camera_bringup
+            robot_bringup
+            rover_monitor
+          )
           colcon test --event-handlers console_direct+ --return-code-on-test-failure \
-            --packages-select \
-              ackermann_nav2_bringup \
-              course_map \
-              driving_scenarios \
-              frenet_pursuit_controller \
-              px4_bringup \
-              realsense_camera_bringup \
-              robot_bringup \
-              rover_monitor || rc=1
+            --packages-select "${packages[@]}" || rc=1
           # The PX4 interface library is patched here (patches/), so its unit
           # tests run too.
           colcon test --event-handlers console_direct+ --return-code-on-test-failure \
@@ -189,11 +233,23 @@ jobs:
           # px4_ros2_cpp linters: third-party code.
           # cuvslam_bringup smoke_test_cuvslam: needs the cuVSLAM library and a GPU.
           # src/cuVSLAM (third party): its own tests need a GPU and CI does not check it out.
+          # DISABLED_ gtests (frenet_pursuit_controller, course_map): gtest does not run them.
+          # The ament_lint_cmake and ament_flake8 lists of scripts/verify_agent_work.sh: lint steps of the local gate, not test suites. CI runs only the linters a package registers as tests;
+          # cuvslam_bringup, description_robot, rtabmap_bringup and vins_fusion_bringup register none.
           colcon test-result --verbose || rc=1
+          # colcon ends with 0 for a package name it does not know, for a -R that
+          # matches no test and for a package without results. So each package
+          # has to show at least one test.
+          for p in "${packages[@]}" px4_ros2_cpp; do
+            summary=$(colcon test-result --test-result-base "build/$p") || rc=1
+            echo "$p: ${summary}"
+            grep -qE '^Summary: [1-9]' <<< "${summary}" || { echo "FAILED: $p reports no test"; rc=1; }
+          done
           exit "$rc"
 
       - name: Keep the test logs
-        if: failure()
+        # cancelled(): the job's own time limit cancels it.
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: test-logs
