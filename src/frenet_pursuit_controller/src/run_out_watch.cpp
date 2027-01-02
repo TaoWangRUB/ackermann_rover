@@ -390,13 +390,28 @@ RunOutEvents RunOutWatch::evaluate(double t_now)
         it->track = tr.id;
         it->t_set = t_now;
       }
+      // The line lies at the place, the hit nearest to the lane, which can be anywhere along the
+      // object's side; the stop margin and the rover's further way cover that. Beyond the
+      // reference's end there is no further way: there it lies at the object's front towards the
+      // rover, the nearest of the kept ones (close to the object the camera's field loses the front
+      // before the rest). The tests above keep the place's station: with the front's, an object
+      // could fail them (ahead, passing) and set no line.
+      double s_line = s_obj;
+      if (s_obj > c_.reference.back().s) {
+        for (const auto & q : tr.places) {
+          double s = 0.0, d = 0.0;
+          if (project(q.fx, q.fy, &s, &d)) {
+            s_line = std::min(s_line, s);
+          }
+        }
+      }
       Point2 p, nrm;
-      pointAt(s_obj, &p, &nrm);
+      pointAt(s_line, &p, &nrm);
       const double w = c_.road_half_width;
       it->a = {p.x + w * nrm.x, p.y + w * nrm.y};
       it->b = {p.x - w * nrm.x, p.y - w * nrm.y};
-      it->s = s_obj;
-      it->ahead_m = ahead;
+      it->s = s_line;
+      it->ahead_m = s_line - c_.s_base;
       it->gap_m = gap_now;
       it->approach_mps = approach;
       it->entry_s = entry;

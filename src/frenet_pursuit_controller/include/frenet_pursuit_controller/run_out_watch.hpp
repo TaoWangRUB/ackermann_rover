@@ -49,8 +49,10 @@
 // - Entry time = the fitted gap now / approach speed; passing time = (the object's station - the
 //   rover's + the footprint's rear + pass_extra_m) / max(measured speed, v_min) (D4). A stop line
 //   is set when the entry time is at most the passing time plus time_margin_s and at most
-//   horizon_s. It crosses the road at the object's station, perpendicular to the reference, out
-//   to road_half_width on both sides, and stays hold_s after its track last qualified (D5).
+//   horizon_s. It crosses the road at the object's station (the group's place; beyond the
+//   reference's end, where no further way would bring the rover to it, the group's front towards
+//   the rover, the nearest of window_s), perpendicular to the reference, out to road_half_width on
+//   both sides, and stays hold_s after its track last qualified (D5).
 // - Oncoming traffic (add-lane-borrow-pass D20, design A; only when the cycle says the oncoming
 //   lane's side, i.e. with lane borrowing): each kept place also holds the group's hit with the
 //   smallest station (the object's front towards the rover). A track whose place lies on the
@@ -161,7 +163,7 @@ struct RunOutLine
   int track{0};
   Point2 a;
   Point2 b;
-  double s{0.0};              ///< the object's station
+  double s{0.0};              ///< the line's station: the object's (beyond the end: its front's)
   double ahead_m{0.0};        ///< from base_link, when last qualified
   double gap_m{0.0};          ///< to the band, fitted, now
   double approach_mps{0.0};

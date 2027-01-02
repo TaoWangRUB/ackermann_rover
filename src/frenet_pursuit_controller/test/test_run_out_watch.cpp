@@ -648,7 +648,13 @@ struct ByHand
     {
       const auto q = ref.at(station(ts));
       cam.scan(ts, Pose2{q.x, q.y, q.theta}, boxes(ts));
-      watch.addScan(ts, cam.sensor().x, cam.sensor().y, cam.sensor().yaw, cam.rays());
+      auto rays = cam.rays();
+      if (range_noise_m > 0.0) {
+        for (auto & r : rays.ranges) {
+          r += std::isfinite(r) ? static_cast<float>(range_noise_m * noise(rng)) : 0.0f;
+        }
+      }
+      watch.addScan(ts, cam.sensor().x, cam.sensor().y, cam.sensor().yaw, rays);
       t_newest_scan = ts;
     }
   }
@@ -664,6 +670,7 @@ struct ByHand
   bool oncoming{false};   ///< the cycle names the oncoming lane's side (left), as Case::oncoming
   double v{0.0};          ///< the rover's speed from t_go on
   double t_go{0.0};
+  double range_noise_m{0.0};   ///< as Case::range_noise_m
   double t_newest_scan{-1.0};
 
 private:
@@ -671,6 +678,8 @@ private:
   std::function<std::vector<obstacles::Rect>(double)> boxes;
   ReferenceLine ref;
   camera::CameraModel cam;
+  std::mt19937 rng{7};
+  std::normal_distribution<double> noise{0.0, 1.0};
   int next_scan{0};
 };
 
@@ -1465,6 +1474,96 @@ TEST(RunOutWatch, WalkerBeyondThePathsEndDoesNotStopTheRoverShortOfIt)
       "set %d, at s %.2f; the footprint at the path's end (front %.3f m) touches it: %d\n", beyond,
       s_end, lines, line_s, kFp.front, touches);
     EXPECT_EQ(touches, beyond < kFp.front);
+  }
+}
+
+// Beyond the path's end the line lies at the object's front towards the rover, not at its hit
+// nearest to the lane, which can be anywhere along its side up to the far corner: behind the goal
+// there is no further way on which the rover would still meet the line. Objects 0.10 to 0.30 m deep
+// come in with the near face before the front of the footprint at the path's end: that footprint
+// touches the line in every cycle with a line. With the near face beyond it: in none. Seen from 1.6
+// and 0.8 m before the end, without and with depth noise. (A line at the nearest hit left the goal
+// free in 23 of 23 cycles for an object 0.30 m deep, its near face 0.15 m beyond the end, seen from
+// 0.8 m: the review of 2027-01-02.)
+TEST(RunOutWatch, DeepObjectBeyondThePathsEndGetsItsLineAtItsFront)
+{
+  const double s_end = 12.0;
+  for (const double noise : {0.0, 0.005}) {
+    for (const double base : {10.4, 11.2}) {
+      for (const double deep : {0.10, 0.20, 0.30}) {
+        for (const double beyond : {0.10, 0.15, 0.25, 0.35, 0.45}) {
+          ByHand h(base, [&](double t) {
+              return std::vector<obstacles::Rect>{obstacles::box(s_end + beyond + 0.5 * deep,
+                -0.42 + 0.15 * t, 0.0, deep, 0.10)};
+            });
+          h.range_noise_m = noise;
+          int with_line = 0;
+          int touched = 0;
+          double s_min = std::numeric_limits<double>::infinity();
+          double s_max = -std::numeric_limits<double>::infinity();
+          for (int n = 0; n * 0.05 <= 3.0; ++n) {
+            h.cycle(n * 0.05);
+            if (h.watch.lines().empty()) {
+              continue;
+            }
+            ++with_line;
+            touched += h.watch.touches(camera::footprintPolygon(s_end, 0.0, 0.0)) ? 1 : 0;
+            for (const auto & l : h.watch.lines()) {
+              s_min = std::min(s_min, l.s);
+              s_max = std::max(s_max, l.s);
+            }
+          }
+          char label[128];
+          std::snprintf(label, sizeof(label), "%.2f m deep, near face %.2f m beyond the end, seen "
+            "from %.1f m before it, noise %.3f m", deep, beyond, s_end - base, noise);
+          std::printf("[run-out watch] %s: a line in %d cycles, the footprint at the end touches "
+            "it in %d, s %.2f-%.2f\n", label, with_line, touched, s_min, s_max);
+          SCOPED_TRACE(label);
+          EXPECT_GE(with_line, 10);
+          EXPECT_EQ(touched, beyond < kFp.front ? with_line : 0);
+          // The nearest of its noisy returns: at most 4 standard deviations before the face.
+          EXPECT_GE(s_min, s_end + beyond - 0.001 - 4.0 * noise);
+          EXPECT_LE(s_max, s_end + beyond + 0.01);
+        }
+      }
+    }
+  }
+}
+
+// The same while the rover drives up to it: the object's front (0.20 m beyond the end, 0.16 m deep)
+// leaves the camera's field before its far side does, which is then all that is seen of it. The
+// line stays at the front, where the footprint at the path's end touches it. With 5 mm of noise on
+// the ranges, without which the last scan's front alone would do here.
+TEST(RunOutWatch, LineBeyondThePathsEndStaysAtTheFrontWhenThatLeavesTheView)
+{
+  const double s_end = 12.0;
+  for (const double side : {1.0, -1.0}) {
+    for (const double y0 : {0.58, 0.62, 0.64, 0.66}) {
+      SCOPED_TRACE(testing::Message() << "side " << side << ", from " << y0 << " m");
+      ByHand h(10.40, [&](double t) {
+          return std::vector<obstacles::Rect>{obstacles::box(s_end + 0.28, side * (y0 - 0.30 * t),
+            0.0, 0.16, 0.06)};
+        });
+      h.v = 1.55;
+      h.range_noise_m = 0.005;
+      int with_line = 0;
+      int touched = 0;
+      double s_max = 0.0;
+      for (int n = 0; h.station(n * 0.05) < s_end - 0.1; ++n) {
+        h.cycle(n * 0.05);
+        for (const auto & l : h.watch.lines()) {
+          ++with_line;
+          touched += h.watch.touches(camera::footprintPolygon(s_end, 0.0, 0.0)) ? 1 : 0;
+          s_max = std::max(s_max, l.s);
+        }
+      }
+      std::printf("[run-out watch] driving up to an object beyond the end, %+.2f m from the lane "
+        "centre: a line in %d cycles, touched in %d, up to s %.2f\n", side * y0, with_line, touched,
+        s_max);
+      EXPECT_GE(with_line, 5);
+      EXPECT_EQ(touched, with_line);
+      EXPECT_LE(s_max, s_end + 0.22);
+    }
   }
 }
 
