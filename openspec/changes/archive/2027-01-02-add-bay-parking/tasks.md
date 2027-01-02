@@ -490,7 +490,7 @@ with what differs from the task's text after "As built:". Not ticked = not done.
         reuses a session that fits; header item 5a stays.
 
 ## 8. Regression and records (0.5 d)
-- [ ] 8.1 `run_scenario.sh --all --fresh` with the change built; with `bay_parking` false
+- [x] 8.1 `run_scenario.sh --all --fresh` with the change built; with `bay_parking` false
       `drive_and_stop` and `lane_keep_lap`.
       2026-12-26: with `bay_parking` false, on the final tree, speed and rate mode, rover
       profile: `drive_and_stop` PASS (real-time factor 0.59) and `lane_keep_lap` PASS (0.55,
@@ -597,6 +597,51 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       Design D11 item 6 (no scenario that passed before the change fails) holds for the two
       race laps with the runner's fix. What keeps this task open is `lane_keep_lap`, which
       passes or fails by millimetres at a limit that is the user's to decide.
+      2027-01-02, closed by decision. What kept it open, the two stop limits of the rover
+      profile (0.30 m/s, PX4's speed and rate mode), is settled; neither comes from this
+      change (bay parking is off in those sessions).
+      - Lane goals (`lane_keep_lap` 0.103 m against 0.100): PX4 switches its speed loop off at
+        a zero command and the motor brakes alone; FollowLane's `stop_run_on_s` allows for
+        that, but was 0 at this profile. Built (8b8a826): `nav2_bringup.launch.py` gives
+        FollowLane 0.45 with `drive_mode` speed_rate and `use_sim_time` true, unless a
+        parameter file sets it (the value of add-sim-speed-rate-drive D10, step E4). It is
+        the run-on of the simulator's motor: a real rover keeps the files' value (0) until
+        its own is measured. The limit 0.10 m stays.
+      - Restart of a standing rover, found while checking the above: Nav2 resets the
+        controller after every goal, which ends the hold at an obstacle stop. The allowance
+        for the run-on is 0 at standstill, and the next plan puts the stop on a 0.05 m grid
+        counted from the rover, so the stop can lie a little ahead again: the rover started
+        towards a box that had not moved, and ran on after the zero. In the closed-loop
+        model this moved the rover in 293 to 373 of 400 runs at 0.45 (up to 0.069 m) and in
+        262 to 400 of 400 at the simulator profile's 0.21 (up to 0.078 m). Not seen in the
+        recorded simulator runs. Built (dc10eb0): in the first cycle in which the rover is
+        not being driven, `frenet_pursuit.cpp` takes the run-on at `v_min` for an obstacle
+        stop (not for goals, wait points or view stops). In the model the standing rover
+        then stays, except in 1 run of 400 in one of 12 settings, where it stood farther
+        from the stop than the run-on. With `stop_run_on_s` 0 nothing changes.
+      - Simulator, one run each, PX4's speed and rate mode, tree 76bb744 (`main` 3949e78
+        with that day's four branches merged), a doctor after each run without FAIL or SKIP
+        (`artifacts/ai/all-open-0102/wp12/sim/`). Rover profile: `lane_keep_lap` PASS (stop
+        errors along -0.008 and -0.042 m), `drive_and_stop` PASS (+0.006 and +0.014 m),
+        `stop_for_box` PASS (stands 0.179 m before the box, 0.091 m before the change; the
+        goal at +0.018 m), `stop_for_box_abort` PASS (clearance 0.176 m, 0.088 m before;
+        forward after the stop 0.017 m against 0.05), `goal_refused_unconfirmed` PASS.
+        Simulator profile: `stop_for_box_abort` with 0.21 PASS (clearance 0.227 m, forward
+        0.011 m) and `recovery_in_pass` PASS (clearance 0.168 m). In the three waits of each
+        abort run the rover moved 0.0005 m at most. `FollowLane.stop_run_on_s` read from the
+        running controller: 0.45 and 0.21. Story real-time factors 0.37 to 0.51; three first
+        tries (`drive_and_stop`, `stop_for_box`, `stop_on_cancel`) had a doctor factor of
+        0.34 to 0.36, do not count and were repeated once.
+      - `stop_on_cancel` (rover profile): 0.162 m against 0.122 in that session (0.166,
+        0.194 and 0.175 m before): known gap of this mode and profile, older than this
+        change. The stop after a cancel is the server's own zero command, which cannot be
+        sent early, so `stop_run_on_s` does not help. The file's explanation is corrected,
+        its limits are unchanged, and `--all` keeps this one FAIL until the rover is shown
+        to stop within the limit after a cancel.
+      Why closed: each of the five failures of the suite of 2026-12-29 is settled by a run
+      of its own (`park_beside_parked` in 6.4 and 8.4, `lane_keep_lap` here, the two race
+      laps above) or failed the same way before the change (`stop_on_cancel`), so design
+      D11 item 6 holds. Not run: the suite as a whole again. Not tested on the rover.
 - [x] 8.2 Review of the diff by an agent that has not seen the work, against the finish condition
       (design D11).
       Done 2026-12-26 (`artifacts/ai/close-open-tasks/bay/review.md`): eleven findings, nothing
