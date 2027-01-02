@@ -54,7 +54,7 @@ As built (2026-12-26; unit tests, and one simulator run per scenario, listed aft
   collision check also looks up to 0.20 m ahead along its own arc, from where the rover really is,
   and on the controller's own (local) costmap.
   So for a perpendicular bay `BayParkingPath` and `BayExit` read the controller's own costmap first
-  (`/local_costmap/get_costmap`, odom frame, 8 x 8 m around the rover) and run that check on the
+  (`local_costmap/get_costmap`, odom frame, 8 x 8 m around the rover) and run that check on the
   path (`park_path_check.hpp`), with the rover on the path and off it by a tracking allowance: 10 mm
   and 3 deg into the bay, 30 mm and 6 deg out of it. A path that keeps it stays as it was; else the
   candidate of the same generator with the most room that keeps it; else error 94. The way out tries
@@ -107,9 +107,12 @@ As built (2026-12-26; unit tests, and one simulator run per scenario, listed aft
   - The window reaches 4 m each way, the manoeuvre needs about 1.7 m from the hand-over pose. If it
     does not reach over the whole path: 94, "the controller's costmap does not reach over the whole
     path".
-  - Known limit: Nav2 answers `get_costmap` without locking the grid (`costmap_2d_publisher.cpp`,
-    1.3.11), so an answer during an update could miss cells. Then the path is kept and the
-    controller's check stops the rover as before.
+  - Nav2 answers `get_costmap` without locking the grid (`costmap_2d_publisher.cpp`, 1.3.11), so an
+    answer during an update can miss cells (laptop, 2027-01-02: 1 of 29032 reads of a local costmap
+    lacked a whole wall). So each look reads twice, 0.1 s apart (half the local costmap's update
+    period), and a cell is an obstacle when either read has it. Both reads and the 0.1 s share the
+    one `timeout_ms`. Not covered: an update longer than 0.1 s, and answers so slow that two updates
+    fall on the two reads. Then the path is kept and the controller's check stops the rover as before.
   - Not built: what the rover does when the controller's check stops it in the bay's mouth (cells
     that appear on the way, or an error beyond the allowance). It still waits out the controller's
     patience and ends with 104, askew. No recorded run needs it: all blocking cells were there
@@ -207,8 +210,9 @@ tasks.md 6.4 and 7.1; numbers and scripts in
   -6 to +18 deg) 259 have one (`exit_grid_output.txt`).
   - `planBayExit` tries the own lane first and takes the whole road only if that fails. The 0.01 m
     rule to the road's outer edges and the bay's sides, and the way in, are unchanged.
-  - Before the rover moves, `OncomingLaneFree` reads the global costmap once: every cell of the
-    oncoming lane beside the way out must be known and not lethal. Otherwise 94: "no path out of bay
+  - Before the rover moves, `OncomingLaneFree` looks at the global costmap once (two reads, as
+    for the local one above): every cell of the oncoming lane beside the way out must be known and
+    not lethal. Otherwise 94: "no path out of bay
     A2: it needs the oncoming lane, and it is occupied ..." or "... not known to be free ...".
     `IsPathValid` then checks the path as before.
   - What this does not see: a vehicle coming along the oncoming lane (the manoeuvre takes about 8 s,
@@ -230,6 +234,22 @@ tasks.md 6.4 and 7.1; numbers and scripts in
   never above RPP's own (unit test). Ten nose-in parks with the rule ended 0.9 to 3.3 deg askew in
   the simulator on 2026-12-28 (s4 1.87, 1.67, 1.92, 1.40; s6 0.95; s11 1.09, 0.90, 2.92; s13 3.29,
   1.89; `artifacts/ai/open-tasks-sim/`).
+  Two limits since 2027-01-02, because Nav2's controller server keeps the last
+  speed and the last transform for ever. With the odometry stopped at standstill it commanded
+  0.30 m/s straight ahead for 9.9 s, while the collision check looked along the arc (test with the
+  controller server).
+  - A pose older than ParkPath's `transform_tolerance` ends the drive: the goal ends with Nav2's 102
+    (TF_ERROR), a new way for a parking drive to end. The limit is 1.0 s, what the collision monitor
+    waits for the same transform. Up to 0.33 m are driven on the last pose (1.0 s and one control
+    period of 0.1 s at 0.30 m/s), and the run-on of the stop.
+  - A measured speed that stays 0 for 0.5 s of forward commands is not believed: RPP's own yaw rate
+    is sent, the arc the check looks along. 19 recorded starts in the simulator took at most 0.12 s to
+    a measured speed, and the odometry's longest gap was 0.19 s. Until then the rover drives straight
+    on, at most 0.18 m (0.5 s and one period). The limit is also reached while the collision monitor
+    holds the rover: the monitor then judges the arc, and the first commands after it lets go carry
+    the yaw rate of 0.30 m/s (code; not observed in a parking drive).
+  - Not covered: a speed that stops above 0 while the transform goes on; a standing rover's noise
+    above 0.001 m/s counts as one. None of this is measured on the rover.
   The collision stop in `park_beside_parked` is not a tracking fault. It was taken for one twice
   (2026-12-28, the two rules above); the stop stayed, at the same place. Its cause is in D11 item 4:
   the path itself is stopped on the controller's cells, without any tracking error.

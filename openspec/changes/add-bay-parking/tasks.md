@@ -572,8 +572,9 @@ with what differs from the task's text after "As built:". Not ticked = not done.
       Done 2026-12-26: add-driving-scenarios design, "Bay parking scenarios (2026-12-26)"; the
       README table has the four new rows. The user manual is not touched.
 - [ ] 8.4 Three findings of the review of pull request 45 (2027-01-01), recorded here so that they
-      are settled before `bay_parking` is switched on on a rover. None is fixed: bay parking is
-      off unless a start asks for it, and no rover start does.
+      are settled before `bay_parking` is switched on on a rover. Each has a note of 2027-01-02
+      below it: what was found and built, in code and tests. Bay parking is off unless a start
+      asks for it, and no rover start does.
       - The costmap read (`bay_parking_nodes.cpp`, `BayParkingBase::pathCheck`; the same reader
         serves `OncomingLaneFree`). The grid comes through Nav2's `get_costmap` service. The
         review read in the source of Nav2 1.3.11 that its callback
@@ -585,6 +586,18 @@ with what differs from the task's text after "As built:". Not ticked = not done.
         often a read falls into an update is not measured. Ways out: read twice, a few tens of
         milliseconds apart, and take a cell as an obstacle when either read has it; or accept
         it and name the cause at the read.
+        2027-01-02: real. Read again in the source of Nav2 1.3.11, and measured on the laptop
+        with the stack's costmap parameters: 1 of 29032 reads of the local costmap lacked a whole
+        wall, 0 of 29706 of the global one. Built: `CostmapReader` reads twice, 0.1 s apart (half
+        the local costmap's update period), inside the one `timeout_ms`, and a cell is an obstacle
+        when either read has it, at its own place if the window moved. Tests
+        (`test_lane_goal_bt_nodes`): `HalfWrittenCostmap.NoRoomBesideAnOccupiedBayIsStillRefused`
+        and `.OccupiedOncomingLaneIsStillRefused` (they also hold the 0.1 s),
+        `OverTheOncomingLane.AnObstacleOfTheFirstReadKeepsItsPlaceWhenTheWindowMoves`,
+        `NoUsableCostmap.SecondAnswerAfterTheTimeoutIsRefused`; `test_bay_parking_launch`:
+        `test_the_two_reads_of_a_costmap_are_half_an_update_apart`. Not covered: an update longer
+        than 0.1 s, and answers so slow that two updates fall on the two reads; neither time is
+        measured on a rover.
       - The yaw rate of the park path controller (`park_path_controller.hpp`,
         `yawRateAtSpeed`) follows the measured speed, and a measured speed of 0 gives a yaw
         rate of 0 (read from the code). If odometry stopped coming while the rover stood, the
@@ -593,7 +606,26 @@ with what differs from the task's text after "As built:". Not ticked = not done.
         and the collision monitor is behind it; neither is shown for this case. One way: use
         the commanded speed when the measured one stays 0 for about a second of forward
         commands.
+        2027-01-02: real, and the controller server does not abort on the old transform: with
+        topic and transform stopped at standstill it commanded 0.30 m/s straight ahead for 9.9 s,
+        until the progress checker ended the goal with 105 (test with Nav2's controller server).
+        Built: a pose older than ParkPath's `transform_tolerance` (1.0 s) ends the goal with 102;
+        a measured speed that stays 0 for 0.5 s of forward commands is not believed, and the
+        command is the arc the collision check looks along. Reasons for the numbers and what
+        they cost in distance: design.md, D5. Tests: `test_park_path_odometry_stops`
+        (`TopicAndTransformTheDriveEnds`, `TheTopicAloneTheCommandIsTheArcTheCheckLooksAlong`)
+        and `test_park_path_controller` (`ASpeedThatStaysZeroIsNotBelieved`,
+        `AnOldPoseEndsTheDrive`). Not covered: a speed that stops above 0 while the transform goes
+        on; a standing rover's noise above 0.001 m/s counts as one (not measured on a rover).
       - The costmap services are named absolutely in the parking tree and in the nodes'
         defaults (`/local_costmap/get_costmap`, `/global_costmap/get_costmap`). With a
         namespace on Nav2 every perpendicular parking goal would be refused with 94 after the
         1 s wait. It fails safe, and no session uses a namespace today.
+        2027-01-02: real, shown by a test with the nodes in a namespace. Built: relative names in
+        the tree and in the nodes' defaults; without a namespace they are the same as before. Tests
+        (`test_lane_goal_bt_nodes`): `InANamespace.TheWayIntoABayAsksItsLocalCostmap`,
+        `.TheWayOutAsksItsLocalAndItsGlobalCostmap`,
+        `.TheNodesDefaultNamesFollowItAndAreTheSameWithoutOne`. Not covered: other names in
+        `nav2_params.yaml` are absolute (`/odom`, `/scan`), so this alone does not make Nav2 work
+        in a namespace.
+      The parking scenarios have not been driven with this yet.
