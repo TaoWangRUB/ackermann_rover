@@ -431,7 +431,7 @@ NCAP, ISO 23374-1); the files are not those tests.
 | `park_parallel` | A goal in parallel bay P1. | Stands in the bay: within 0.17 m along, 0.052 m across, 13 deg (reversing allowed). |
 
 Measured results are kept with the design documents, not here:
-[`openspec/changes/add-driving-scenarios/`](openspec/changes/add-driving-scenarios/design.md)
+[`openspec/changes/archive/2027-01-02-add-driving-scenarios/`](openspec/changes/archive/2027-01-02-add-driving-scenarios/design.md)
 (section "Simulator results") and, for lane borrowing,
 [`openspec/changes/archive/2027-01-01-add-lane-borrow-pass/`](openspec/changes/archive/2027-01-01-add-lane-borrow-pass/design.md).
 
